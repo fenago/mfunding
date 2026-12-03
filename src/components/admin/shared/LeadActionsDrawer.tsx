@@ -47,6 +47,8 @@ import SetterCommsPanel from "@/components/admin/setter/SetterCommsPanel";
 import SetterCallOutcome from "@/components/admin/setter/SetterCallOutcome";
 import SetterNotes from "@/components/admin/setter/SetterNotes";
 import BookAppointmentControl from "@/components/admin/BookAppointmentControl";
+import BringBackButton from "@/components/shared/BringBackButton";
+import { DEAL_STATUS_CONFIG, isParkedStatus } from "@/types/deals";
 
 export default function LeadActionsDrawer({
   dealId,
@@ -130,6 +132,29 @@ export default function LeadActionsDrawer({
 
       {deal && (
         <>
+          {/* PARKED → the way back onto the board, first thing in the drawer.
+              Same reactivateDeal() the admin Deals pages use. */}
+          {isParkedStatus(deal.status) && (
+            <div className="rounded-lg border border-violet-300 dark:border-violet-800 bg-violet-50 dark:bg-violet-900/20 px-3 py-2 flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold text-violet-800 dark:text-violet-200">
+                This deal is parked ({deal.status}).
+              </span>
+              <span className="ml-auto">
+                <BringBackButton
+                  dealId={deal.id}
+                  status={deal.status}
+                  previousStatus={deal.previous_status}
+                  dealType={deal.deal_type}
+                  customerDnd={deal.customer?.do_not_contact ?? null}
+                  onRevived={(st) => {
+                    notify(`Back on the board in ${DEAL_STATUS_CONFIG[st]?.label ?? st}.`, "ok");
+                    refresh();
+                  }}
+                />
+              </span>
+            </div>
+          )}
+
           {/* APPLY + SEND + take them off the list. autoOpen is deliberately OFF:
               in the console the application modal pops on load because a merchant
               is on the line, but a list row popping a full-screen modal on expand

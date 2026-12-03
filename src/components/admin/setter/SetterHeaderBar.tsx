@@ -6,6 +6,8 @@ import { PIPELINES } from "../../../data/pipelines";
 import type { DealWithCustomer, DealStatus, ParkedStatus, LostReason } from "../../../types/deals";
 import { isParkedStatus } from "../../../types/deals";
 import ParkReasonPicker from "../../shared/ParkReasonPicker";
+import BringBackButton from "../../shared/BringBackButton";
+import { DEAL_STATUS_CONFIG, LOST_REASON_OPTIONS } from "../../../types/deals";
 
 /**
  * SetterHeaderBar — the trimmed "who + where in the pipeline" header for the
@@ -124,6 +126,34 @@ export default function SetterHeaderBar({
           </a>
         )}
       </div>
+
+      {/* PARKED — say so, and put the way back right here. The rail below can
+          also move it, but "Bring back" restores the exact stage it left. */}
+      {isTerminal && (
+        <div className="rounded-lg border border-violet-300 dark:border-violet-800 bg-violet-50 dark:bg-violet-900/20 px-3 py-2 flex flex-wrap items-center gap-2">
+          <span className="text-xs font-bold text-violet-800 dark:text-violet-200">
+            Parked: {DEAL_STATUS_CONFIG[deal.status as DealStatus]?.label ?? deal.status}
+          </span>
+          {deal.lost_reason && (
+            <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-white/70 dark:bg-gray-800 text-gray-600 dark:text-gray-300">
+              why: {LOST_REASON_OPTIONS.find((o) => o.value === deal.lost_reason)?.label ?? deal.lost_reason}
+            </span>
+          )}
+          <span className="ml-auto">
+            <BringBackButton
+              dealId={deal.id}
+              status={deal.status}
+              previousStatus={deal.previous_status}
+              dealType={deal.deal_type}
+              customerDnd={deal.customer?.do_not_contact ?? null}
+              onRevived={(s) => {
+                notify(`${dealName(deal)} is back in ${stageLabel(pipeline, s)}.`, "ok");
+                onRefresh();
+              }}
+            />
+          </span>
+        </div>
+      )}
 
       {/* The clickable stage rail — same component, same canonical mutation. */}
       <PipelineFlow

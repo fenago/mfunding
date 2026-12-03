@@ -995,6 +995,25 @@ const ACTIVE_MCA_STAGES: DealStatus[] = [
 ];
 
 /**
+ * The stage a parked deal will be restored to WITHOUT reading anything else —
+ * its remembered previous_status, when that is a real active stage on the deal's
+ * own pipeline. null = reactivateDeal will infer it (MCA) or use the first stage
+ * (VCF). Exported so a "Bring back" button can say where the deal is going.
+ */
+export function rememberedReviveStage(
+  previousStatus: string | null | undefined,
+  dealType: string | null | undefined,
+): DealStatus | null {
+  const prev = (previousStatus ?? null) as DealStatus | null;
+  if (!prev || isParkedStatus(prev)) return null;
+  if (dealType === "vcf") {
+    const vcfStages = PIPELINES.vcf.stages.map((s) => s.key as DealStatus);
+    return vcfStages.includes(prev) ? prev : null;
+  }
+  return ACTIVE_MCA_STAGES.includes(prev) ? prev : null;
+}
+
+/**
  * "Bring back" — pull a parked deal (nurture / declined / dead) back into the
  * active pipeline, restoring the LAST ACTIVE stage it was in.
  *
@@ -1012,7 +1031,7 @@ const ACTIVE_MCA_STAGES: DealStatus[] = [
 export async function reactivateDeal(id: string): Promise<Deal> {
   const { data: deal, error } = await supabase
     .from("deals")
-    .select("status, previous_status, application_sent_at, docs_collected_at, doc_checklist")
+    .select("status, previous_status, deal_type, application_sent_at, docs_collected_at, doc_checklist")
     .eq("id", id)
     .single();
   if (error || !deal) {
@@ -1022,10 +1041,15 @@ export async function reactivateDeal(id: string): Promise<Deal> {
 
   let target: DealStatus | null = null;
 
-  // 1. Trust the remembered stage if it's a real active stage.
-  const prev = deal.previous_status as DealStatus | null;
-  if (prev && ACTIVE_MCA_STAGES.includes(prev)) {
-    target = prev;
+  // 1. Trust the remembered stage if it's a real active stage on this deal's
+  //    own pipeline (a VCF deal's previous_status is a VCF stage, not an MCA one).
+  const remembered = rememberedReviveStage(deal.previous_status as string | null, deal.deal_type as string | null);
+  if (remembered) {
+    target = remembered;
+  } else if (deal.deal_type === "vcf") {
+    // The submissions inference below speaks MCA stages; writing "qualifying"
+    // onto a VCF deal would drop it off its own ladder. Restart it at intake.
+    target = "new_distressed";
   } else {
     // 2. Infer from submissions.
     //

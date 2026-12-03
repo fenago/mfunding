@@ -20,8 +20,9 @@ import { addDealNote, updateDealStatus } from "@/services/dealService";
 import { applicationCompleteness } from "@/lib/applicationCompleteness";
 import type { DealWithCustomer, LostReason } from "@/types/deals";
 import ParkReasonPicker from "@/components/shared/ParkReasonPicker";
+import BringBackButton from "@/components/shared/BringBackButton";
 import type { PlaybookLookup } from "@/hooks/usePlaybookContact";
-import { DEAL_STATUS_CONFIG, type DealStatus } from "@/types/deals";
+import { DEAL_STATUS_CONFIG, LOST_REASON_OPTIONS, isParkedStatus, type DealStatus } from "@/types/deals";
 import { sourceLabel, sourceMeta, SOURCE_TONE_CLASS } from "@/lib/sourceLabel";
 import { dateTimeET, etWallClockToUtcIso } from "@/utils/time";
 import ApplicationSignatureBadge from "@/components/admin/ApplicationSignatureBadge";
@@ -58,7 +59,7 @@ const DEAL_CAP = 50;
 // One unbroken literal — supabase-js infers the row shape by parsing it, so a
 // split string degrades the type to GenericStringError.
 const DEAL_COLS =
-  "id,deal_number,status,previous_status,lead_source,updated_at,created_at,contacted_at,spoke_at,last_attempt_at,callback_at,callback_source,appointment_at,appointment_promised_at,stips_promised_by,application_sent_at,amount_requested,use_of_funds,customer_id,customer:customers!customer_id(business_name,first_name,last_name,phone,email,monthly_revenue,industry)";
+  "id,deal_number,status,previous_status,deal_type,lost_reason,lead_source,updated_at,created_at,contacted_at,spoke_at,last_attempt_at,callback_at,callback_source,appointment_at,appointment_promised_at,stips_promised_by,application_sent_at,amount_requested,use_of_funds,customer_id,customer:customers!customer_id(business_name,first_name,last_name,phone,email,monthly_revenue,industry,do_not_contact)";
 
 interface DealCustomer {
   business_name: string | null;
@@ -68,6 +69,7 @@ interface DealCustomer {
   email: string | null;
   monthly_revenue: number | null;
   industry: string | null;
+  do_not_contact: boolean | null;
 }
 
 interface DealRow {
@@ -75,6 +77,8 @@ interface DealRow {
   deal_number: string | null;
   status: string | null;
   previous_status: string | null;
+  deal_type: string | null;
+  lost_reason: string | null;
   lead_source: string | null;
   updated_at: string | null;
   created_at: string | null;
@@ -216,6 +220,7 @@ type QueueFilter =
   | { kind: "all" }
   | { kind: "callbacks" } // callback_at within today, ET
   | { kind: "never" } // never contacted (no contacted_at / no spoke_at / 0 attempts)
+  | { kind: "parked" } // nurture / declined / dead — the bench, where "Bring back" lives
   | { kind: "stage"; stage: DealStatus };
 
 /** Today's ET midnight → tomorrow's ET midnight as UTC ISO bounds. Uses the app's
@@ -250,6 +255,11 @@ function emptyCopy(f: QueueFilter): { title: string; body: string } {
       return {
         title: "No never-contacted deals.",
         body: "This read succeeded — every deal in your book has at least one logged touch.",
+      };
+    case "parked":
+      return {
+        title: "Nothing parked.",
+        body: "This read succeeded — none of your deals are in Nurture, Declined or Dead.",
       };
     case "stage":
       return {
@@ -338,11 +348,13 @@ export default function SetterDealList({
           .or("contact_attempts.is.null,contact_attempts.eq.0");
       } else if (filter.kind === "stage") {
         query = query.eq("status", filter.stage);
+      } else if (filter.kind === "parked") {
+        query = query.in("status", ["nurture", "declined", "dead"]);
       }
       // Parked deals (nurture / declined / dead) are NOISE on the working board
-      // (owner rule 9/1) — hidden from every view except an explicit stage pick,
-      // which is still how you reach them when you want them.
-      if (filter.kind !== "stage") {
+      // (owner rule 9/1) — hidden from every view except the Parked chip or an
+      // explicit stage pick, which is how you reach them to bring one back.
+      if (filter.kind !== "stage" && filter.kind !== "parked") {
         query = query.not("status", "in", "(nurture,declined,dead)");
       }
 
@@ -557,7 +569,9 @@ export default function SetterDealList({
       <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
         {filter.kind === "callbacks"
           ? "Your deals with a callback scheduled for today (ET), soonest first — click one to load it."
-          : "The merchants assigned to you, most-recently-active first — click one to load it into the console."}
+          : filter.kind === "parked"
+            ? "Your parked deals (Nurture, Declined, Dead). Merchant came back? Hit Bring back — it returns to the stage it left."
+            : "The merchants assigned to you, most-recently-active first — click one to load it into the console."}
       </p>
 
       {/* Queue filters — narrow your own book. All are applied in-query. */}
@@ -576,6 +590,12 @@ export default function SetterDealList({
               label: "Never contacted",
               active: filter.kind === "never",
               next: { kind: "never" } as QueueFilter,
+            },
+            {
+              key: "parked",
+              label: "Parked",
+              active: filter.kind === "parked",
+              next: { kind: "parked" } as QueueFilter,
             },
           ] as const
         ).map((chip) => (
@@ -686,8 +706,14 @@ export default function SetterDealList({
                 const phone = prettyPhone(r.customer?.phone ?? null);
                 const p = appPct.get(r.id) ?? null;
                 const touchDays = daysSinceFirstTouch(r);
-                const stale = touchDays !== null && touchDays >= STALE_DAYS;
+                const parked = !!r.status && isParkedStatus(r.status as DealStatus);
+                // The two-week "move to nurture" alarm means nothing on a deal
+                // that is already parked.
+                const stale = !parked && touchDays !== null && touchDays >= STALE_DAYS;
                 const starred = workingSet.has(r.id);
+                const parkReason = parked && r.lost_reason
+                  ? LOST_REASON_OPTIONS.find((o) => o.value === r.lost_reason)?.label ?? r.lost_reason
+                  : null;
                 return (
                   <div
                     key={r.id}
@@ -737,6 +763,19 @@ export default function SetterDealList({
                         >
                           {stageLabel(r.status)}
                         </span>
+                        {parkReason && (
+                          <span
+                            className="text-[10px] px-1.5 py-0.5 rounded-full bg-gray-100 text-gray-600 dark:bg-gray-700/60 dark:text-gray-300"
+                            title="Why it was parked"
+                          >
+                            why: {parkReason}
+                          </span>
+                        )}
+                        {parked && r.customer?.do_not_contact === true && (
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300">
+                            ⛔ Do Not Contact
+                          </span>
+                        )}
                         <span
                           className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${SOURCE_TONE_CLASS[src.tone]}`}
                           title={`Lead source: ${sourceLabel(r.lead_source)}`}
@@ -891,6 +930,16 @@ export default function SetterDealList({
                     >
                       <PencilSquareIcon className="w-3 h-3" /> Note
                     </button>
+                    {parked ? (
+                      <BringBackButton
+                        dealId={r.id}
+                        status={r.status}
+                        previousStatus={r.previous_status}
+                        dealType={r.deal_type}
+                        customerDnd={r.customer?.do_not_contact ?? null}
+                        onRevived={() => window.setTimeout(() => void load(), 1200)}
+                      />
+                    ) : (
                     <button
                       type="button"
                       disabled={rowBusy === r.id}
@@ -907,6 +956,7 @@ export default function SetterDealList({
                       <MoonIcon className="w-3 h-3" />
                       {nurtureArmed === r.id ? "Pick a reason ↓" : "Nurture"}
                     </button>
+                    )}
                   </div>
 
                   {nurtureArmed === r.id && (

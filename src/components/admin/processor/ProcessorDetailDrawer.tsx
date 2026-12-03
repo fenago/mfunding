@@ -24,6 +24,7 @@ import {
   type DealWithCustomer,
 } from "@/types/deals";
 import ParkReasonPicker from "@/components/shared/ParkReasonPicker";
+import BringBackButton from "@/components/shared/BringBackButton";
 import { dateTimeET } from "@/utils/time";
 import {
   openGhlUploadViaProxy,
@@ -1576,7 +1577,22 @@ export default function ProcessorDetailDrawer({
                     : "Do Not Contact — take them off the list"}
               </button>
             )}
-            {nurtureArmed ? (
+            {/* Parked → the way back, in place of "move to nurture" (which
+                means nothing on a deal that is already on the bench). */}
+            {parked ? (
+              <BringBackButton
+                variant="block"
+                dealId={dealId}
+                status={deal.status as string}
+                previousStatus={(deal.previous_status as string | null) ?? null}
+                dealType={(deal.deal_type as string | null) ?? null}
+                customerDnd={(customer.do_not_contact as boolean | null | undefined) ?? null}
+                onRevived={() => {
+                  onChanged();
+                  void load();
+                }}
+              />
+            ) : nurtureArmed ? (
               <ParkReasonPicker
                 label="Why is this being shelved?"
                 confirmLabel="Move to nurture"
