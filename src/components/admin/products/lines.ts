@@ -653,6 +653,11 @@ const BRIDGE: ProductLine = {
         unverified: true,
       },
     ],
+    tutorial: {
+      url: "https://claude.ai/artifact/RSyQMyqW2ZRYbHQQKr5m1z",
+      label: "Step-by-step tutorial: how to submit to Lendini (Funding Metrics portal)",
+      note: "8 marked-up screenshots, sign-in to the Submit button, on one page. Have the signed application, 3 bank statements, the per-month numbers from our underwriting, and each open advance's date and amount. CC Mia Stephenson.",
+    },
     box: [
       { k: "Funding", v: "$5,100 – $300,000" },
       { k: "Time in business", v: "8 months at Lendini · 5 months through Quick Fix Capital, their sister brand" },
