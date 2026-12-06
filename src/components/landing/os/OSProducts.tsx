@@ -4,6 +4,7 @@
 // COMPLIANCE: the MCA is a PURCHASE OF FUTURE RECEIVABLES — never a "loan", never
 // APR/interest language. Only the actual loan products use lending terminology.
 import { OSSection, Eyebrow, Display, Lede, CTAPrimary } from "./OSKit";
+import OSComingSoonPersonal from "./OSComingSoonPersonal";
 
 type Product = {
   name: string;
@@ -98,6 +99,9 @@ export default function OSProducts() {
       <p className="osprod-fine">
         Not a loan. A Merchant Cash Advance is a purchase of future receivables.
       </p>
+
+      {/* Personal financing — NOT offered; coming-soon notice only (no link, no form). */}
+      <OSComingSoonPersonal />
     </OSSection>
   );
 }

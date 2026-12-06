@@ -5,6 +5,7 @@ import { getAllProducts } from '../../data/products';
 import { OS_CSS, useOSFonts, OSSection, Eyebrow, Display, Lede, CTAPrimary } from '../../components/landing/os/OSKit';
 import OSNav from '../../components/landing/os/OSNav';
 import OSFooter from '../../components/landing/os/OSFooter';
+import OSComingSoonPersonal from '../../components/landing/os/OSComingSoonPersonal';
 import { MONEY_CSS, FAQAccordion, MoneyCTA } from '../../components/landing/os/money/MoneyKit';
 
 const HUB_FAQS = [
@@ -102,6 +103,8 @@ export default function BusinessLoansHubPage() {
             );
           })}
         </div>
+        {/* Personal financing — NOT offered; coming-soon notice only (no link, no form). */}
+        <OSComingSoonPersonal />
       </OSSection>
 
       {/* How to choose + comparison */}
