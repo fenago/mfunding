@@ -5,9 +5,12 @@
 // same list as `underwrite-deal`'s KNOWN_PRODUCTS, and merging them is the one
 // mistake this file invites.
 //
-//   ProductId (here) ................... 9 — what a FUNDER CAN OFFER
-//   KNOWN_PRODUCTS (underwrite-deal) ... 7 — what the MODEL MAY CLAIM of a deal
-//   lender_programs.product_type CHECK . the same 7
+//   ProductId (here) ................... 10 — what a FUNDER CAN OFFER
+//   KNOWN_PRODUCTS (underwrite-deal) ... 8 — what the MODEL MAY CLAIM of a deal
+//   lender_programs.product_type CHECK . the same 8
+//
+// (`asset_backed` joined all three on 2026-12-06 — a LOAN product whose only
+// funder is 1 West; see migration 20261206d_asset_backed_lending.)
 //
 // The two extra are `consumer` and `startup_robs_401k`. They are legitimate
 // funder products and must stay here; they are NOT legitimate product signals,
@@ -61,7 +64,8 @@ export type ProductId =
   | "invoice_factoring"
   | "real_estate_cre"
   | "consumer"
-  | "startup_robs_401k";
+  | "startup_robs_401k"
+  | "asset_backed";
 
 export const PRODUCT_LABEL: Record<ProductId, string> = {
   mca: "MCA",
@@ -73,6 +77,7 @@ export const PRODUCT_LABEL: Record<ProductId, string> = {
   real_estate_cre: "Real estate / CRE",
   consumer: "Consumer",
   startup_robs_401k: "Startup / ROBS 401k",
+  asset_backed: "Asset-backed loan",
 };
 
 // Compact labels for dense table cells (the Funder Guide products column). Same
@@ -89,6 +94,7 @@ export const PRODUCT_LABEL_SHORT: Record<ProductId, string> = {
   real_estate_cre: "CRE",
   consumer: "Consumer",
   startup_robs_401k: "Startup/ROBS",
+  asset_backed: "Asset-backed",
 };
 
 // `lender_types` enum value → canonical product. MCA absorbs revenue_based and
@@ -110,6 +116,8 @@ const TYPE_ALIAS: Record<string, ProductId> = {
   consumer: "consumer",
   startup: "startup_robs_401k",
   startup_robs_401k: "startup_robs_401k",
+  asset_backed: "asset_backed",
+  asset_based: "asset_backed",
 };
 
 export type ProductSource = { lender_types?: string[] | null; category?: { products?: unknown } | null };

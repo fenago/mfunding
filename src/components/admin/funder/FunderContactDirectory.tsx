@@ -182,6 +182,7 @@ const PRODUCT_LABEL: Record<string, string> = {
   equipment_financing: "Equipment",
   invoice_factoring: "Factoring",
   real_estate: "Real estate",
+  asset_backed: "Asset-backed",
 };
 const productsOf = (l: DirRow): string[] => {
   const raw = [

@@ -173,7 +173,7 @@ function AnalysisCard({ a }: { a: Analysis }) {
           })
           .eq("id", d.id),
       );
-      setMsg({ tone: "ok", text: `Saved ✓ — record now says ${rows[0]?.recommended_line ?? "no line fits"} (${rows[0]?.product_fit_source}).` });
+      setMsg({ tone: "ok", text: `Saved ✓ — record now says ${rows[0]?.recommended_line ?? (a.result.catchAll ? "no line fits → 1 West Lead" : "no line fits")} (${rows[0]?.product_fit_source}).` });
     } catch (e) {
       setMsg({ tone: "error", text: e instanceof Error ? e.message : "Save failed" });
     } finally {

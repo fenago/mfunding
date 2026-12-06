@@ -47,6 +47,8 @@ const PRODUCTS: Product[] = [
   { id: "equipment_financing", label: "Equip" },
   { id: "invoice_factoring", label: "Factoring" },
   { id: "startup_robs_401k", label: "Startup" },
+  // 2026-12-06 — one funder today (1 West), by owner ruling.
+  { id: "asset_backed", label: "Asset" },
 ];
 
 // Loan/traditional products used by the analysis buckets. MCA is deliberately

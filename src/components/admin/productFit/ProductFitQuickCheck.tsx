@@ -4,6 +4,7 @@ import supabase from "@/supabase";
 import { mustWrite } from "@/supabase/writes";
 import type { DealWithCustomer } from "@/types/deals";
 import {
+  ASSET_MIN,
   CREDIT_BANDS,
   USE_OF_FUNDS_OPTIONS,
   evaluateProductFit,
@@ -43,10 +44,12 @@ type Form = {
   soleProp: Tri;
   settlement: Tri;
   behind: Tri;
+  /** Asset-backed line: a business asset they could pledge. */
+  asset: Tri;
   speed: boolean;
 };
 
-const EMPTY: Form = { revenue: "", ask: "", tib: "", credit: "", state: "", use: "", positions: "", owed: "", bank: "", soleProp: "", settlement: "", behind: "", speed: false };
+const EMPTY: Form = { revenue: "", ask: "", tib: "", credit: "", state: "", use: "", positions: "", owed: "", bank: "", soleProp: "", settlement: "", behind: "", asset: "", speed: false };
 
 const num = (s: string): number | null => {
   const t = s.replace(/[$,\s]/g, "").toLowerCase();
@@ -165,6 +168,7 @@ export default function ProductFitQuickCheck({
       behindOnPayments: triBool(form.behind),
       bankAccount: form.bank || null,
       soleProp1099: triBool(form.soleProp),
+      hasAssetToPledge: triBool(form.asset),
       industry: deal?.customer?.industry ?? null,
       // Industry on list leads is scrambled — it can flag, never decide.
       industryTrusted: false,
@@ -240,7 +244,7 @@ export default function ProductFitQuickCheck({
         <span className="text-xs font-bold uppercase tracking-wide text-gray-700 dark:text-gray-200">Product fit — what can we actually place?</span>
         {result && headChip && (
           <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${headChip.cls}`}>
-            {result.best ? `${result.best.tab} · ${headChip.label}` : "nothing fits"}
+            {result.best ? `${result.best.tab} · ${headChip.label}` : result.catchAll ? "nothing fits → 1 West Lead" : "nothing fits"}
           </span>
         )}
         {result && result.reality.tone === "red" && (
@@ -307,6 +311,11 @@ export default function ProductFitQuickCheck({
             <Field label="In a debt-settlement program?">
               <TriSelect value={form.settlement} onChange={(v) => set("settlement", v)} />
             </Field>
+            {(num(form.ask) ?? 0) >= ASSET_MIN && (
+              <Field label="Business asset to pledge?" hint="asset-backed, $100K+ — 1 West decides what counts">
+                <TriSelect value={form.asset} onChange={(v) => set("asset", v)} />
+              </Field>
+            )}
             {(num(form.positions) ?? 0) > 0 && (
               <Field label="Behind on any payment?">
                 <TriSelect value={form.behind} onChange={(v) => set("behind", v)} yes="Behind" no="Current" />

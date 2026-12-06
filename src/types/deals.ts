@@ -91,7 +91,10 @@ export type DealType =
   | "line_of_credit"
   | "sba"
   | "equipment_financing"
-  | "vcf";
+  | "vcf"
+  /** Asset-backed LOAN (2026-12-06) — credit, so lending language is correct.
+   *  Only funder: 1 West (PRIMARY on this line). */
+  | "asset_backed";
 
 /** Products a merchant can be shopping for. Multi-select on the deal
  *  (deals.products_interested) — a merchant may want several. Values match the
@@ -103,7 +106,8 @@ export type ProductInterest =
   | "line_of_credit"
   | "equipment_financing"
   | "cre"
-  | "debt_relief";
+  | "debt_relief"
+  | "asset_backed";
 
 /** Display order + short chip labels for the products a merchant wants. The GHL
  *  contact tag is derived mechanically: `product-` + value with underscores → dashes
@@ -117,6 +121,7 @@ export const PRODUCT_INTEREST_OPTIONS: { value: ProductInterest; label: string; 
   { value: "equipment_financing", label: "Equip", full: "Equipment financing" },
   { value: "cre", label: "CRE", full: "Commercial real estate" },
   { value: "debt_relief", label: "Relief", full: "Debt relief" },
+  { value: "asset_backed", label: "Asset", full: "Asset-backed loan" },
 ];
 
 /** The GHL contact tag for a product interest (mca → product-mca). Kept in sync
@@ -511,6 +516,7 @@ export const DEAL_TYPE_CONFIG: Record<DealType, { label: string; shortLabel: str
   sba: { label: "SBA Loan", shortLabel: "SBA" },
   equipment_financing: { label: "Equipment Financing", shortLabel: "Equipment" },
   vcf: { label: "VCF Debt Relief", shortLabel: "VCF" },
+  asset_backed: { label: "Asset-Backed Loan", shortLabel: "Asset-Backed" },
 };
 
 export const MARKET_CONFIG: Record<Market, { label: string }> = {

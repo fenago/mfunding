@@ -1,5 +1,6 @@
 import supabase from "../supabase";
 import { ok, unreadable, orElse, type Readable } from "../lib/readable";
+import { hasProduct } from "../lib/lenderProducts";
 
 interface DealProfile {
   deal_type: string;
@@ -46,6 +47,13 @@ const DEAL_TYPE_TO_LENDER_TYPE: Record<string, string[]> = {
   equipment_financing: ["equipment_financing", "equipment_loan"],
 };
 
+// Asset-backed (2026-12-06) is matched STRICTLY on the canonical product list
+// (lender_types ∪ category.products — see lib/lenderProducts). No lender_types
+// enum value exists for it, and the owner's ruling is that 1 West is its only
+// funder: a lender with no recorded types must NOT slip through as "product type
+// not specified", which is what the generic branch below would do.
+const STRICT_PRODUCT_DEAL_TYPES = new Set(["asset_backed"]);
+
 // Map credit scores to paper types
 function getCreditTier(score: number | null | undefined): string | null {
   if (!score) return null;
@@ -75,7 +83,7 @@ export async function getMatchingLendersRead(dealProfile: DealProfile): Promise<
   // Fetch all active/approved lenders
   const { data: lenders, error } = await supabase
     .from("lenders")
-    .select("id, company_name, status, lender_types, paper_types, min_credit_score, min_funding_amount, max_funding_amount, min_monthly_revenue, min_time_in_business, commission_type, commission_rate")
+    .select("id, company_name, status, lender_types, category, paper_types, min_credit_score, min_funding_amount, max_funding_amount, min_monthly_revenue, min_time_in_business, commission_type, commission_rate")
     .in("status", ["live_vendor", "approved"]);
 
   if (error) return unreadable<LenderMatch[]>(error.message);
@@ -92,7 +100,11 @@ export async function getMatchingLendersRead(dealProfile: DealProfile): Promise<
     const reasons: string[] = [];
 
     // 1. Check deal type compatibility (30 pts)
-    if (lender.lender_types && lender.lender_types.length > 0) {
+    if (STRICT_PRODUCT_DEAL_TYPES.has(dealProfile.deal_type)) {
+      if (!hasProduct(lender, "asset_backed")) continue;
+      score += 30;
+      reasons.push("Offers this product type");
+    } else if (lender.lender_types && lender.lender_types.length > 0) {
       const hasMatchingType = lender.lender_types.some((lt: string) =>
         relevantLenderTypes.includes(lt.toLowerCase())
       );
@@ -209,8 +221,11 @@ export async function getMatchingLendersRead(dealProfile: DealProfile): Promise<
     // floor is +10, so `score > 0` excluded nothing — but it removes the trap
     // documented on DealProfile.credit_score above, where one added field turns
     // a ranking penalty into a silent disappearance.
+    // `category` is selected only for the asset-backed product check above.
+    const { category: _category, ...row } = lender;
+    void _category;
     matches.push({
-      ...(lender as LenderMatch),
+      ...(row as LenderMatch),
       score,
       reasons,
     });

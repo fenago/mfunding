@@ -3615,6 +3615,7 @@ Deno.serve(async (req) => {
           live_sba_desks: rows.filter((r) => prodsOf(r).includes("sba_loan")).length,
           live_loc_desks: rows.filter((r) => prodsOf(r).includes("line_of_credit")).length,
           live_factoring_desks: rows.filter((r) => prodsOf(r).includes("invoice_factoring")).length,
+          live_asset_backed_desks: rows.filter((r) => prodsOf(r).includes("asset_backed")).length,
           live_true_consolidation_desks: rows.filter((r) =>
             consolTypesOf(r).some((t) => /payoff|true/.test(t))).length,
           live_reverse_consolidation_desks: rows.filter((r) =>
@@ -3717,6 +3718,9 @@ Deno.serve(async (req) => {
       "\"invoice_factoring\", \"line_of_credit\" or \"term_loan\" ONLY when there is a real signal in the merchant " +
       "record or use-of-funds (owned collateral, a stated equipment/property purchase, B2B receivables, an " +
       "industry that obviously implies it). Do NOT force a product in without evidence. " +
+      "Add \"asset_backed\" (an asset-backed LOAN — 1 West is our only funder for it) ONLY when the amount requested " +
+      "is $100,000 or more AND the record names a specific business asset the merchant could pledge; never infer an " +
+      "asset, and never imply any asset type qualifies (the funder publishes no collateral list). " +
       "Do NOT name any funder — the funder shortlist is matched deterministically in code from this profile. " +
       // ── THE THREE ADDED LENSES ────────────────────────────────────────────────
       // Each reasons INSIDE numbers computed in code. The model explains a trade; it
@@ -3957,11 +3961,13 @@ Deno.serve(async (req) => {
     const KNOWN_PRODUCTS = [
       "mca", "term_loan", "line_of_credit", "sba_loan", "real_estate_cre",
       "equipment_financing", "invoice_factoring",
+      "asset_backed", // 2026-12-06 — = lender_programs.product_type CHECK (migration 20261206d)
     ];
     // Tolerate the shorthand the prompt's bucket names use.
     const PRODUCT_ALIASES: Record<string, string> = {
       sba: "sba_loan", equipment: "equipment_financing", real_estate: "real_estate_cre",
       cre: "real_estate_cre", factoring: "invoice_factoring", loc: "line_of_credit",
+      asset_based: "asset_backed", asset_based_lending: "asset_backed", asset_backed_loan: "asset_backed",
     };
     const productSignals = Array.from(new Set([
       "mca",

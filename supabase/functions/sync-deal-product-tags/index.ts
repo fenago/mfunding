@@ -32,6 +32,7 @@ function json(body: unknown, status = 200) {
 const PRODUCTS = new Set([
   "mca", "term_loan", "sba_loan", "line_of_credit",
   "equipment_financing", "cre", "debt_relief",
+  "asset_backed", // 2026-12-06 → tag product-asset-backed
 ]);
 const productTag = (p: string) => `product-${p.replace(/_/g, "-")}`;
 

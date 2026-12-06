@@ -52,6 +52,23 @@ const DOC_LABELS: Record<string, string> = {
 };
 
 /** Docs on file = the closer-ticked deals.doc_checklist. Source of truth. */
+// deals.deal_type → the product as the model should name it. Mirrors
+// DEAL_TYPE_CONFIG in src/types/deals.ts; an unknown value is passed through
+// verbatim rather than guessed into MCA.
+const PRODUCT_LABELS: Record<string, string> = {
+  mca: "MCA (purchase of future receivables — never a loan)",
+  vcf: "VCF (debt relief)",
+  term_loan: "Term loan (credit — lending language is correct)",
+  line_of_credit: "Line of credit (credit — lending language is correct)",
+  sba: "SBA loan (credit — lending language is correct)",
+  equipment_financing: "Equipment financing (credit — lending language is correct)",
+  asset_backed: "Asset-backed loan via 1 West (credit — lending language is correct; collateral types unpublished)",
+};
+function productLabelFor(dealType: string | null | undefined): string {
+  const k = String(dealType ?? "").trim();
+  return PRODUCT_LABELS[k] ?? (k || "unknown product");
+}
+
 function docsOnFile(deal: Row): Set<string> {
   const present = new Set<string>();
   for (const [slug, on] of Object.entries((deal.doc_checklist ?? {}) as Record<string, unknown>)) {
@@ -204,7 +221,10 @@ Deno.serve(async (req) => {
 
     // ---- CONTEXT ASSEMBLY --------------------------------------------------
     // 1) The deal.
-    const { data: deal, error: dErr } = await db
+    // The select string is concatenated, which supabase-js cannot parse into a
+    // row type (it yields GenericStringError and fails `deno check`), so the
+    // result is typed as a plain Row here — a typing change only.
+    const { data: dealRaw, error: dErr } = await db
       .from("deals")
       .select(
         "id, customer_id, deal_number, deal_type, status, previous_status, amount_requested, amount_funded, " +
@@ -218,10 +238,11 @@ Deno.serve(async (req) => {
       .eq("id", dealId)
       .maybeSingle();
     if (dErr) return json({ error: `could not load deal: ${dErr.message}` }, 502);
+    const deal = dealRaw as unknown as Row | null;
     if (!deal) return json({ error: "Deal not found." }, 404);
 
     // 2) The merchant.
-    const { data: customer } = await db
+    const { data: customerRaw } = await db
       .from("customers")
       .select(
         "id, business_name, first_name, last_name, email, phone, industry, business_type, ein, " +
@@ -230,6 +251,7 @@ Deno.serve(async (req) => {
       )
       .eq("id", deal.customer_id)
       .maybeSingle();
+    const customer = customerRaw as unknown as Row | null;
 
     // 3) Submissions → which funders, when, what they said.
     const { data: subs } = await db
@@ -380,7 +402,10 @@ Deno.serve(async (req) => {
     const context = {
       deal: {
         deal_number: deal.deal_number,
-        product: deal.deal_type === "vcf" ? "VCF (debt relief)" : "MCA (purchase of future receivables)",
+        // Product-aware: only an MCA is "a purchase of future receivables". The
+        // credit products (term, LOC, SBA, equipment, asset-backed) ARE loans and
+        // must not be handed MCA framing — labelling them all "MCA" did that.
+        product: productLabelFor(deal.deal_type as string),
         deal_type: deal.deal_type,
         pipeline_stage: deal.status,
         amount_requested: deal.amount_requested,
@@ -507,7 +532,7 @@ Deno.serve(async (req) => {
       "- An MCA is a PURCHASE OF FUTURE RECEIVABLES. It is NOT a loan. Never write 'loan', 'borrow', 'lend',",
       "  'interest rate', or 'APR' about an MCA. Correct terms: advance, funding, capital, factor rate, payback,",
       "  retrieval/holdback, purchase of future receivables.",
-      "- Actual loan products (term loan, SBA, LOC, equipment financing) may use normal lending terminology.",
+      "- Actual loan products (term loan, SBA, LOC, equipment financing, asset-backed loan) may use normal lending terminology.",
       "- Funders are 'funders', not 'lenders', on MCA deals.",
     ].join("\n");
 

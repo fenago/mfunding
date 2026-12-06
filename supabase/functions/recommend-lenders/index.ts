@@ -244,6 +244,98 @@ function lenderForPrompt(l: Lender, program?: Record<string, unknown> | null, re
   return out;
 }
 
+// deno-lint-ignore no-explicit-any
+async function recommendAssetBacked(db: any, dealId: string, deal: Lender, cust: Lender, model: string) {
+  const { data: lrows, error: lErr } = await db
+    .from("lenders").select("id, company_name, status, category")
+    .in("status", ["live_vendor", "approved"]);
+  if (lErr) return json({ error: `could not load lenders: ${lErr.message}` }, 502);
+  const carriers = ((lrows ?? []) as Lender[]).filter((l) =>
+    Array.isArray(l.category?.products) &&
+    (l.category.products as unknown[]).some((p) => String(p).toLowerCase().trim() === "asset_backed"));
+  if (carriers.length === 0) {
+    return json({ error: "No live funder carries asset-backed lending (expected 1 West). Nothing was recommended." }, 422);
+  }
+  const { data: progs, error: pErr } = await db
+    .from("lender_programs")
+    .select("lender_id, approval_min, approval_max, min_credit_score, annual_revenue_required, time_in_business_months, min_daily_balance, term_text, cost_of_capital, time_to_approve")
+    .eq("product_type", "asset_backed").eq("is_active", true)
+    .in("lender_id", carriers.map((l) => l.id));
+  if (pErr) return json({ error: `could not load asset-backed programs: ${pErr.message}` }, 502);
+  const progOf = new Map(((progs ?? []) as Lender[]).map((p) => [p.lender_id as string, p]));
+
+  const ask = Number(deal.amount_requested) || null;
+  const monthly = Number(cust.monthly_revenue) || null;
+  const months = Number(cust.time_in_business) || null;
+  const ficoNums = String(cust.credit_score_range ?? "").match(/\d{3}/g)?.map(Number) ?? [];
+  const ficoLow = /under|below|</i.test(String(cust.credit_score_range ?? "")) ? null : (ficoNums.length ? Math.min(...ficoNums) : null);
+
+  const recommendations = carriers.map((l) => {
+    const p = progOf.get(l.id) ?? null;
+    const dq: string[] = [];
+    const watch: string[] = [
+      "Collateral types are NOT published — confirm with 1 West that the borrower's asset qualifies before promising anything.",
+      "No document list is published for asset-backed — ask 1 West what the file needs beyond the application and 4 months of statements.",
+      "We are paid a share of 1 West's compensation, which is unknown — quote no commission figure.",
+    ];
+    const reasons: string[] = ["Our only funder for asset-backed lending — PRIMARY on this line (owner ruling 2026-12-06)."];
+    if (!p) {
+      watch.unshift("No active asset-backed program row on file for this funder — criteria unrecorded.");
+    } else {
+      reasons.push(`Partner Guide: ${money(p.approval_min)}–${money(p.approval_max)}, ${p.term_text ?? "term unrecorded"}, ${p.time_to_approve ?? "timeline unrecorded"}.`);
+      const chk = (label: string, have: number | null, need: number | null, fmt: (n: number) => string) => {
+        if (need == null) return;
+        if (have == null) watch.push(`${label}: not on file — 1 West's minimum is ${fmt(need)}; verify.`);
+        else if (have < need) dq.push(`${label} ${fmt(have)} is below 1 West's minimum ${fmt(need)}`);
+      };
+      chk("Amount requested", ask, p.approval_min != null ? Number(p.approval_min) : null, (n) => money(n)!);
+      chk("Annual revenue", monthly != null ? monthly * 12 : null, p.annual_revenue_required != null ? Number(p.annual_revenue_required) : null, (n) => money(n)!);
+      chk("Time in business", months, p.time_in_business_months != null ? Number(p.time_in_business_months) : null, (n) => `${n} mo`);
+      chk("Credit", ficoLow, p.min_credit_score != null ? Number(p.min_credit_score) : null, (n) => String(n));
+      if (p.min_daily_balance != null) watch.push(`Average daily balance must be ${money(p.min_daily_balance)}+ (1 West minimum) — check the statements.`);
+      if (ask != null && p.approval_max != null && ask > Number(p.approval_max)) watch.push(`Ask ${money(ask)} is above the ${money(p.approval_max)} maximum.`);
+    }
+    return {
+      lender_id: l.id as string,
+      lender_name: l.company_name as string,
+      fit: dq.length ? "poor" : "possible",
+      qualifies: dq.length === 0,
+      disqualifiers: dq,
+      qualifiesVerified: null,
+      disqualifiersVerified: [],
+      flip: false,
+      reasons,
+      watch_outs: watch,
+      docsReady: false,
+      docsMissing: [],
+      docsAdvisory: [],
+    };
+  });
+
+  const qualifying = recommendations.filter((r) => r.qualifies).length;
+  const summary = qualifying
+    ? "Asset-backed loan: 1 West is the only funder on this line. Confirm the collateral with 1 West before promising anything — collateral types are not published."
+    : "Asset-backed loan: the merchant misses 1 West's published minimum on this line. No line fits → send to 1 West as a Lead (up to 25%). Salesperson: Dr. Ernesto Lee; tracking ID: our deal number.";
+
+  const { error: wErr } = await db.from("deals").update({
+    ai_lender_recommendations: { summary, recommendations, underwriting: null, mode: "asset_backed_deterministic" },
+    ai_recommended_at: new Date().toISOString(),
+  }).eq("id", dealId);
+  if (wErr) return json({ error: `could not save recommendations: ${wErr.message}` }, 502);
+
+  return json({
+    ok: true,
+    deal_id: dealId,
+    model: `deterministic (asset-backed) — ${model} not called`,
+    summary,
+    recommendations,
+    underwriting: null,
+    missing_fields: [],
+    considered: carriers.length,
+    submit_now: 0,
+  });
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -267,6 +359,16 @@ Deno.serve(async (req) => {
       .eq("id", dealId).single();
     if (dErr || !deal) return json({ error: `deal not found: ${dErr?.message}` }, 404);
     const cust = (deal.customer ?? {}) as Lender;
+
+    // ASSET-BACKED (2026-12-06) — DETERMINISTIC, no model. The owner's ruling is
+    // that 1 West is the only funder on this line, so there is nothing to rank;
+    // and the prompt below is written for MCA ("never call it a loan"), which is
+    // exactly the wrong frame for a loan product. The funder is whoever carries
+    // `asset_backed` in category.products (1 West today), gated on its own
+    // lender_programs row. An unknown merchant value never disqualifies.
+    if (deal.deal_type === "asset_backed") {
+      return await recommendAssetBacked(db, dealId, deal as Lender, cust, model);
+    }
 
     // 2) Funder network — pull everything, then keep the ones with a name and
     //    at least one criteria/submission field to reason about.

@@ -4,7 +4,8 @@
 // loans." One mca_applications row, one form, a Product-requested selector at the
 // top. MCA stays the core and is UNCHANGED: on product_requested = 'mca' nothing in
 // this file renders and no new field is required. The sections below appear only
-// for a credit product (term loan / line of credit / equipment financing / SBA).
+// for a credit product (term loan / line of credit / equipment financing / SBA /
+// asset-backed — the last added 2026-12-06; its only funder is 1 West).
 //
 // COMPLIANCE: these sections exist only on the credit path, so they may say "loan"
 // (they ARE loan products). Nothing here may render on the MCA path — an MCA is a
@@ -25,6 +26,7 @@ export const PRODUCT_OPTIONS = [
   { value: "line_of_credit", label: "Line of credit" },
   { value: "equipment_financing", label: "Equipment financing" },
   { value: "sba_loan", label: "SBA loan" },
+  { value: "asset_backed", label: "Asset-backed loan" },
 ] as const;
 /** = lender_programs.product_type values, verbatim (DB check constraint). */
 export type ProductRequested = (typeof PRODUCT_OPTIONS)[number]["value"];
@@ -72,6 +74,10 @@ export interface CreditForm {
   landlord_phone: string;
   real_estate_owned: string;         // "" | none | residential | commercial | both
   monthly_card_processing: string;
+  // Asset-backed only (migration 20261206d): the asset the borrower says they
+  // would pledge, in their words. 1 West publishes no collateral list, so this
+  // is a question for 1 West — never a qualification.
+  collateral_description: string;
 }
 
 const EMPTY_OWNER: AdditionalOwner = {
@@ -103,6 +109,7 @@ export const EMPTY_CREDIT: CreditForm = {
   landlord_phone: "",
   real_estate_owned: "",
   monthly_card_processing: "",
+  collateral_description: "",
 };
 
 export const isCreditProduct = (p: ProductRequested) => p !== "mca";
@@ -110,11 +117,11 @@ export const isCreditProduct = (p: ProductRequested) => p !== "mca";
 const isProduct = (v: unknown): v is ProductRequested =>
   PRODUCT_OPTIONS.some((o) => o.value === v);
 
-/** deals.recommended_line (Product Fit engine: micro|wc|bridge|term|gig|relief) →
- *  the product to preselect on a FRESH application. Only 'term' maps to a credit
- *  product; every other line is an advance (or VCF), so it stays MCA. */
+/** deals.recommended_line (Product Fit engine: micro|wc|bridge|term|asset|gig|relief)
+ *  → the product to preselect on a FRESH application. Only 'term' and 'asset' map
+ *  to a credit product; every other line is an advance (or VCF), so it stays MCA. */
 export function productFromRecommendedLine(line: unknown): ProductRequested {
-  return line === "term" ? "term_loan" : "mca";
+  return line === "term" ? "term_loan" : line === "asset" ? "asset_backed" : "mca";
 }
 
 const str = (v: unknown) => (v === null || v === undefined ? "" : String(v));
@@ -153,6 +160,7 @@ export function creditFromRow(row: Record<string, unknown>): CreditForm {
     landlord_phone: str(row.landlord_phone),
     real_estate_owned: str(row.real_estate_owned),
     monthly_card_processing: str(row.monthly_card_processing),
+    collateral_description: str(row.collateral_description),
   };
 }
 
@@ -212,6 +220,7 @@ export function creditPayload(c: CreditForm): Record<string, unknown> {
     landlord_phone: nz(c.landlord_phone),
     real_estate_owned: nz(c.real_estate_owned),
     monthly_card_processing: num(c.monthly_card_processing),
+    collateral_description: c.product_requested === "asset_backed" ? nz(c.collateral_description) : null,
   };
 }
 
@@ -300,6 +309,7 @@ export default function CreditProductSections({
     patch({ debt_schedule: value.debt_schedule.map((d, j) => (j === i ? { ...d, [k]: v } : d)) });
   const isSba = p === "sba_loan";
   const isEquip = p === "equipment_financing";
+  const isAsset = p === "asset_backed";
   const productLabel = PRODUCT_OPTIONS.find((o) => o.value === p)?.label ?? "Credit";
 
   return (
@@ -351,6 +361,20 @@ export default function CreditProductSections({
         <input type="number" className={inputCls} value={value.monthly_card_processing}
           onChange={(e) => patch({ monthly_card_processing: e.target.value })} /></div>
       <div className="hidden sm:block" />
+
+      {/* ── Asset-backed: the collateral, as the borrower describes it ── */}
+      {isAsset && (
+        <>
+          <SectionHead
+            title="Asset to pledge"
+            hint="In the borrower's words. 1 West publishes no list of acceptable collateral — ask 1 West before promising that this asset qualifies."
+          />
+          <div className="sm:col-span-2"><Lbl>What asset would secure the loan?</Lbl>
+            <textarea rows={2} className={inputCls} placeholder="What it is, roughly what it's worth, and whether anything is owed on it"
+              value={value.collateral_description}
+              onChange={(e) => patch({ collateral_description: e.target.value })} /></div>
+        </>
+      )}
 
       {/* ── Equipment ── */}
       {isEquip && (

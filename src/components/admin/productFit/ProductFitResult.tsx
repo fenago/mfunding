@@ -161,7 +161,11 @@ export default function ProductFitResult({ result, compact = false }: { result: 
               </span>
               <span>
                 Reach ⭐ <b className="text-gray-900 dark:text-white">{rangeText(best.reach)}</b>
-                {best.vocab === "credit" && <span className="text-gray-400"> (capacity, our estimate)</span>}
+                {best.id === "asset" ? (
+                  <span className="text-gray-400"> (set by the asset and the lender — not estimated)</span>
+                ) : (
+                  best.vocab === "credit" && <span className="text-gray-400"> (capacity, our estimate)</span>
+                )}
               </span>
               {best.payment && (
                 <span title={best.payment.basis}>
@@ -174,6 +178,15 @@ export default function ProductFitResult({ result, compact = false }: { result: 
                   {runnerUp.reach && <> ({rangeText(runnerUp.reach)})</>}
                 </span>
               )}
+            </div>
+          </>
+        ) : result.catchAll ? (
+          <>
+            <div className="text-sm font-bold text-red-700 dark:text-red-300">No Momentum line fits today.</div>
+            {/* Owner's rule 2026-12-06 — the catch-all. */}
+            <div className="mt-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-100">
+              <div className="font-bold">{result.catchAll.title}</div>
+              {!compact && <div className="mt-0.5 text-xs">{result.catchAll.body}</div>}
             </div>
           </>
         ) : (

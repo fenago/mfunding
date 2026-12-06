@@ -21,11 +21,22 @@
 //     They are NOT funder criteria and the UI never presents them as such.
 //
 // Vocabulary: advance lines (micro / wc / bridge / gig) are purchases of future
-// receivables and the word "loan" never attaches to them. The term line is real
-// credit and uses lending language. Relief is neither.
+// receivables and the word "loan" never attaches to them. The term and asset
+// lines are real credit and use lending language. Relief is neither.
+//
+// Asset-Backed Lending (line `asset`, 2026-12-06): 1 West is its only funder and
+// PRIMARY there. Its gates are 1 West's MINIMUM band from the Partner Guide —
+// one band printed under all eight of their products — plus the $100K floor of
+// the asset-backed column. Which collateral counts is NOT published, so the
+// asset gate can never PASS: at best it is UNKNOWN ("closer confirms with 1
+// West"), which caps the line at fits_if by construction.
+//
+// Catch-all (owner's rule, 2026-12-06): when no line fits, the result carries
+// `catchAll` — send it to 1 West as a LEAD. Not when the merchant is in a
+// debt-settlement program (a hard stop the catch-all itself excludes).
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { LINES, type ProductLine, type FunderSlot } from "@/components/admin/products/lines";
+import { LINES, ONE_WEST_CATCH_ALL, type ProductLine, type FunderSlot } from "@/components/admin/products/lines";
 import { BITTY_PROHIBITED } from "@/components/admin/funder/bittyIndustries";
 
 // ── OUR rules of thumb (owner-approved method, NOT funder rules) ─────────────
@@ -49,6 +60,9 @@ export const RULE_MICRO_ASK_CEILING = 25_000;
 export const RULE_MICRO_REVENUE_CEILING = 25_000;
 /** Debt service above this share of revenue is "crushing" → Relief is worth raising. */
 export const RULE_RELIEF_DEBT_SERVICE = 0.4;
+/** Asset-backed floor and cap — 1 West Partner Guide, asset-backed column ($100K – $10M). */
+export const ASSET_MIN = 100_000;
+export const ASSET_MAX = 10_000_000;
 /** Statements whose latest month is older than this are stale for a submission. */
 export const RULE_STALE_STATEMENT_DAYS = 45;
 /** Underwriting sanity: an average daily balance this many times monthly revenue means the read is broken. */
@@ -56,8 +70,8 @@ export const RULE_BROKEN_ADB_MULTIPLE = 20;
 export const RULE_BROKEN_MIN_ADB = 25_000;
 
 // ── Types ────────────────────────────────────────────────────────────────────
-export type LineId = "micro" | "wc" | "bridge" | "term" | "gig" | "relief";
-export const LINE_IDS: LineId[] = ["micro", "wc", "bridge", "term", "gig", "relief"];
+export type LineId = "micro" | "wc" | "bridge" | "term" | "asset" | "gig" | "relief";
+export const LINE_IDS: LineId[] = ["micro", "wc", "bridge", "term", "asset", "gig", "relief"];
 
 export type UseOfFunds =
   | "inventory"
@@ -117,6 +131,10 @@ export type FitInput = {
   industry?: string | null;
   /** False for UCC-list leads, whose industry is scrambled — never gate hard on it. */
   industryTrusted?: boolean;
+  /** Asset-backed only: does the business have an asset it could pledge? `true`
+   *  never PASSES the gate — 1 West publishes no collateral list, so a named
+   *  asset is still "confirm with 1 West". `false` fails the asset line. */
+  hasAssetToPledge?: boolean | null;
 };
 
 export type GateStatus = "pass" | "fail" | "unknown";
@@ -176,6 +194,14 @@ export type RealityCheck = {
   advanceReach: Range | null;
 };
 
+/** Owner's rule 2026-12-06: nothing fits (or not ready) → 1 West as a LEAD. */
+export type CatchAll = {
+  title: string;
+  body: string;
+  /** 1 West's lenders.id — the only place a catch-all Lead goes. */
+  lenderId: string;
+};
+
 export type FitResult = {
   source: "stated" | "verified";
   ranked: LineFit[];
@@ -187,6 +213,9 @@ export type FitResult = {
   sayToMerchant: string;
   /** Everything marked UNKNOWN on the best line, as questions. */
   askTheMerchant: string[];
+  /** Set when NO line fits: send the file to 1 West as a Lead. Null otherwise,
+   *  and null when a debt-settlement hard stop forbids any send. */
+  catchAll: CatchAll | null;
 };
 
 // ── Citation: resolve a gate's source text from lines.ts ─────────────────────
@@ -570,6 +599,33 @@ function buildTerm(ctx: Ctx, line: ProductLine, cred: Range | null): Built {
   };
 }
 
+/**
+ * Asset-backed (1 West, PRIMARY). Not sized off cash flow: a loan secured by an
+ * asset over 1–30 years is sized by the asset and the lender, neither of which
+ * we know — so the line carries no reach and no payment estimate, and the
+ * amount gate tests the ASK against the $100K–$10M column.
+ */
+function buildAsset(ctx: Ctx, line: ProductLine): Built {
+  const band = cite("asset", "primary", "Minimum qualification");
+  const g: Gate[] = [
+    gateAmount(ctx, null, ASSET_MIN, ASSET_MAX, cite("asset", "primary", "Funding"), ""),
+    gateMin("$100K+/yr revenue", ctx.rev === null ? null : ctx.rev * 12, 100_000, "$", band, "What are your annual sales?"),
+    gateMin("6+ months trading", ctx.tib, 6, " mo", band, "How long have you been in business?"),
+    gateCredit(ctx, 550, band),
+    gateMin("$1,000 avg daily balance", n(ctx.i.avgDailyBalance), 1_000, "$", band, "What's your typical daily balance?"),
+  ];
+  const collateral = cite("asset", "primary", "Collateral types");
+  const has = ctx.i.hasAssetToPledge;
+  g.push(
+    has === false
+      ? { label: "Asset to pledge", status: "fail", detail: "no business asset to secure the loan", cite: collateral }
+      : has === true
+        ? { label: "Asset to pledge", status: "unknown", detail: "asset named — 1 West publishes no collateral list; confirm with 1 West before promising", ask: "Confirm with 1 West that this asset qualifies", cite: collateral }
+        : { label: "Asset to pledge", status: "unknown", detail: "collateral types not published", ask: "Is there a business asset you could pledge to secure the loan?", cite: collateral },
+  );
+  return { product: "Asset-backed loan", reach: null, funders: [funder(line, "primary", g, null)] };
+}
+
 function buildGig(ctx: Ctx, line: ProductLine, adv: Range | null): Built {
   const sp = ctx.i.soleProp1099;
   const g: Gate[] = [
@@ -639,9 +695,10 @@ function buildRelief(ctx: Ctx, line: ProductLine): Built {
 // ── Line assembly ────────────────────────────────────────────────────────────
 const VERDICT_RANK: Record<Verdict, number> = { fits: 0, fits_if: 1, no: 2, stop: 3 };
 /** Cheapest-first base order (OUR reading of the pricing rows in lines.ts). */
-const COST_ORDER: Record<LineId, number> = { term: 0, wc: 1, micro: 2, bridge: 3, gig: 4, relief: 5 };
+const COST_ORDER: Record<LineId, number> = { term: 0, asset: 0.5, wc: 1, micro: 2, bridge: 3, gig: 4, relief: 5 };
 const COST_NOTE: Record<LineId, string> = {
   term: "cheapest money — priced per month, not a factor",
+  asset: "8–14% APR is 1 West's published envelope over 1–30 years — the matched lender prices it",
   wc: "factor from ~1.20–1.30, the cheapest advance paper",
   micro: "factor ~1.39–1.59 over 50–69 weeks",
   bridge: "buy from 1.25 plus up to 15 pts, short term — expensive",
@@ -679,7 +736,9 @@ function assemble(id: LineId, b: Built, ctx: Ctx, stops: HardStop[]): LineFit {
   // Payment estimate at the amount we'd actually place.
   let payment: LineFit["payment"] = null;
   const amt = ctx.ask !== null ? (reach ? Math.min(ctx.ask, reach.high) : ctx.ask) : reach?.high ?? null;
-  if (amt && amt > 0) {
+  // Asset-backed carries no estimate: 1–30 year terms on an unknown asset are
+  // not something our 36-month rule of thumb can price honestly.
+  if (amt && amt > 0 && id !== "asset") {
     if (line.vocab === "credit") {
       payment = {
         low: amortPayment(amt, RULE_CREDIT_RATE_MONTHLY.low, RULE_CREDIT_TERM_MONTHS),
@@ -722,6 +781,8 @@ function preference(l: LineFit, ctx: Ctx, needsRelief: boolean): number {
   if (l.id === "relief" && needsRelief) p = -1;
   // Credit is not same-day money — a merchant who needs it in 48h goes to an advance first.
   if (l.id === "term" && ctx.i.wantsSpeed) p = 3.5;
+  // Asset-backed takes 2–4 weeks (Partner Guide) — slower still.
+  if (l.id === "asset" && ctx.i.wantsSpeed) p = 4.5;
   // Below Reliant's $10K floor, Micro is the cheapest real option.
   if (l.id === "micro" && ctx.ask !== null && ctx.ask < 10_000) p = 0.5;
   return p;
@@ -764,6 +825,7 @@ export function evaluateProductFit(input: FitInput): FitResult {
     assemble("wc", buildWc(ctx, byId("wc"), adv), ctx, stops),
     assemble("bridge", buildBridge(ctx, byId("bridge"), adv), ctx, stops),
     assemble("term", buildTerm(ctx, byId("term"), cred), ctx, stops),
+    assemble("asset", buildAsset(ctx, byId("asset")), ctx, stops),
     assemble("gig", buildGig(ctx, byId("gig"), adv), ctx, stops),
     assemble("relief", buildRelief(ctx, byId("relief")), ctx, stops),
   ];
@@ -798,6 +860,14 @@ export function evaluateProductFit(input: FitInput): FitResult {
     ? Array.from(new Set((best.funders.find((f) => f.verdict !== "no")?.gates ?? []).filter((g) => g.status === "unknown" && g.ask).map((g) => g.ask!)))
     : [];
 
+  // Owner's rule 2026-12-06: no line fits → 1 West as a LEAD. The catch-all
+  // itself excludes a merchant in a debt-settlement program, so that hard stop
+  // suppresses it; every other no-fit gets it.
+  const catchAll: CatchAll | null =
+    best || input.inDebtSettlement
+      ? null
+      : { title: CATCH_ALL_TITLE, body: ONE_WEST_CATCH_ALL.body, lenderId: ONE_WEST_LENDER_ID };
+
   return {
     source: input.revenueSource,
     ranked,
@@ -805,11 +875,18 @@ export function evaluateProductFit(input: FitInput): FitResult {
     runnerUp,
     hardStops: stops,
     reality,
-    defense: defend(best, runnerUp, ranked, ctx),
-    sayToMerchant: sayTo(best, ctx, reality, stops),
+    defense: defend(best, runnerUp, ranked, ctx, catchAll),
+    sayToMerchant: sayTo(best, ctx, reality, stops, catchAll),
     askTheMerchant,
+    catchAll,
   };
 }
+
+/** The one-line catch-all instruction — the owner's wording, 2026-12-06. */
+export const CATCH_ALL_TITLE =
+  "No line fits → send to 1 West as a Lead (up to 25%). Salesperson: Dr. Ernesto Lee; tracking ID: our deal number.";
+/** lenders.id of 1 West — the asset line's primary slot, read from lines.ts. */
+const ONE_WEST_LENDER_ID = LINES.find((l) => l.id === "asset")?.primary.lenderId ?? "e5e606c8-55dd-4490-9030-69214179a88b";
 
 function realityCheck(ctx: Ctx, adv: Range | null, multiple: number | null): RealityCheck {
   let creditNeed: RealityCheck["creditNeed"] = null;
@@ -840,10 +917,11 @@ function realityCheck(ctx: Ctx, adv: Range | null, multiple: number | null): Rea
 
 const lineLabel = (l: LineFit) => `${l.name} (${l.product})`;
 
-function defend(best: LineFit | null, second: LineFit | null, ranked: LineFit[], ctx: Ctx): string {
+function defend(best: LineFit | null, second: LineFit | null, ranked: LineFit[], ctx: Ctx, catchAll: CatchAll | null): string {
   if (!best) {
     const top = ranked[0];
-    return top ? `**Nothing fits today.** Closest is ${lineLabel(top)}: ${top.reasons.join("; ") || "gates fail"}.` : "**Nothing fits today.**";
+    const base = top ? `**Nothing fits today.** Closest is ${lineLabel(top)}: ${top.reasons.join("; ") || "gates fail"}.` : "**Nothing fits today.**";
+    return catchAll ? `${base} **${catchAll.title}**` : base;
   }
   const parts: string[] = [];
   const reachB = best.reach ? rangeText(best.reach) : "an unknown amount";
@@ -858,16 +936,25 @@ function defend(best: LineFit | null, second: LineFit | null, ranked: LineFit[],
   if (COST_ORDER[best.id] < COST_ORDER[second.id]) why.push(`#2 costs the merchant more (${second.costNote})`);
   if (best.id === "relief") why.push("the merchant's existing debt is the problem, and new money on top of it makes it worse");
   if (best.id === "term" && ctx.i.wantsSpeed === false) why.push("they are not in a rush, so credit's 1–2 week timeline is fine");
+  if (best.id === "asset") why.push("it is the only line built for $100K+ secured by an asset — 1 West is the primary, and the collateral must be confirmed with them first");
   if (!why.length) why.push(`#2 is next in our cost order`);
   parts.push(`It beats **${lineLabel(second)}** because ${why.join("; ")}. Keep ${second.name} as the **fallback**${second.reach ? ` (~${rangeText(second.reach)})` : ""}.`);
   return parts.join(" ");
 }
 
-function sayTo(best: LineFit | null, ctx: Ctx, reality: RealityCheck, stops: HardStop[]): string {
-  if (stops.some((s) => s.scope === "all")) return "Be straight with them: based on what they're bringing in, there isn't a funding option we can place right now. Offer to check back when deposits grow.";
+function sayTo(best: LineFit | null, ctx: Ctx, reality: RealityCheck, stops: HardStop[], catchAll: CatchAll | null): string {
+  // Product-neutral words: on a no-fit we do not know which product a partner
+  // would offer, so neither advance nor loan language is used.
+  const partnerAsk = `"With your permission, I can pass your business to a partner with a much wider network of funding sources — they'd contact you directly. Is that OK?" (Get a clear yes — consent is required before a 1 West Lead.)`;
+  if (stops.some((s) => s.scope === "all"))
+    return catchAll
+      ? `Be straight with them: based on what they're bringing in, there isn't a funding option we can place ourselves right now. ${partnerAsk}`
+      : "Be straight with them: based on what they're bringing in, there isn't a funding option we can place right now. Offer to check back when deposits grow.";
   if (!best) {
     if (stops.length) return "Don't pitch new funding. Ask about the program they're in and what they're paying each week — we may be able to help with what they already owe.";
-    return "Thank them, tell them honestly it isn't a fit today, and ask what would change in the next few months.";
+    return catchAll
+      ? `Tell them honestly it isn't a fit for our own programs today. ${partnerAsk}`
+      : "Thank them, tell them honestly it isn't a fit today, and ask what would change in the next few months.";
   }
   const amount = best.reach ? rangeText(best.reach) : "an amount we'll confirm from your statements";
   switch (best.id) {
@@ -877,6 +964,8 @@ function sayTo(best: LineFit | null, ctx: Ctx, reality: RealityCheck, stops: Har
         : best.product === "Equipment financing"
           ? `"Because you're buying equipment, it can secure the financing itself — that usually means a longer term and a lower payment than working capital."`
           : `"For ${ctx.ask ? money(ctx.ask) : "that amount"}, a term loan with a fixed monthly payment is the better fit than a daily-debit product — it takes a week or two, but the payment is built for the size."`;
+    case "asset":
+      return `"For ${ctx.ask ? money(ctx.ask) : "an amount that size"}, an asset-backed loan may fit — the business pledges an asset, and in exchange the term can be much longer with a monthly payment. It takes two to four weeks, and the lender decides which assets it will accept, so I can't promise yet that yours qualifies."`;
     case "relief":
       return `"It sounds like the payments you already have are the problem, not a lack of capital. A specialist can review what you owe and see whether those payments can be restructured — no new debt on top."`;
     case "gig":
@@ -973,6 +1062,7 @@ export function fitSnapshot(result: FitResult, input: FitInput) {
     reality: result.reality.verdict,
     defense: result.defense,
     ask_the_merchant: result.askTheMerchant,
+    catch_all: result.catchAll ? result.catchAll.title : null,
     inputs: input,
   };
 }

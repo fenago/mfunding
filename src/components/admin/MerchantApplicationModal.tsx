@@ -565,8 +565,8 @@ export default function MerchantApplicationModal({
         setPrefilled(REQUIRED_KEYS.filter((k) => txt(filled[k]) !== "").length);
 
         // Product Fit preselect (fresh applications only — a saved row's choice
-        // stands). deals.recommended_line = 'term' → Term loan; every other line
-        // is an advance, so MCA stays. An unreadable recommendation is not a
+        // stands). deals.recommended_line = 'term' → Term loan, 'asset' →
+        // Asset-backed loan; every other line is an advance, so MCA stays. An unreadable recommendation is not a
         // recommendation: we keep the MCA default and say nothing.
         const { data: rec, error: recErr } = await supabase
           .from("deals").select("recommended_line").eq("id", deal.id).maybeSingle();

@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // Momentum Funding — the product shelf
 //
-// Five products, two funders, nothing we cannot actually place today. Each
+// Six products, two funders, nothing we cannot actually place today. Each
 // product is bound to ONE funder and inherits that funder's real credit box,
 // because a product line that is not tied to a funder is a brochure: it
 // promises things nobody has agreed to fund.
@@ -168,6 +168,34 @@ const PRODUCTS: Product[] = [
     ),
   },
   {
+    // Owner's decision 2026-12-06. Every figure is the 1 West Partner Guide
+    // (filed 2026-10-30). What the guide does NOT say — which collateral counts,
+    // which documents, what 1 West earns — is printed as unknown, never filled in.
+    id: "asset",
+    name: "Momentum Asset-Backed Lending",
+    kind: "loan",
+    kindLabel: "Loan · secured by a business asset",
+    range: "$100K – $10M",
+    via: "1 West (PRIMARY — our only funder for it)",
+    box: [
+      { k: "Minimum (1 West)", v: "$100K/yr revenue · 6+ months · 550 FICO · $1,000 average daily balance" },
+      { k: "Ideal / premium", v: "$250K · 2 yrs · 600 · $2,500 — and $500K · 5 yrs · 650 · $5,000" },
+      { k: "Collateral", v: "NOT published — which assets count is unknown; ask 1 West before promising" },
+      { k: "Time to fund", v: "2 – 4 weeks" },
+    ],
+    terms: [
+      { k: "Cost to borrower", v: <>1 – 30 year terms. 1 West publishes <b>8 – 14% APR</b> across its network — a range, not a rate to quote.</> },
+      { k: "What we earn", v: <>50% of 1 West's compensation for a Package, up to 25% for a Lead. <b>1 West's compensation is unknown, so no figure is quoted or forecast.</b></> },
+      { k: "Honest caveat", v: <>One band covers all eight 1 West products, so it is the door into 1 West, not this product's credit box. We have never sent 1 West an asset-backed file.</> },
+    ],
+    pitch: (
+      <>
+        For an established business that needs <b>$100K or more</b>, can wait a few weeks and has an asset to
+        pledge. It is a loan, so lending words are correct here — and only here and on the other credit cards.
+      </>
+    ),
+  },
+  {
     id: "spec",
     name: "Momentum Specialty",
     kind: "spec",
@@ -178,7 +206,7 @@ const PRODUCTS: Product[] = [
       { k: "SBA", v: "$25K – $10M · 3–4 weeks" },
       { k: "Equipment", v: "$5K – $2M" },
       { k: "Invoice / AR", v: "$5K – $10M" },
-      { k: "Asset-based", v: "$3K – $10M" },
+      { k: "Asset-backed", v: "Its own product now — Momentum Asset-Backed Lending, above" },
     ],
     terms: [
       { k: "What this is", v: <>One bucket, on purpose. We hold no direct relationship and no track record in any of these — we are passing the merchant to 1 West's network and taking a referral share.</> },
@@ -201,13 +229,13 @@ export function ProductShelf() {
         <div>
           <h2>The Momentum product shelf</h2>
           <p className="fp-role">
-            <b>Five products. Two funders. Nothing we cannot place today.</b> Every product below is bound to one
+            <b>Six products. Two funders. Nothing we cannot place today.</b> Every product below is bound to one
             funder and inherits that funder's real credit box — so what a closer promises is what somebody has
             actually agreed to fund.
           </p>
           <div className="fp-idchips">
             <span className="fp-idchip">2 advance products</span>
-            <span className="fp-idchip">2 credit products</span>
+            <span className="fp-idchip">3 credit products</span>
             <span className="fp-idchip">1 referral lane</span>
             <span className="fp-idchip">$2K – $10M</span>
           </div>
@@ -265,7 +293,7 @@ export function ProductShelf() {
       </Sec>
 
       {/* ── 3. the shelf ── */}
-      <Sec n={3} title="The five products" sub="each one bound to a single funder">
+      <Sec n={3} title="The six products" sub="each one bound to a single funder">
         {PRODUCTS.map((p) => (
           <div className={`fp-pcard ${p.kind}`} key={p.id}>
             <div className="fp-ptop">
@@ -345,7 +373,17 @@ export function ProductShelf() {
           <div className="fp-rung">
             <span className="fp-rnum" />
             <span>
-              <span className="fp-rq">SBA, equipment, receivables or asset-based?</span>
+              <span className="fp-rq">$100K or more, an asset to pledge, and 2–4 weeks to wait?</span>
+              <span className="fp-ra">
+                <b>Momentum Asset-Backed Lending, through 1 West</b> — the primary and only funder for it. Which
+                assets count is not published: name nothing as acceptable until 1 West confirms.
+              </span>
+            </span>
+          </div>
+          <div className="fp-rung">
+            <span className="fp-rnum" />
+            <span>
+              <span className="fp-rq">SBA, equipment or receivables?</span>
               <span className="fp-ra">
                 <b>Momentum Specialty, through 1 West.</b> Quote the range only. SBA takes 3–4 weeks — say so on the
                 first call.
@@ -363,13 +401,25 @@ export function ProductShelf() {
               </span>
             </span>
           </div>
+          <div className="fp-rung">
+            <span className="fp-rnum" />
+            <span>
+              <span className="fp-rq">Fits no line above — or not ready (won't give documents)?</span>
+              <span className="fp-ra">
+                <b>No line fits → send to 1 West as a Lead (up to 25%).</b> Salesperson: Dr. Ernesto Lee; tracking
+                ID: our deal number. Owner's rule, 2026-12-06 — the business plus one contact, and 1 West does the
+                rest. Never consumer credit, and never a merchant in a debt-settlement program or on Do Not Contact.
+              </span>
+            </span>
+          </div>
           <div className="fp-rung stopr">
             <span className="fp-rnum" />
             <span>
               <span className="fp-rq">Under 3 months trading, a prohibited industry, or an open bankruptcy?</span>
               <span className="fp-ra">
-                <b>We have nothing.</b> Say so plainly and put them in nurture with a date. Do not submit to burn a
-                look.
+                <b>We have nothing of our own.</b> Say so plainly and put them in nurture with a date. Do not submit
+                a Package to burn a look — the 1 West Lead above is the only send, and only with the owner's consent
+                to be contacted.
               </span>
             </span>
           </div>
@@ -399,7 +449,7 @@ export function ProductShelf() {
             </ul>
           </div>
           <div className="fp-gate pass">
-            <h4>Term Loan & Line of Credit — lending words are correct</h4>
+            <h4>Term Loan, Line of Credit & Asset-Backed — lending words are correct</h4>
             <ul>
               <li>
                 <span className="fp-mk">✓</span>

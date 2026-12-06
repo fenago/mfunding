@@ -34,7 +34,12 @@ const PRODUCTS: { n: string; amt: string; detail: string }[] = [
   { n: "SBA", amt: "$25,000 – $10,000,000", detail: "3–4 weeks — the slow lane, plan the merchant's expectations" },
   { n: "Equipment financing", amt: "$5,000 – $2,000,000", detail: "" },
   { n: "Invoice / AR financing", amt: "$5,000 – $10,000,000", detail: "" },
-  { n: "Asset-based", amt: "$3,000 – $10,000,000", detail: "" },
+  {
+    n: "Asset-based",
+    amt: "$3,000 – $10,000,000",
+    detail:
+      "Their Partner Guide (filed 2026-10-30) prints $100K – $10M, 2–4 weeks, 1–30 years, 8–14% APR for asset-backed — that is the figure Momentum Asset-Backed Lending uses, with 1 West as its PRIMARY. Collateral types are not published.",
+  },
   { n: "Medical", amt: "$5,000 – $1,000,000", detail: "" },
   { n: "Premier Plus", amt: "$25K–$500K unsecured · $500K–$5M secured", detail: "Rates from 8.99% APR" },
 ];
@@ -381,8 +386,9 @@ export function OneWestPlaybook() {
           </div>
         </div>
         <div className="fp-foot">
-          One conflict worth knowing: the Product Overview puts the line of credit at <b>$10K–$250K</b> while the
-          partner deck quotes <b>$5K–$500K</b>. Use the narrower figure on a call. <b>No prepayment penalty</b> is
+          Two conflicts worth knowing: the Product Overview puts the line of credit at <b>$10K–$250K</b> while the
+          partner deck quotes <b>$5K–$500K</b>, and asset-based reads <b>$3K–$10M</b> here but <b>$100K–$10M</b> in
+          the Partner Guide. Use the narrower figure on a call. <b>No prepayment penalty</b> is
           stated across their material.
         </div>
       </Sec>

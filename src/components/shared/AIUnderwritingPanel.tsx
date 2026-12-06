@@ -1617,6 +1617,7 @@ function NetworkCapability({ n }: { n: NonNullable<Partial<UWMetrics>["network_c
     { label: "Line of credit", v: n.live_loc_desks },
     { label: "SBA", v: n.live_sba_desks },
     { label: "Factoring", v: n.live_factoring_desks },
+    { label: "Asset-backed", v: n.live_asset_backed_desks },
     { label: "True consolidation", v: n.live_true_consolidation_desks },
     { label: "Reverse consolidation", v: n.live_reverse_consolidation_desks },
   ].filter((r) => r.v != null);

@@ -440,6 +440,8 @@ export interface UWMetrics {
     live_loc_desks?: number;
     live_sba_desks?: number;
     live_factoring_desks?: number;
+    /** Asset-backed (2026-12-06). Absent on runs before underwrite-deal carried it. */
+    live_asset_backed_desks?: number;
   };
   reported_avg_monthly_revenue: number;
   true_avg_monthly_revenue: number;

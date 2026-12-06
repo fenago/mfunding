@@ -28,6 +28,8 @@ export const PRODUCT_TYPES: ProductType[] = [
   { value: "line_of_credit", label: "Business Line of Credit", active: true },
   { value: "sba_loan", label: "SBA Loan", active: true },
   { value: "equipment_financing", label: "Equipment Financing", active: true },
+  // 2026-12-06: one row — 1 West, the only funder on the Asset-Backed line.
+  { value: "asset_backed", label: "Asset-Backed Loan", active: true },
   { value: "invoice_factoring", label: "Invoice Factoring", active: false },
   { value: "real_estate_cre", label: "Commercial Real Estate", active: false },
 ];

@@ -315,7 +315,8 @@ const matchesPositions = (l: LenderRow, f: PosFilter): boolean => {
 //  2. Vocabulary. An MCA is a purchase of future receivables and is never a
 //     loan. Term loans, lines of credit, SBA and equipment financing ARE credit,
 //     so they use ordinary lending language. Neither vocabulary leaks.
-type ProductId = "mca" | "term_loan" | "line_of_credit" | "sba" | "equipment";
+// `asset_backed` added 2026-12-06 — a loan product whose only funder is 1 West.
+type ProductId = "mca" | "term_loan" | "line_of_credit" | "sba" | "equipment" | "asset_backed";
 // The contact directory is a tab on this page but it is NOT a product, and it
 // must never be treated as one: PRODUCT_SPEC, TAB_PRODUCT and ProductTabView
 // are all keyed by ProductId and would blow up or — worse — silently render an
@@ -340,6 +341,7 @@ const PRODUCT_TABS: { v: TabId; label: string }[] = [
   { v: "line_of_credit", label: "Line of Credit" },
   { v: "sba", label: "SBA" },
   { v: "equipment", label: "Equipment" },
+  { v: "asset_backed", label: "Asset-Backed" },
   { v: "bitty", label: "Bitty ★" },
   { v: "onewest", label: "1 West ★" },
   { v: "contacts", label: "Funder Contact" },
@@ -353,6 +355,7 @@ const TAB_PRODUCT: Record<ProductId, CanonicalProduct> = {
   line_of_credit: "line_of_credit",
   sba: "sba_loan",
   equipment: "equipment_financing",
+  asset_backed: "asset_backed",
 };
 
 type ReqRow = { k: string; v: string; strong?: boolean };
@@ -461,6 +464,18 @@ Send whatever you have now — we can start the file and add the rest as it come
     requirements: null,
     checklist: null,
   },
+  asset_backed: {
+    // Same discipline as equipment: no "general industry guidance" table is
+    // invented for it. The only numbers we have are 1 West's Partner Guide
+    // (filed 2026-10-30), and they belong to 1 West — so they live in the
+    // blurb with their source named, and in 1 West's lender_programs row,
+    // never in the unattributed requirements table.
+    label: "Asset-backed loan",
+    blurb:
+      "Credit secured by a business asset, for an established business that needs $100K or more and can wait. Our only funder for it is 1 West — PRIMARY on this line. Their Partner Guide: $100K–$10M, 2–4 weeks to fund, 1–30 year terms, 8–14% APR across their network, and a minimum band of $100K/yr revenue, 6+ months, 550 FICO and a $1,000 average daily balance (one band printed under all eight of their products, not an asset-backed box). Which assets count as collateral is NOT published — promise nothing until 1 West confirms. 1 West's compensation is unknown, so no commission figure is quoted.",
+    requirements: null,
+    checklist: null,
+  },
 };
 
 const STATUS_LABEL: Record<string, string> = {
@@ -489,7 +504,7 @@ const MARKETPLACES: {
   {
     name: "1 West",
     merchantLink: "https://apply.1west.com/?iso=a10PZ00000socCfYAI",
-    products: ["term_loan", "line_of_credit", "sba", "equipment"],
+    products: ["term_loan", "line_of_credit", "sba", "equipment", "asset_backed"],
     lines: [
       { k: "Relationship", v: "Signed referral agreement. We refer, 1 West runs it through its lender network." },
       {
@@ -500,7 +515,7 @@ const MARKETPLACES: {
         k: "The other route",
         v: "Or package it yourself: application + last 4 months of business bank statements to partnersubs@1west.com.",
       },
-      { k: "Compensation", v: "50% of 1 West compensation, new and renewal. Never charge the merchant a fee." },
+      { k: "Compensation", v: "50% of 1 West's compensation for a Package (we broker the file), up to 25% for a Lead (owner ruling). 1 West's own compensation is unknown, so never quote a figure. Never charge the merchant a fee." },
     ],
   },
   {
@@ -746,8 +761,8 @@ function ProductTabView({
             <div className="band">
               <h2 id={`mkt-${product}`}>⚡ Apply once — the fastest submission you can make today</h2>
               <p>
-                These partners take <b>one application</b> and route it across their whole lender network for term
-                loans, lines of credit, SBA and equipment. If the merchant is on the phone now, this is the move — no
+                {markets.length === 1 ? "This partner takes" : "These partners take"} <b>one application</b> and route it across
+                their whole lender network for {spec.label.toLowerCase()}s. If the merchant is on the phone now, this is the move — no
                 funder shortlist required.
               </p>
             </div>
@@ -812,7 +827,7 @@ function ProductTabView({
         ) : (
           <div className="rule">
             <b>We have not recorded a requirement set for {spec.label.toLowerCase()} yet.</b> That is a gap in our
-            notes, not a product without requirements — an equipment deal absolutely has a credit box. Route it through
+            notes, not a product without requirements — every {spec.label.toLowerCase()} deal has a credit box. Route it through
             an apply-once partner above, or ask the funder's rep and get it written down.
           </div>
         )}
