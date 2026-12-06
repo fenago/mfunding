@@ -72,6 +72,18 @@ function Slot({
         </div>
       </button>
 
+      {/* The tutorial sits outside the collapse: a closer looking for "how do I
+          submit to this funder" must find it without opening the card. */}
+      {slot.tutorial ? (
+        <a className="fp-tutorial" href={slot.tutorial.url} target="_blank" rel="noreferrer">
+          <span className="fp-tutorial-ic" aria-hidden="true">▶</span>
+          <span>
+            <b>{slot.tutorial.label}</b>
+            {slot.tutorial.note ? <span className="fp-tutorial-note">{slot.tutorial.note}</span> : null}
+          </span>
+        </a>
+      ) : null}
+
       {open ? null : (
         <div className="fp-pshut">
           <b>{slot.pay.headline}</b> · {howOut}
@@ -101,16 +113,6 @@ function Slot({
           </div>
         ))}
       </div>
-
-      {slot.tutorial ? (
-        <a className="fp-tutorial" href={slot.tutorial.url} target="_blank" rel="noreferrer">
-          <span className="fp-tutorial-ic" aria-hidden="true">▶</span>
-          <span>
-            <b>{slot.tutorial.label}</b>
-            {slot.tutorial.note ? <span className="fp-tutorial-note">{slot.tutorial.note}</span> : null}
-          </span>
-        </a>
-      ) : null}
 
       <PortalLogin
         lenderId={slot.lenderId}
