@@ -56,6 +56,7 @@ import {
   LifebuoyIcon,
   ClockIcon,
   QueueListIcon,
+  ScaleIcon,
 } from "@heroicons/react/24/outline";
 import { useUserProfile } from "../../context/UserProfileContext";
 import { useRenewalsAccess, useCloserLens } from "../../hooks/useCloserSplits";
@@ -179,6 +180,9 @@ const navGroups: NavGroup[] = [
       // Product Lines — what we sell. Sits next to the cheat sheet on purpose:
       // a closer picks the PRODUCT first and the funder second.
       { name: "Product Lines", path: "/admin/products", icon: Squares2X2Icon, roles: OPS },
+      // Product Fit — which line is best for a deal, from its bank statements.
+      // Admin-only: it reads verified underwriting metrics (money wall).
+      { name: "Product Fit", path: "/admin/product-fit", icon: ScaleIcon, roles: ADMIN },
       // My Profile — self-service name/address/1099 edit. Kept in Daily so a pure
       // setter sees a single clean group; also reachable from the user card below.
       { name: "My Profile", path: "/admin/my-profile", icon: UserCircleIcon, roles: OPS },

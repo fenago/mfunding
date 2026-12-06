@@ -110,6 +110,7 @@ const FunderMatrixPage = lazyWithReload(() => import("../pages/admin/FunderMatri
 const LenderCatalogPage = lazyWithReload(() => import("../pages/admin/LenderCatalogPage.tsx"));
 const FunderCheatSheetPage = lazyWithReload(() => import("../pages/admin/FunderCheatSheetPage.tsx"));
 const ProductLinesPage = lazyWithReload(() => import("../pages/admin/ProductLinesPage.tsx"));
+const ProductFitPage = lazyWithReload(() => import("../pages/admin/ProductFitPage.tsx"));
 const EmailPage = lazyWithReload(() => import("../pages/admin/EmailPage.tsx"));
 const ColdEmailPlannerPage = lazyWithReload(() => import("../pages/admin/ColdEmailPlannerPage.tsx"));
 const UnitEconomicsVCFPage = lazyWithReload(() => import("../pages/admin/UnitEconomicsVCFPage.tsx"));
@@ -572,6 +573,14 @@ export const routes: RouteObject[] = [
               {
                 path: "products",
                 element: <ProductLinesPage />,
+              },
+              // Product Fit deep analysis — runs the engine on VERIFIED underwriting
+              // metrics, so it is admin-only (setters get the stated-only
+              // pre-qualifier inside the Playbook / Operations console instead).
+              {
+                path: "product-fit",
+                element: <AdminOnlyProtectedRoute />,
+                children: [{ index: true, element: <ProductFitPage /> }],
               },
               // How the Dialing Machine Works — the Lists → VibeReach → WAVV →
               // Revenue Playbook one-pager. Setters (role `closer`) read it as

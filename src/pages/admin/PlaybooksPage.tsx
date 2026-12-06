@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import ProductFitQuickCheck from "@/components/admin/productFit/ProductFitQuickCheck";
 import { normalizePhoneForStorage } from "@/lib/phone";
 import useApplicationSignatures from "@/hooks/useApplicationSignatures";
 import useIsProcessor from "@/hooks/useIsProcessor";
@@ -1323,6 +1324,12 @@ export default function PlaybooksPage() {
               onFillApplication={() => setShowApplication(true)}
               onNotify={notify}
             />
+          </div>
+          {/* PRODUCT FIT — inline on the closer's only screen: type what the merchant
+              says, see the line that fits and the reality check on the ask, Save
+              writes the stated facts back onto this deal. Collapsed by default. */}
+          <div className="mt-3">
+            <ProductFitQuickCheck deal={deal} onSaved={() => refreshDeal(deal.id)} />
           </div>
           {/* Opening script — auto-selected from the merchant's lead type (Aged /
               UCC / Trigger) so a setter reads the right cold-dial pitch the moment

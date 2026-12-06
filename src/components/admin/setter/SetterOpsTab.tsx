@@ -20,6 +20,7 @@ import SetterChecklist from "@/components/admin/setter/SetterChecklist";
 import ProcessorBoard from "@/components/admin/setter/ProcessorBoard";
 import HotLeadsPanel from "@/components/admin/setter/HotLeadsPanel";
 import useIsProcessor from "@/hooks/useIsProcessor";
+import ProductFitQuickCheck from "@/components/admin/productFit/ProductFitQuickCheck";
 
 /**
  * SetterOpsTab — the setter's single-screen Operations console, mounted as a tab
@@ -75,6 +76,9 @@ export default function SetterOpsTab() {
   // book below it. Shown when nothing is loaded, and re-shown by "Back to my deals".
   const idleView = (
     <div className="space-y-4">
+      {/* Product fit with no merchant loaded — a standalone calculator for a call
+          that hasn't been tied to a deal yet. Nothing is saved from here. */}
+      <ProductFitQuickCheck />
       <SetterMerchantSearch onOpen={pullUp} />
       <SetterDealList onOpen={pullUp} />
     </div>
@@ -182,6 +186,10 @@ export default function SetterOpsTab() {
         {/* Context BEFORE action: the merchant facts strip sits right under the
             header so a setter reads the stack/revenue/ask before they dial. */}
         <SetterSnapshot deal={deal} onRefresh={reload} />
+        {/* PRODUCT FIT — the pre-qualifier, right under the facts it reads. A
+            $10K/mo merchant asking for $100K gets redirected HERE, at the start,
+            and Save writes the stated numbers back onto the deal. */}
+        <ProductFitQuickCheck deal={deal} onSaved={reload} />
         {/* THE 3 THINGS — the setter's crystal-clear checklist (application meter,
             bank statements, callback), pinned above every action so a glance shows
             what's done and what's left. */}

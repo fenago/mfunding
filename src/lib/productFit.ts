@@ -1,0 +1,968 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// Product Fit — which Momentum product line is the best one for THIS merchant.
+//
+// Pure: no Supabase, no React. One function, `evaluateProductFit`, used by both
+// the setter pre-qualifier (stated numbers, typed on the call) and the admin
+// deep analysis (verified numbers from the newest deal_underwriting row).
+//
+// Where the numbers come from — two kinds, kept apart on purpose:
+//
+//  1. FUNDER GATES (credit floors, TIB, revenue floors, state exclusions, amount
+//     ranges). Each one is a constant here because lines.ts stores its boxes as
+//     prose, but every gate CITES the box row in lines.ts it was read from, and
+//     the citation is resolved against LINES at runtime — so the text shown next
+//     to a gate is the funder's own box text, not ours. A box row lines.ts marks
+//     "not recorded" is never turned into a pass or a fail: it surfaces as
+//     UNKNOWN, and only when the merchant actually has the attribute in question
+//     (a position limit nobody recorded only matters if they HAVE positions).
+//
+//  2. OUR RULES OF THUMB (factor, affordability cap, the 0.5–1.0× revenue sizing,
+//     amortisation assumptions, staleness). Named `RULE_*`, commented as ours.
+//     They are NOT funder criteria and the UI never presents them as such.
+//
+// Vocabulary: advance lines (micro / wc / bridge / gig) are purchases of future
+// receivables and the word "loan" never attaches to them. The term line is real
+// credit and uses lending language. Relief is neither.
+// ─────────────────────────────────────────────────────────────────────────────
+
+import { LINES, type ProductLine, type FunderSlot } from "@/components/admin/products/lines";
+import { BITTY_PROHIBITED } from "@/components/admin/funder/bittyIndustries";
+
+// ── OUR rules of thumb (owner-approved method, NOT funder rules) ─────────────
+/** Typical advance payback multiple we assume when estimating payments. */
+export const RULE_ADVANCE_FACTOR = 1.4;
+/** Typical advance term range (months) for payment estimates. */
+export const RULE_ADVANCE_TERM_MONTHS = { short: 6, long: 12 } as const;
+/** Total debt service (existing + new) should stay within this share of monthly revenue. */
+export const RULE_DEBT_SERVICE_CAP = { low: 0.25, high: 0.3 } as const;
+/** An advance sizes at roughly this multiple of monthly revenue, net of existing balances. */
+export const RULE_ADVANCE_REV_MULTIPLE = { low: 0.5, high: 1.0 } as const;
+/** Ask above this multiple of monthly revenue cannot be carried as an advance → redirect. */
+export const RULE_ADVANCE_REDIRECT_MULTIPLE = 2.0;
+/** Credit payment estimate: amortised over 36 months at 1.5%–3% per month (UCS publishes "from 1–4% per month"). */
+export const RULE_CREDIT_TERM_MONTHS = 36;
+export const RULE_CREDIT_RATE_MONTHLY = { low: 0.015, high: 0.03 } as const;
+/** When existing advance balances are known but their payments are not, assume they run off over ~6 months. */
+export const RULE_EXISTING_RUNOFF_MONTHS = 6;
+/** Micro is the natural home for an ask under this, or revenue under this per month. */
+export const RULE_MICRO_ASK_CEILING = 25_000;
+export const RULE_MICRO_REVENUE_CEILING = 25_000;
+/** Debt service above this share of revenue is "crushing" → Relief is worth raising. */
+export const RULE_RELIEF_DEBT_SERVICE = 0.4;
+/** Statements whose latest month is older than this are stale for a submission. */
+export const RULE_STALE_STATEMENT_DAYS = 45;
+/** Underwriting sanity: an average daily balance this many times monthly revenue means the read is broken. */
+export const RULE_BROKEN_ADB_MULTIPLE = 20;
+export const RULE_BROKEN_MIN_ADB = 25_000;
+
+// ── Types ────────────────────────────────────────────────────────────────────
+export type LineId = "micro" | "wc" | "bridge" | "term" | "gig" | "relief";
+export const LINE_IDS: LineId[] = ["micro", "wc", "bridge", "term", "gig", "relief"];
+
+export type UseOfFunds =
+  | "inventory"
+  | "equipment"
+  | "expansion"
+  | "consolidation"
+  | "working_capital"
+  | "other";
+
+export const USE_OF_FUNDS_OPTIONS: { value: UseOfFunds; label: string }[] = [
+  { value: "working_capital", label: "Payroll / working capital" },
+  { value: "inventory", label: "Inventory / recurring purchases" },
+  { value: "equipment", label: "Equipment / vehicle" },
+  { value: "expansion", label: "Expansion" },
+  { value: "consolidation", label: "Consolidation / refinance" },
+  { value: "other", label: "Other" },
+];
+
+/** Credit bands chosen so every funder floor (500/550/575/640/650/660) is a band edge. */
+export const CREDIT_BANDS = [
+  "Under 500",
+  "500-549",
+  "550-574",
+  "575-639",
+  "640-649",
+  "650-659",
+  "660-699",
+  "700+",
+] as const;
+
+export type FitInput = {
+  monthlyRevenue: number | null;
+  revenueSource: "stated" | "verified";
+  ask: number | null;
+  monthsInBusiness?: number | null;
+  /** Free text like "650-699", "700+", "Under 500", "620". */
+  creditScore?: string | number | null;
+  state?: string | null;
+  useOfFunds?: UseOfFunds | null;
+  wantsSpeed?: boolean | null;
+  existingPositions?: number | null;
+  owedOnAdvances?: number | null;
+  /** Existing debt service as % of revenue, when verified. */
+  debtServicePct?: number | null;
+  negDaysLast3?: number | null;
+  negDaysLastMonth?: number | null;
+  nsfLast3?: number | null;
+  /** Lowest single month's revenue — 1 West's "every month" test. */
+  worstMonthRevenue?: number | null;
+  avgDailyBalance?: number | null;
+  /** Underwriter's verified maximum affordable advance. */
+  maxAffordableAdvance?: number | null;
+  inDebtSettlement?: boolean | null;
+  behindOnPayments?: boolean | null;
+  bankAccount?: "business" | "personal" | null;
+  soleProp1099?: boolean | null;
+  industry?: string | null;
+  /** False for UCC-list leads, whose industry is scrambled — never gate hard on it. */
+  industryTrusted?: boolean;
+};
+
+export type GateStatus = "pass" | "fail" | "unknown";
+export type Cite = { line: LineId; funder: string; key: string; text: string };
+export type Gate = {
+  label: string;
+  status: GateStatus;
+  /** What we compared, in words. */
+  detail: string;
+  /** For an UNKNOWN: the question to ask the merchant (or the funder). */
+  ask?: string;
+  cite: Cite | null;
+};
+
+export type Verdict = "fits" | "fits_if" | "no" | "stop";
+export type Range = { low: number; high: number };
+
+export type FunderFit = {
+  name: string;
+  role: "Primary" | "Secondary" | "Last resort";
+  lenderId: string;
+  verdict: Verdict;
+  gates: Gate[];
+  reach: Range | null;
+};
+
+export type LineFit = {
+  id: LineId;
+  name: string;
+  tab: string;
+  vocab: ProductLine["vocab"];
+  /** e.g. "Line of credit" on the term line, "Bank refinance" on relief. */
+  product: string;
+  verdict: Verdict;
+  /** Conditions for a fits_if, as short phrases. */
+  conditions: string[];
+  /** Why it does not fit (fails), as short phrases. */
+  reasons: string[];
+  funders: FunderFit[];
+  /** Funders in the order a file should go, fitting ones only. */
+  funderOrder: string[];
+  reach: Range | null;
+  coversAsk: "yes" | "partial" | "no" | "unknown";
+  payment: { low: number; high: number; basis: string } | null;
+  costNote: string;
+  rank: number;
+};
+
+export type HardStop = { title: string; body: string; scope: "advance" | "all" };
+
+export type RealityCheck = {
+  multiple: number | null;
+  tone: "green" | "yellow" | "red" | "unknown";
+  verdict: string;
+  /** What a term loan of this size would need — the redirect math. */
+  creditNeed: { paymentLow: number; paymentHigh: number; revenueNeeded: number } | null;
+  advanceReach: Range | null;
+};
+
+export type FitResult = {
+  source: "stated" | "verified";
+  ranked: LineFit[];
+  best: LineFit | null;
+  runnerUp: LineFit | null;
+  hardStops: HardStop[];
+  reality: RealityCheck;
+  defense: string;
+  sayToMerchant: string;
+  /** Everything marked UNKNOWN on the best line, as questions. */
+  askTheMerchant: string[];
+};
+
+// ── Citation: resolve a gate's source text from lines.ts ─────────────────────
+function slotOf(line: ProductLine, slot: "primary" | "secondary" | "last"): FunderSlot | undefined {
+  return slot === "primary" ? line.primary : slot === "secondary" ? line.secondary : line.lastResort;
+}
+
+/** Look up the box row (or checklist item) a gate came from. Degrades to a visible "not found" rather than inventing text. */
+export function cite(
+  lineId: LineId,
+  slot: "primary" | "secondary" | "last",
+  key: string,
+  from: "box" | "check" = "box",
+): Cite {
+  const line = LINES.find((l) => l.id === lineId);
+  const f = line ? slotOf(line, slot) : undefined;
+  const funder = f?.shortName ?? f?.name ?? lineId;
+  if (!line) return { line: lineId, funder, key, text: "(line not found in lines.ts)" };
+  if (from === "check") {
+    const c = line.checklist.find((x) => x.id === key);
+    return { line: lineId, funder, key: c?.label ?? key, text: c ? `${c.label}${c.why ? ` — ${c.why}` : ""}` : "(checklist item not found in lines.ts)" };
+  }
+  const row = f?.box.find((b) => b.k === key);
+  return { line: lineId, funder, key, text: row ? row.v : "(box row not found in lines.ts)" };
+}
+
+// ── Small helpers ────────────────────────────────────────────────────────────
+const n = (v: unknown): number | null => {
+  if (v === null || v === undefined || v === "") return null;
+  const x = Number(v);
+  return Number.isFinite(x) ? x : null;
+};
+
+export const money = (v: number): string => {
+  const a = Math.abs(v);
+  if (a >= 1_000_000) return `$${(v / 1_000_000).toFixed(a >= 10_000_000 ? 0 : 1)}M`;
+  if (a >= 10_000) return `$${Math.round(v / 1000)}K`;
+  if (a >= 1000) return `$${(v / 1000).toFixed(1).replace(/\.0$/, "")}K`;
+  return `$${Math.round(v)}`;
+};
+const rangeText = (r: Range) => (Math.round(r.low) === Math.round(r.high) ? money(r.low) : `${money(r.low)}–${money(r.high)}`);
+
+/** Parse free-text credit into a band. "650-699" → 650..699, "700+" → 700..850, "620" → 620..620. */
+export function parseCredit(v: string | number | null | undefined): Range | null {
+  if (v === null || v === undefined || v === "") return null;
+  if (typeof v === "number") return Number.isFinite(v) ? { low: v, high: v } : null;
+  const s = v.trim().toLowerCase();
+  if (!s || s === "unknown") return null;
+  const nums = (s.match(/\d{3}/g) ?? []).map(Number);
+  if (/under|below|</.test(s) && nums[0]) return { low: 300, high: nums[0] - 1 };
+  if (nums.length >= 2) return { low: Math.min(nums[0], nums[1]), high: Math.max(nums[0], nums[1]) };
+  if (nums.length === 1) return /\+|plus|over|above/.test(s) ? { low: nums[0], high: 850 } : { low: nums[0], high: nums[0] };
+  return null;
+}
+
+/** Map free-text use_of_funds (what's on deals today) onto the enum. */
+export function normalizeUseOfFunds(v: string | null | undefined): UseOfFunds | null {
+  if (!v) return null;
+  const s = v.toLowerCase();
+  if ((USE_OF_FUNDS_OPTIONS as { value: string }[]).some((o) => o.value === s)) return s as UseOfFunds;
+  if (/consolidat|refinanc|refi|pay ?off|debt/.test(s)) return "consolidation";
+  if (/equip|vehicle|truck|machine|trailer/.test(s)) return "equipment";
+  if (/inventor|goods|commodit|stock|purchas|material|supplies/.test(s)) return "inventory";
+  if (/expan|grow|location|build|renovat|project/.test(s)) return "expansion";
+  if (/payroll|working|cash ?flow|capital|operat/.test(s)) return "working_capital";
+  return "other";
+}
+
+/** Annuity present value: principal supportable by `payment` per month. */
+const pvAnnuity = (payment: number, r: number, months: number) => (payment * (1 - Math.pow(1 + r, -months))) / r;
+/** Amortised monthly payment for `principal`. */
+const amortPayment = (principal: number, r: number, months: number) => (principal * r) / (1 - Math.pow(1 + r, -months));
+
+const STATE_ALIASES: Record<string, string> = { texas: "TX", "north dakota": "ND", california: "CA", "new york": "NY", oregon: "OR" };
+const normState = (s: string | null | undefined): string | null => {
+  if (!s) return null;
+  const t = s.trim();
+  if (t.length === 2) return t.toUpperCase();
+  return STATE_ALIASES[t.toLowerCase()] ?? t.toUpperCase();
+};
+
+// ── Gate builders ────────────────────────────────────────────────────────────
+type Ctx = {
+  i: FitInput;
+  rev: number | null;
+  credit: Range | null;
+  tib: number | null;
+  state: string | null;
+  ask: number | null;
+};
+
+function gateMin(label: string, value: number | null, min: number, unit: string, c: Cite, askQ: string): Gate {
+  if (value === null) return { label, status: "unknown", detail: `need ${unit === "$" ? money(min) : `${min}${unit}`}`, ask: askQ, cite: c };
+  const fmt = (x: number) => (unit === "$" ? money(x) : `${x}${unit}`);
+  return value >= min
+    ? { label, status: "pass", detail: `${fmt(value)} ≥ ${fmt(min)}`, cite: c }
+    : { label, status: "fail", detail: `${fmt(value)} < ${fmt(min)}`, cite: c };
+}
+
+function gateMax(label: string, value: number | null, max: number, unit: string, c: Cite, askQ: string): Gate {
+  if (value === null) return { label, status: "unknown", detail: `must be ≤ ${max}${unit}`, ask: askQ, cite: c };
+  return value <= max
+    ? { label, status: "pass", detail: `${value}${unit} ≤ ${max}${unit}`, cite: c }
+    : { label, status: "fail", detail: `${value}${unit} > ${max}${unit}`, cite: c };
+}
+
+function gateCredit(ctx: Ctx, min: number, c: Cite): Gate {
+  const label = `Credit ${min}+`;
+  if (!ctx.credit) return { label, status: "unknown", detail: `need ${min}+`, ask: "What's your credit score, roughly?", cite: c };
+  if (ctx.credit.low >= min) return { label, status: "pass", detail: `${ctx.credit.low}+ ≥ ${min}`, cite: c };
+  if (ctx.credit.high < min) return { label, status: "fail", detail: `≤ ${ctx.credit.high} < ${min}`, cite: c };
+  return { label, status: "unknown", detail: `band ${ctx.credit.low}–${ctx.credit.high} straddles ${min}`, ask: `Is your score above ${min}?`, cite: c };
+}
+
+function gateNoFico(lineId: LineId, slot: "primary" | "secondary", key: string): Gate {
+  return { label: "No credit floor", status: "pass", detail: "no minimum published", cite: cite(lineId, slot, key) };
+}
+
+function gateStates(ctx: Ctx, excluded: string[], c: Cite): Gate {
+  const label = `Not in ${excluded.join("/")}`;
+  if (!ctx.state) return { label, status: "unknown", detail: `excludes ${excluded.join(", ")}`, ask: "Which state is the business in?", cite: c };
+  return excluded.includes(ctx.state)
+    ? { label, status: "fail", detail: `${ctx.state} is excluded`, cite: c }
+    : { label, status: "pass", detail: `${ctx.state} ok`, cite: c };
+}
+
+/** A box row lines.ts records as "not recorded" — UNKNOWN, and only raised when it matters. */
+function gateNotRecorded(label: string, why: string, c: Cite, askQ: string): Gate {
+  return { label, status: "unknown", detail: `not recorded — ${why}`, ask: askQ, cite: c };
+}
+
+function gateAmount(ctx: Ctx, reach: Range | null, fmin: number, fmax: number, c: Cite, noun: string): Gate {
+  const label = `Size ${money(fmin)}–${money(fmax)}`;
+  if (reach && reach.high < fmin)
+    return { label, status: "fail", detail: `merchant supports ~${money(reach.high)}, below the ${money(fmin)} minimum ${noun}`, cite: c };
+  if (ctx.ask !== null && ctx.ask < fmin)
+    return { label, status: "fail", detail: `ask ${money(ctx.ask)} is under the ${money(fmin)} minimum`, cite: c };
+  if (ctx.ask === null && !reach) return { label, status: "unknown", detail: "ask unknown", ask: "How much do you need?", cite: c };
+  return { label, status: "pass", detail: ctx.ask !== null && ctx.ask > fmax ? `capped at ${money(fmax)} (ask ${money(ctx.ask)})` : "in range", cite: c };
+}
+
+function gateIndustry(ctx: Ctx, prohibited: string[], c: Cite): Gate {
+  const label = "Industry allowed";
+  const ind = ctx.i.industry?.trim();
+  if (!ind) return { label, status: "unknown", detail: `${prohibited.length} prohibited industries`, ask: "What does the business actually do?", cite: c };
+  // A text match is a heuristic, so a hit is never a hard fail — it is an
+  // UNKNOWN that says loudly what it looks like. Words are stemmed (trailing s)
+  // and a multi-word entry needs two of its words, so "Health Supplements" does
+  // not catch "Healthcare" and "Pawn Shops" does catch "pawn shop".
+  const hay = ind.toLowerCase();
+  const hit = prohibited.find((p) => {
+    const words = p
+      .toLowerCase()
+      .split(/[\s/,-]+/)
+      .map((w) => w.replace(/s$/, ""))
+      .filter((w) => w.length > 3);
+    if (!words.length) return false;
+    const found = words.filter((w) => hay.includes(w)).length;
+    return found >= Math.min(2, words.length);
+  });
+  if (hit)
+    return { label, status: "unknown", detail: `"${ind}" looks like prohibited "${hit}" — if it is, do not submit`, ask: `Confirm the business is not ${hit}`, cite: c };
+  if (ctx.i.industryTrusted === false)
+    return { label, status: "unknown", detail: `"${ind}" is from a UCC list — confirm with merchant`, ask: "What does the business actually do?", cite: c };
+  return { label, status: "pass", detail: `"${ind}" not on the list`, cite: c };
+}
+
+function verdictOf(gates: Gate[]): Verdict {
+  if (gates.some((g) => g.status === "fail")) return "no";
+  if (gates.some((g) => g.status === "unknown")) return "fits_if";
+  return "fits";
+}
+
+// ── Sizing ───────────────────────────────────────────────────────────────────
+/** Existing monthly debt service in dollars, or null if we cannot say. */
+function existingDebtMonthly(i: FitInput, rev: number | null): number | null {
+  const dsp = n(i.debtServicePct);
+  if (dsp !== null && rev !== null) return (dsp / 100) * rev;
+  const owed = n(i.owedOnAdvances);
+  if (owed !== null) return owed / RULE_EXISTING_RUNOFF_MONTHS;
+  if (n(i.existingPositions) === 0) return 0;
+  return null;
+}
+
+/** Reachable advance range: 0.5–1.0× revenue net of balances, capped by affordability, or the verified max. */
+export function advanceReach(i: FitInput): Range | null {
+  const rev = n(i.monthlyRevenue);
+  if (rev === null || rev <= 0) return null;
+  const owed = n(i.owedOnAdvances) ?? 0;
+  let low = Math.max(0, RULE_ADVANCE_REV_MULTIPLE.low * rev - owed);
+  let high = Math.max(0, RULE_ADVANCE_REV_MULTIPLE.high * rev - owed);
+  const existing = existingDebtMonthly(i, rev) ?? 0;
+  // Affordability: new payment = amount × factor / term ≤ cap × rev − existing.
+  const room = Math.max(0, RULE_DEBT_SERVICE_CAP.high * rev - existing);
+  const affordHigh = (room * RULE_ADVANCE_TERM_MONTHS.long) / RULE_ADVANCE_FACTOR;
+  high = Math.min(high, affordHigh);
+  low = Math.min(low, high);
+  const maa = n(i.maxAffordableAdvance);
+  if (i.revenueSource === "verified" && maa !== null) {
+    high = Math.max(0, maa);
+    low = Math.min(low, high);
+  }
+  return { low, high };
+}
+
+/** Principal a credit facility can carry over 36 months at our assumed rates. */
+export function creditReach(i: FitInput): Range | null {
+  const rev = n(i.monthlyRevenue);
+  if (rev === null || rev <= 0) return null;
+  const existing = existingDebtMonthly(i, rev) ?? 0;
+  const payLow = Math.max(0, RULE_DEBT_SERVICE_CAP.low * rev - existing);
+  const payHigh = Math.max(0, RULE_DEBT_SERVICE_CAP.high * rev - existing);
+  return {
+    low: pvAnnuity(payLow, RULE_CREDIT_RATE_MONTHLY.high, RULE_CREDIT_TERM_MONTHS),
+    high: pvAnnuity(payHigh, RULE_CREDIT_RATE_MONTHLY.low, RULE_CREDIT_TERM_MONTHS),
+  };
+}
+
+const clip = (r: Range | null, fmin: number, fmax: number): Range | null =>
+  r ? { low: Math.min(Math.max(r.low, fmin), fmax), high: Math.min(r.high, fmax) } : null;
+
+// ── Funder evaluations, per line ─────────────────────────────────────────────
+type Built = { funders: FunderFit[]; product: string; reach: Range | null; extraReasons?: string[] };
+
+function funder(line: ProductLine, slot: "primary" | "secondary" | "last", gates: Gate[], reach: Range | null): FunderFit {
+  const f = slotOf(line, slot)!;
+  return {
+    name: f.shortName ?? f.name,
+    role: slot === "last" ? "Last resort" : f.role,
+    lenderId: f.lenderId,
+    verdict: verdictOf(gates),
+    gates,
+    reach,
+  };
+}
+
+function oneWest(ctx: Ctx, line: ProductLine, lineId: LineId, reach: Range | null): FunderFit {
+  const g: Gate[] = [
+    gateMin("6+ months trading", ctx.tib, 6, " mo", cite(lineId, "last", "Time in business"), "How long have you been in business?"),
+    gateCredit(ctx, 550, cite(lineId, "last", "Credit")),
+  ];
+  const worst = n(ctx.i.worstMonthRevenue);
+  // "Must EXCEED $10,000 every month" — strictly greater, so the floor is $10,001.
+  const revG = gateMin("Over $10K every month", worst ?? ctx.rev, 10_001, "$", cite(lineId, "last", "Revenue"), "What are your monthly deposits?");
+  if (worst === null && revG.status === "pass") {
+    revG.status = "unknown";
+    revG.detail = `average ${money(ctx.rev ?? 0)} — they test EVERY month`;
+    revG.ask = "Did any month dip under $10K?";
+  }
+  g.push(revG);
+  const r = clip(reach, 5_000, 1_000_000);
+  g.push(gateAmount(ctx, r, 5_000, 1_000_000, cite(lineId, "last", "Funding"), ""));
+  return funder(line, "last", g, r);
+}
+
+function buildMicro(ctx: Ctx, line: ProductLine, adv: Range | null): Built {
+  const bitty: Gate[] = [
+    gateMin("12+ months trading", ctx.tib, 12, " mo", cite("micro", "primary", "Time in business"), "How long have you been in business?"),
+    gateCredit(ctx, 500, cite("micro", "primary", "Credit")),
+    gateMin("$5K+/mo revenue", ctx.rev, 5_000, "$", cite("micro", "primary", "Revenue"), "What are your monthly deposits?"),
+    gateMax("Under 19 negative days (3 mo)", n(ctx.i.negDaysLast3), 18, "", cite("micro", "primary", "Negative days"), "How many days has the account been negative in the last 3 months?"),
+    gateIndustry(ctx, BITTY_PROHIBITED, cite("micro", "primary", "Excluded industries")),
+  ];
+  if (ctx.i.bankAccount === "personal")
+    bitty.push({ label: "Business checking", status: "fail", detail: "personal account — Bitty requires business checking", cite: cite("micro", "primary", "m-chk", "check") });
+  else if (ctx.i.bankAccount !== "business")
+    bitty.push({ label: "Business checking", status: "unknown", detail: "required on every file", ask: "Is it a business bank account?", cite: cite("micro", "primary", "m-chk", "check") });
+  if ((n(ctx.i.existingPositions) ?? 0) > 0)
+    bitty.push(gateNotRecorded("Position limit", "they have open positions", cite("micro", "primary", "Max positions"), "Ask Bitty their position limit"));
+  const bReach = clip(adv, 2_000, 100_000);
+  bitty.push(gateAmount(ctx, bReach, 2_000, 100_000, cite("micro", "primary", "Funding"), ""));
+
+  const ta: Gate[] = [
+    gateMin("12+ months trading", ctx.tib, 12, " mo", cite("micro", "secondary", "Time in business"), "How long have you been in business?"),
+    gateCredit(ctx, 500, cite("micro", "secondary", "Credit")),
+    gateMin("$10K+/mo revenue", ctx.rev, 10_000, "$", cite("micro", "secondary", "Revenue"), "What are your monthly deposits?"),
+    gateMax("5 or fewer positions", n(ctx.i.existingPositions), 5, "", cite("micro", "secondary", "Max positions"), "How many advances do you have open?"),
+    gateStates(ctx, ["TX", "ND"], cite("micro", "secondary", "Excluded states")),
+  ];
+  const tReach = clip(adv, 2_000, 200_000);
+  ta.push(gateAmount(ctx, tReach, 2_000, 200_000, cite("micro", "secondary", "Funding"), ""));
+  return { product: "Small advance", reach: adv, funders: [funder(line, "primary", bitty, bReach), funder(line, "secondary", ta, tReach)] };
+}
+
+function buildWc(ctx: Ctx, line: ProductLine, adv: Range | null): Built {
+  const pos = n(ctx.i.existingPositions) ?? 0;
+  const messy = (n(ctx.i.nsfLast3) ?? 0) > 0 || (n(ctx.i.negDaysLast3) ?? 0) > 0;
+  const rel: Gate[] = [
+    gateMin("6+ months trading", ctx.tib, 6, " mo", cite("wc", "primary", "Time in business"), "How long have you been in business?"),
+    gateMin("$4K+/mo revenue", ctx.rev, 4_000, "$", cite("wc", "primary", "Revenue"), "What are your monthly deposits?"),
+    gateNoFico("wc", "primary", "Credit"),
+  ];
+  if (pos > 0) rel.push(gateNotRecorded("Position limit", "they have open positions", cite("wc", "primary", "Max positions"), "Ask Reliant their position limit"));
+  if (messy) rel.push(gateNotRecorded("NSF / negative-day tolerance", "the statements show some", cite("wc", "primary", "NSF / negative days"), "Ask Reliant their NSF tolerance"));
+  const rReach = clip(adv, 10_000, 300_000);
+  rel.push(gateAmount(ctx, rReach, 10_000, 300_000, cite("wc", "primary", "Funding"), ""));
+
+  const gn: Gate[] = [
+    gateMin("12+ months trading", ctx.tib, 12, " mo", cite("wc", "secondary", "Time in business"), "How long have you been in business?"),
+    gateMin("$20K+/mo deposits", ctx.rev, 20_000, "$", cite("wc", "secondary", "Revenue"), "What are your monthly deposits?"),
+    gateCredit(ctx, 550, cite("wc", "secondary", "Credit")),
+    gateMax("5 or fewer NSFs", n(ctx.i.nsfLast3), 5, "", cite("wc", "secondary", "NSFs"), "Any bounced payments (NSFs) in the last 3 months?"),
+  ];
+  const gReach = clip(adv, 10_000, 2_000_000);
+  gn.push(gateAmount(ctx, gReach, 10_000, 2_000_000, cite("wc", "secondary", "Funding"), ""));
+  return { product: "Working-capital advance", reach: adv, funders: [funder(line, "primary", rel, rReach), funder(line, "secondary", gn, gReach), oneWest(ctx, line, "wc", adv)] };
+}
+
+function buildBridge(ctx: Ctx, line: ProductLine, adv: Range | null): Built {
+  const len: Gate[] = [
+    gateMin("8+ months trading", ctx.tib, 8, " mo", cite("bridge", "primary", "Time in business"), "How long have you been in business?"),
+    gateMin("$5.1K+/mo revenue", ctx.rev, 5_100, "$", cite("bridge", "primary", "Revenue"), "What are your monthly deposits?"),
+    gateCredit(ctx, 500, cite("bridge", "primary", "Credit")),
+    // CA: not a Lendini exclusion as such — our DFPI licence is unconfirmed (line warning). Treated as excluded until it is.
+    gateStates(ctx, ["TX", "ND", "CA"], cite("bridge", "primary", "Excluded states")),
+    gateMax("≤20 negative days (3 mo)", n(ctx.i.negDaysLast3), 20, "", cite("bridge", "primary", "Negative days"), "How many days negative in the last 3 months?"),
+    gateMax("1st–4th position only", n(ctx.i.existingPositions), 3, " open", cite("bridge", "primary", "Max positions"), "How many advances do you have open?"),
+  ];
+  const ld = n(ctx.i.negDaysLastMonth);
+  if (ld !== null) len.push(gateMax("≤6 negative days last month", ld, 6, "", cite("bridge", "primary", "Negative days"), ""));
+  const adb = n(ctx.i.avgDailyBalance);
+  if (adb !== null) len.push(gateMin("$500 avg daily balance", adb, 500, "$", cite("bridge", "primary", "Average daily balance"), ""));
+  const lReach = clip(adv, 5_100, 300_000);
+  len.push(gateAmount(ctx, lReach, 5_100, 300_000, cite("bridge", "primary", "Funding"), ""));
+
+  const pos = n(ctx.i.existingPositions) ?? 0;
+  const lcf: Gate[] = [
+    gateMin("3+ months trading", ctx.tib, 3, " mo", cite("bridge", "secondary", "Time in business"), "How long have you been in business?"),
+    gateMin("$6K+/mo revenue", ctx.rev, 6_000, "$", cite("bridge", "secondary", "Revenue"), "What are your monthly deposits?"),
+    gateNoFico("bridge", "secondary", "Credit"),
+  ];
+  if (pos > 0) lcf.push(gateNotRecorded("Position limit", "they have open positions", cite("bridge", "secondary", "Max positions"), "Ask LCF their position limit"));
+  if ((n(ctx.i.nsfLast3) ?? 0) > 0) lcf.push(gateNotRecorded("NSF tolerance", "the statements show NSFs", cite("bridge", "secondary", "NSF / negative days"), "Ask LCF their NSF tolerance"));
+  const cReach = clip(adv, 25_000, 300_000);
+  lcf.push(gateAmount(ctx, cReach, 25_000, 300_000, cite("bridge", "secondary", "Funding"), ""));
+  return { product: "Bridge advance", reach: adv, funders: [funder(line, "primary", len, lReach), funder(line, "secondary", lcf, cReach), oneWest(ctx, line, "bridge", adv)] };
+}
+
+function buildTerm(ctx: Ctx, line: ProductLine, cred: Range | null): Built {
+  const use = ctx.i.useOfFunds;
+  if (use === "equipment") {
+    const g: Gate[] = [
+      gateMin("3+ months trading", ctx.tib, 3, " mo", cite("term", "primary", "Also"), "How long have you been in business?"),
+      gateCredit(ctx, 575, cite("term", "primary", "Also")),
+    ];
+    // Equipment is secured by the asset — size off affordability, up to $10M.
+    const r = clip(cred, 0, 10_000_000);
+    g.push(gateAmount(ctx, r, 0, 10_000_000, cite("term", "primary", "Also"), ""));
+    return { product: "Equipment financing", reach: cred, funders: [funder(line, "primary", g, r), oneWest(ctx, line, "term", cred)] };
+  }
+  const loc = use === "inventory";
+  const ucs: Gate[] = [
+    gateMin("12+ months trading", ctx.tib, 12, " mo", cite("term", "primary", "Time in business"), "How long have you been in business?"),
+    gateCredit(ctx, 575, cite("term", "primary", "Credit")),
+    gateMin("$25K+/mo revenue", ctx.rev, 25_000, "$", cite("term", "primary", "Revenue"), "What are your monthly deposits?"),
+  ];
+  const uMin = loc ? 1_000 : 5_000;
+  const uMax = loc ? 1_000_000 : 10_000_000;
+  const uReach = clip(cred, uMin, uMax);
+  ucs.push(gateAmount(ctx, uReach, uMin, uMax, cite("term", "primary", loc ? "Line of credit" : "Term loan"), ""));
+
+  const gk: Gate[] = loc
+    ? [
+        gateMin("36+ months trading", ctx.tib, 36, " mo", cite("term", "secondary", "Line of credit"), "How long have you been in business?"),
+        gateCredit(ctx, 650, cite("term", "secondary", "Line of credit")),
+        gateMin("$15K+/mo revenue", ctx.rev, 15_000, "$", cite("term", "secondary", "Line of credit"), "What are your monthly deposits?"),
+        gateMin("$5K avg daily balance", n(ctx.i.avgDailyBalance), 5_000, "$", cite("term", "secondary", "Line of credit"), "What's your typical daily balance?"),
+      ]
+    : [
+        gateMin("24+ months trading", ctx.tib, 24, " mo", cite("term", "secondary", "Term loan"), "How long have you been in business?"),
+        gateCredit(ctx, 660, cite("term", "secondary", "Term loan")),
+        gateMin("$250K+/yr revenue", ctx.rev === null ? null : ctx.rev * 12, 250_000, "$", cite("term", "secondary", "Term loan"), "What are your annual sales?"),
+      ];
+  const gMin = loc ? 5_000 : 10_000;
+  const gReach = clip(cred, gMin, 350_000);
+  gk.push(gateAmount(ctx, gReach, gMin, 350_000, cite("term", "secondary", loc ? "Line of credit" : "Term loan"), ""));
+  return {
+    product: loc ? "Line of credit" : "Term loan",
+    reach: cred,
+    funders: [funder(line, "primary", ucs, uReach), funder(line, "secondary", gk, gReach), oneWest(ctx, line, "term", cred)],
+  };
+}
+
+function buildGig(ctx: Ctx, line: ProductLine, adv: Range | null): Built {
+  const sp = ctx.i.soleProp1099;
+  const g: Gate[] = [
+    sp === true
+      ? { label: "Self-employed / 1099", status: "pass", detail: "sole prop or 1099", cite: cite("gig", "primary", "Who does NOT qualify") }
+      : sp === false
+        ? { label: "Self-employed / 1099", status: "fail", detail: "an incorporated business — not a gig borrower", cite: cite("gig", "primary", "Who does NOT qualify") }
+        : { label: "Self-employed / 1099", status: "unknown", detail: "this line is for 1099 / sole props", ask: "Are you a sole proprietor or paid on a 1099?", cite: cite("gig", "primary", "Who does NOT qualify") },
+    gateMin("3+ months income", ctx.tib, 3, " mo", cite("gig", "primary", "Time in business"), "How long have you been earning this way?"),
+    gateMin("$2.5K+/mo income", ctx.rev, 2_500, "$", cite("gig", "primary", "Revenue"), "What do you bring in a month?"),
+    gateStates(ctx, ["NY", "CA", "OR"], cite("gig", "primary", "Excluded states")),
+  ];
+  const r = clip(adv, 0, 15_000);
+  const askOver = ctx.ask !== null && ctx.ask > 15_000;
+  g.push({
+    label: "Up to $15K",
+    status: askOver ? "fail" : ctx.ask === null ? "unknown" : "pass",
+    detail: askOver ? `ask ${money(ctx.ask!)} is over $15K` : ctx.ask === null ? "max $15K new" : "in range",
+    ask: ctx.ask === null ? "How much do you need?" : undefined,
+    cite: cite("gig", "primary", "Funding"),
+  });
+  return { product: "Gig advance", reach: r, funders: [funder(line, "primary", g, r)] };
+}
+
+function buildRelief(ctx: Ctx, line: ProductLine): Built {
+  const owed = n(ctx.i.owedOnAdvances);
+  const wantsConsol = ctx.i.useOfFunds === "consolidation";
+  const dsp = n(ctx.i.debtServicePct);
+  const crushing = dsp !== null && dsp / 100 >= RULE_RELIEF_DEBT_SERVICE;
+  const restruct: Gate[] = [
+    owed === null
+      ? { label: "$50K+ of advance debt", status: wantsConsol || crushing ? "unknown" : "fail", detail: wantsConsol || crushing ? "balance unknown" : "no existing advance debt on file", ask: "Roughly how much do you still owe across your advances?", cite: cite("relief", "primary", "Qualifier") }
+      : owed >= 50_000
+        ? { label: "$50K+ of advance debt", status: "pass", detail: `${money(owed)} owed`, cite: cite("relief", "primary", "Qualifier") }
+        : { label: "$50K+ of advance debt", status: "fail", detail: `${money(owed)} owed < $50K`, cite: cite("relief", "primary", "Qualifier") },
+  ];
+  // Bank refinance — VCF's own triage: try it first when the merchant is CURRENT.
+  const bank: Gate[] = [
+    ctx.i.behindOnPayments === true
+      ? { label: "Current on payments", status: "fail", detail: "behind → restructuring, not the refinance", cite: cite("relief", "primary", "r-which", "check") }
+      : ctx.i.behindOnPayments === false
+        ? { label: "Current on payments", status: "pass", detail: "current", cite: cite("relief", "primary", "r-which", "check") }
+        : { label: "Current on payments", status: "unknown", detail: "picks the program", ask: "Are you current on every advance payment?", cite: cite("relief", "primary", "r-which", "check") },
+    gateCredit(ctx, 640, cite("relief", "secondary", "Credit")),
+    gateMin("2+ years trading", ctx.tib, 24, " mo", cite("relief", "secondary", "Time in business"), "How long have you been in business?"),
+    gateMin("$250K+/yr revenue", ctx.rev === null ? null : ctx.rev * 12, 250_000, "$", cite("relief", "secondary", "Revenue"), "What are your annual sales?"),
+    owed === null
+      ? { label: "$100K+ to refinance", status: "unknown", detail: "minimum $100K", ask: "Roughly how much do you owe?", cite: cite("relief", "secondary", "Amount") }
+      : owed >= 100_000
+        ? { label: "$100K+ to refinance", status: "pass", detail: `${money(owed)}`, cite: cite("relief", "secondary", "Amount") }
+        : { label: "$100K+ to refinance", status: "fail", detail: `${money(owed)} < $100K`, cite: cite("relief", "secondary", "Amount") },
+    // The box names Transportation, Logistics and Cannabis; Trucking/Freight/Drayage are
+    // OUR synonyms for transportation so a trucking file is flagged (as unknown, not failed).
+    gateIndustry(ctx, ["Transportation", "Logistics", "Cannabis", "Trucking", "Freight", "Drayage"], cite("relief", "secondary", "Excluded industries")),
+  ];
+  const reasons: string[] = [];
+  if (!wantsConsol && !crushing && (owed === null || owed < 50_000)) reasons.push("no debt to restructure");
+  const bankFit = funder(line, "secondary", bank, null);
+  bankFit.role = "Primary";
+  const restructFit = funder(line, "primary", restruct, null);
+  restructFit.role = "Secondary";
+  // Order per VCF's triage: bank refinance first if current, restructuring otherwise.
+  const funders = ctx.i.behindOnPayments === true ? [restructFit, bankFit] : [bankFit, restructFit];
+  return { product: bankFit.verdict !== "no" ? "Bank refinance" : "Restructuring", reach: null, funders, extraReasons: reasons };
+}
+
+// ── Line assembly ────────────────────────────────────────────────────────────
+const VERDICT_RANK: Record<Verdict, number> = { fits: 0, fits_if: 1, no: 2, stop: 3 };
+/** Cheapest-first base order (OUR reading of the pricing rows in lines.ts). */
+const COST_ORDER: Record<LineId, number> = { term: 0, wc: 1, micro: 2, bridge: 3, gig: 4, relief: 5 };
+const COST_NOTE: Record<LineId, string> = {
+  term: "cheapest money — priced per month, not a factor",
+  wc: "factor from ~1.20–1.30, the cheapest advance paper",
+  micro: "factor ~1.39–1.59 over 50–69 weeks",
+  bridge: "buy from 1.25 plus up to 15 pts, short term — expensive",
+  gig: "cost to the borrower not recorded",
+  relief: "no new money — renegotiates what they already owe",
+};
+
+function assemble(id: LineId, b: Built, ctx: Ctx, stops: HardStop[]): LineFit {
+  const line = LINES.find((l) => l.id === id)!;
+  const fitting = b.funders.filter((f) => f.verdict !== "no");
+  let verdict: Verdict = fitting.length === 0 ? "no" : fitting.some((f) => f.verdict === "fits") ? "fits" : "fits_if";
+  const reasons: string[] = [...(b.extraReasons ?? [])];
+  if (reasons.length) verdict = "no";
+  const isAdvance = line.vocab === "advance";
+  const stopHere = stops.find((s) => s.scope === "all" || (s.scope === "advance" && isAdvance));
+  if (stopHere) {
+    verdict = "stop";
+    reasons.unshift(stopHere.title);
+  }
+  // Best funder's gates drive the conditions / reasons.
+  const lead = fitting[0] ?? b.funders[0];
+  const conditions = verdict === "fits_if" ? lead.gates.filter((g) => g.status === "unknown").map((g) => g.label) : [];
+  if ((verdict === "fits" || verdict === "fits_if") && lead.role === "Last resort") conditions.unshift("only 1 West (last resort) fits");
+  if (verdict === "no" && !reasons.length) {
+    const fails = new Set<string>();
+    b.funders.forEach((f) => f.gates.filter((g) => g.status === "fail").forEach((g) => fails.add(`${g.label} (${g.detail})`)));
+    reasons.push(...Array.from(fails).slice(0, 3));
+  }
+  // The line's reach is the LEAD funder's — the one the file goes to first. A
+  // union across funders would mix one funder's floor with another's cap.
+  const reach = fitting.length ? lead.reach ?? b.reach : b.reach;
+  const coversAsk: LineFit["coversAsk"] =
+    id === "relief" ? "unknown" : ctx.ask === null || !reach ? "unknown" : reach.high >= ctx.ask ? "yes" : reach.high > 0 ? "partial" : "no";
+
+  // Payment estimate at the amount we'd actually place.
+  let payment: LineFit["payment"] = null;
+  const amt = ctx.ask !== null ? (reach ? Math.min(ctx.ask, reach.high) : ctx.ask) : reach?.high ?? null;
+  if (amt && amt > 0) {
+    if (line.vocab === "credit") {
+      payment = {
+        low: amortPayment(amt, RULE_CREDIT_RATE_MONTHLY.low, RULE_CREDIT_TERM_MONTHS),
+        high: amortPayment(amt, RULE_CREDIT_RATE_MONTHLY.high, RULE_CREDIT_TERM_MONTHS),
+        basis: `${money(amt)} over ${RULE_CREDIT_TERM_MONTHS} mo at 1.5–3%/mo (our estimate)`,
+      };
+    } else if (id !== "relief" && id !== "gig") {
+      const payback = amt * RULE_ADVANCE_FACTOR;
+      payment = {
+        low: payback / RULE_ADVANCE_TERM_MONTHS.long,
+        high: payback / RULE_ADVANCE_TERM_MONTHS.short,
+        basis: `${money(amt)} × ${RULE_ADVANCE_FACTOR} payback over ${RULE_ADVANCE_TERM_MONTHS.short}–${RULE_ADVANCE_TERM_MONTHS.long} mo (our estimate)`,
+      };
+    }
+  }
+
+  return {
+    id,
+    name: line.name,
+    tab: line.tab,
+    vocab: line.vocab,
+    product: b.product,
+    verdict,
+    conditions,
+    reasons,
+    funders: b.funders,
+    funderOrder: fitting.map((f) => f.name),
+    reach,
+    coversAsk,
+    payment,
+    costNote: COST_NOTE[id],
+    rank: 0,
+  };
+}
+
+function preference(l: LineFit, ctx: Ctx, needsRelief: boolean): number {
+  let p = COST_ORDER[l.id];
+  // Only the last-resort marketplace fits → the line is a last resort too.
+  if (l.funders.length > 1 && l.funderOrder.length > 0 && l.funders.filter((f) => f.verdict !== "no").every((f) => f.role === "Last resort")) p += 4;
+  if (l.id === "relief" && needsRelief) p = -1;
+  // Credit is not same-day money — a merchant who needs it in 48h goes to an advance first.
+  if (l.id === "term" && ctx.i.wantsSpeed) p = 3.5;
+  // Below Reliant's $10K floor, Micro is the cheapest real option.
+  if (l.id === "micro" && ctx.ask !== null && ctx.ask < 10_000) p = 0.5;
+  return p;
+}
+
+const COVER_RANK = { yes: 0, unknown: 1, partial: 2, no: 3 } as const;
+
+// ── Public entry ─────────────────────────────────────────────────────────────
+export function evaluateProductFit(input: FitInput): FitResult {
+  const rev = n(input.monthlyRevenue);
+  const ctx: Ctx = {
+    i: input,
+    rev: rev !== null && rev > 0 ? rev : null,
+    credit: parseCredit(input.creditScore),
+    tib: n(input.monthsInBusiness),
+    state: normState(input.state),
+    ask: n(input.ask) && n(input.ask)! > 0 ? n(input.ask) : null,
+  };
+
+  // Hard stops — shown loudly, and they override any advance verdict.
+  const stops: HardStop[] = [];
+  if (input.inDebtSettlement)
+    stops.push({
+      title: "In a debt-settlement program — do NOT submit any new advance",
+      body: "A settlement servicer is debiting the account. Funders decline on it, and a returned debit can claw back the whole commission (Bitty takes back the entire commission if any debit is returned before 20% of RTR). Work the merchant's existing debt instead, or nurture.",
+      scope: "advance",
+    });
+  if (ctx.rev !== null && ctx.rev < 2_500)
+    stops.push({ title: `Revenue ${money(ctx.rev)}/mo is below every funder's floor`, body: "The lowest floor on the shelf is Giggle at $2,500/mo (self-employed only); the lowest business floor is Reliant at $4,000/mo.", scope: "all" });
+
+  const adv = advanceReach(input);
+  const cred = creditReach(input);
+  const byId = (id: LineId) => LINES.find((l) => l.id === id)!;
+  const owed = n(input.owedOnAdvances);
+  const dsp = n(input.debtServicePct);
+  const needsRelief = input.useOfFunds === "consolidation" || (owed !== null && owed >= 50_000) || (dsp !== null && dsp / 100 >= RULE_RELIEF_DEBT_SERVICE);
+
+  const lines: LineFit[] = [
+    assemble("micro", buildMicro(ctx, byId("micro"), adv), ctx, stops),
+    assemble("wc", buildWc(ctx, byId("wc"), adv), ctx, stops),
+    assemble("bridge", buildBridge(ctx, byId("bridge"), adv), ctx, stops),
+    assemble("term", buildTerm(ctx, byId("term"), cred), ctx, stops),
+    assemble("gig", buildGig(ctx, byId("gig"), adv), ctx, stops),
+    assemble("relief", buildRelief(ctx, byId("relief")), ctx, stops),
+  ];
+
+  // Ask beyond what an advance can carry → advances can only cover part of it.
+  const multiple = ctx.rev && ctx.ask ? ctx.ask / ctx.rev : null;
+
+  const ranked = [...lines].sort((a, b) => {
+    const v = VERDICT_RANK[a.verdict] - VERDICT_RANK[b.verdict];
+    if (v) return v;
+    const c = COVER_RANK[a.coversAsk] - COVER_RANK[b.coversAsk];
+    if (c) return c;
+    return preference(a, ctx, needsRelief) - preference(b, ctx, needsRelief);
+  });
+  ranked.forEach((l, idx) => (l.rank = idx + 1));
+  const viable = ranked.filter((l) => l.verdict === "fits" || l.verdict === "fits_if");
+  const best = viable[0] ?? null;
+  const runnerUp = viable[1] ?? null;
+
+  const reality = realityCheck(ctx, adv, multiple);
+  const askTheMerchant = best
+    ? Array.from(new Set((best.funders.find((f) => f.verdict !== "no")?.gates ?? []).filter((g) => g.status === "unknown" && g.ask).map((g) => g.ask!)))
+    : [];
+
+  return {
+    source: input.revenueSource,
+    ranked,
+    best,
+    runnerUp,
+    hardStops: stops,
+    reality,
+    defense: defend(best, runnerUp, ranked, ctx),
+    sayToMerchant: sayTo(best, ctx, reality, stops),
+    askTheMerchant,
+  };
+}
+
+function realityCheck(ctx: Ctx, adv: Range | null, multiple: number | null): RealityCheck {
+  let creditNeed: RealityCheck["creditNeed"] = null;
+  if (ctx.ask) {
+    const pl = amortPayment(ctx.ask, RULE_CREDIT_RATE_MONTHLY.low, RULE_CREDIT_TERM_MONTHS);
+    const ph = amortPayment(ctx.ask, RULE_CREDIT_RATE_MONTHLY.high, RULE_CREDIT_TERM_MONTHS);
+    // Revenue needed: the payment must fit inside our debt-service cap, and UCS's own $25K/mo floor.
+    creditNeed = { paymentLow: pl, paymentHigh: ph, revenueNeeded: Math.max(25_000, ph / RULE_DEBT_SERVICE_CAP.high) };
+  }
+  if (multiple === null) {
+    return { multiple: null, tone: "unknown", verdict: ctx.rev === null ? "Get monthly revenue (deposits) to size the ask." : "Get the ask to size it against revenue.", creditNeed, advanceReach: adv };
+  }
+  const m = multiple.toFixed(1);
+  const reach = adv ? rangeText(adv) : "unknown";
+  if (multiple <= RULE_ADVANCE_REV_MULTIPLE.high)
+    return { multiple, tone: "green", verdict: `**${m}×** monthly revenue — **in range** for an advance (reach ~${reach}).`, creditNeed, advanceReach: adv };
+  if (multiple <= RULE_ADVANCE_REDIRECT_MULTIPLE)
+    return { multiple, tone: "yellow", verdict: `**${m}×** monthly revenue — a **stretch** as an advance (reach ~${reach}); credit may carry it.`, creditNeed, advanceReach: adv };
+  const credit = creditNeed ? ` A ${money(ctx.ask!)} term loan runs ~**${money(creditNeed.paymentLow)}–${money(creditNeed.paymentHigh)}/mo** and needs ~**${money(creditNeed.revenueNeeded)}/mo** revenue.` : "";
+  return {
+    multiple,
+    tone: "red",
+    verdict: `**${m}×** monthly revenue — **too big for an advance**: it tops out around **${reach}**.${credit} **Redirect.**`,
+    creditNeed,
+    advanceReach: adv,
+  };
+}
+
+const lineLabel = (l: LineFit) => `${l.name} (${l.product})`;
+
+function defend(best: LineFit | null, second: LineFit | null, ranked: LineFit[], ctx: Ctx): string {
+  if (!best) {
+    const top = ranked[0];
+    return top ? `**Nothing fits today.** Closest is ${lineLabel(top)}: ${top.reasons.join("; ") || "gates fail"}.` : "**Nothing fits today.**";
+  }
+  const parts: string[] = [];
+  const reachB = best.reach ? rangeText(best.reach) : "an unknown amount";
+  parts.push(`**${lineLabel(best)}** is #1 — ${best.verdict === "fits" ? "every gate passes" : `fits if confirmed: ${best.conditions.slice(0, 3).join(", ")}`}. It reaches **${reachB}**${ctx.ask ? ` against a **${money(ctx.ask)}** ask` : ""}. Cost: ${best.costNote}.`);
+  if (!second) {
+    parts.push("No other line is viable, so there is no fallback.");
+    return parts.join(" ");
+  }
+  const why: string[] = [];
+  if (VERDICT_RANK[best.verdict] < VERDICT_RANK[second.verdict]) why.push(`#2 still has open questions (${second.conditions.slice(0, 2).join(", ")})`);
+  if (COVER_RANK[best.coversAsk] < COVER_RANK[second.coversAsk] && second.reach) why.push(`#2 only reaches **${rangeText(second.reach)}**`);
+  if (COST_ORDER[best.id] < COST_ORDER[second.id]) why.push(`#2 costs the merchant more (${second.costNote})`);
+  if (best.id === "relief") why.push("the merchant's existing debt is the problem, and new money on top of it makes it worse");
+  if (best.id === "term" && ctx.i.wantsSpeed === false) why.push("they are not in a rush, so credit's 1–2 week timeline is fine");
+  if (!why.length) why.push(`#2 is next in our cost order`);
+  parts.push(`It beats **${lineLabel(second)}** because ${why.join("; ")}. Keep ${second.name} as the **fallback**${second.reach ? ` (~${rangeText(second.reach)})` : ""}.`);
+  return parts.join(" ");
+}
+
+function sayTo(best: LineFit | null, ctx: Ctx, reality: RealityCheck, stops: HardStop[]): string {
+  if (stops.some((s) => s.scope === "all")) return "Be straight with them: based on what they're bringing in, there isn't a funding option we can place right now. Offer to check back when deposits grow.";
+  if (!best) {
+    if (stops.length) return "Don't pitch new funding. Ask about the program they're in and what they're paying each week — we may be able to help with what they already owe.";
+    return "Thank them, tell them honestly it isn't a fit today, and ask what would change in the next few months.";
+  }
+  const amount = best.reach ? rangeText(best.reach) : "an amount we'll confirm from your statements";
+  switch (best.id) {
+    case "term":
+      return best.product === "Line of credit"
+        ? `"Since you're buying stock over and over, a revolving line of credit fits better than a lump sum — you draw when you buy and only pay on what you use. It takes a few days, not same-day."`
+        : best.product === "Equipment financing"
+          ? `"Because you're buying equipment, it can secure the financing itself — that usually means a longer term and a lower payment than working capital."`
+          : `"For ${ctx.ask ? money(ctx.ask) : "that amount"}, a term loan with a fixed monthly payment is the better fit than a daily-debit product — it takes a week or two, but the payment is built for the size."`;
+    case "relief":
+      return `"It sounds like the payments you already have are the problem, not a lack of capital. A specialist can review what you owe and see whether those payments can be restructured — no new debt on top."`;
+    case "gig":
+      return `"Since you're self-employed, there's a program built for that — you connect your bank account and get a decision fast, up to $15K."`;
+    default:
+      if (reality.tone === "red")
+        return `"Based on your deposits, the funding we can place right now is around ${amount}. Bigger amounts need more revenue or a different product — let's start with what you'll actually get approved for."`;
+      return `"Based on what you've told me, you're looking at around ${amount} in working capital, and we can usually get you a decision in a day or two. Let's get your last 3 months of statements."`;
+  }
+}
+
+// ── Verified-metrics adapter (deal_underwriting.metrics) ─────────────────────
+export type UwRead =
+  | { state: "none" }
+  | { state: "unreadable"; reason: string }
+  | { state: "broken"; reason: string; metrics: Record<string, unknown> }
+  | { state: "ok"; metrics: Record<string, unknown> };
+
+/** Classify the newest underwriting row's metrics. Never turns "couldn't read" into zeros. */
+export function readUnderwriting(metrics: unknown): UwRead {
+  if (metrics === undefined || metrics === null) return { state: "none" };
+  if (typeof metrics !== "object") return { state: "unreadable", reason: "metrics is not an object" };
+  const m = metrics as Record<string, unknown>;
+  const rev = n(m.true_avg_monthly_revenue);
+  if (rev === null) return { state: "unreadable", reason: "no true_avg_monthly_revenue in the result" };
+  const adb = n(m.avg_daily_balance);
+  if (rev <= 0) return { state: "broken", reason: `revenue read as ${money(rev)}`, metrics: m };
+  if (adb !== null && adb >= RULE_BROKEN_MIN_ADB && adb > rev * RULE_BROKEN_ADB_MULTIPLE)
+    return { state: "broken", reason: `revenue ${money(rev)}/mo against a ${money(adb)} average balance — the read is inconsistent`, metrics: m };
+  return { state: "ok", metrics: m };
+}
+
+type PerMonth = { month?: string; negative_days?: number; nsf_count?: number; true_deposits?: number };
+
+/** Build FitInput fields from verified metrics. Stated values fill only what metrics lack. */
+export function inputFromMetrics(m: Record<string, unknown>): Partial<FitInput> & { latestStatementMonth: string | null; debtSettlement: boolean; collectionNote: string | null } {
+  const per = (Array.isArray(m.per_month) ? m.per_month : []) as PerMonth[];
+  const last3 = per.slice(-3);
+  const sum = (k: keyof PerMonth) => (last3.length ? last3.reduce((a, p) => a + (n(p[k]) ?? 0), 0) : null);
+  const deposits = per.map((p) => n(p.true_deposits)).filter((x): x is number => x !== null);
+  const coll = (m.collection_activity ?? null) as { types?: string[]; note?: string; detected?: boolean } | null;
+  const settlement = !!coll && Array.isArray(coll.types) && coll.types.includes("debt_settlement");
+  return {
+    monthlyRevenue: n(m.true_avg_monthly_revenue),
+    revenueSource: "verified",
+    avgDailyBalance: n(m.avg_daily_balance),
+    negDaysLast3: per.length ? sum("negative_days") : n(m.negative_days),
+    negDaysLastMonth: per.length ? n(per[per.length - 1].negative_days) : null,
+    nsfLast3: per.length ? sum("nsf_count") : n(m.nsf_total),
+    worstMonthRevenue: deposits.length ? Math.min(...deposits) : n(m.worst_month_revenue),
+    existingPositions: n(m.est_open_positions),
+    owedOnAdvances: n(m.est_outstanding_mid),
+    debtServicePct: n(m.debt_service_pct),
+    maxAffordableAdvance: n(m.max_affordable_advance),
+    inDebtSettlement: settlement,
+    latestStatementMonth: typeof m.latest_statement_month === "string" ? m.latest_statement_month : null,
+    debtSettlement: settlement,
+    collectionNote: coll?.detected ? coll.note ?? null : null,
+  };
+}
+
+/** "October 2026" → days since the END of that month; null if unparseable. */
+export function statementAgeDays(latestMonth: string | null, now: Date = new Date()): number | null {
+  if (!latestMonth) return null;
+  const d = new Date(`${latestMonth} 1`);
+  if (Number.isNaN(d.getTime())) return null;
+  const end = new Date(d.getFullYear(), d.getMonth() + 1, 0);
+  return Math.floor((now.getTime() - end.getTime()) / 86_400_000);
+}
+
+// ── Persistence snapshot (deals.product_fit) ─────────────────────────────────
+/** A compact, JSON-safe record of a result — what was recommended, from what. */
+export function fitSnapshot(result: FitResult, input: FitInput) {
+  const line = (l: LineFit | null) =>
+    l && {
+      id: l.id,
+      product: l.product,
+      verdict: l.verdict,
+      funder_order: l.funderOrder,
+      reach: l.reach && { low: Math.round(l.reach.low), high: Math.round(l.reach.high) },
+      covers_ask: l.coversAsk,
+      conditions: l.conditions,
+      reasons: l.reasons,
+    };
+  return {
+    engine: "productFit/v1",
+    source: result.source,
+    best: line(result.best),
+    runner_up: line(result.runnerUp),
+    best_gates: result.best?.funders.find((f) => f.verdict !== "no")?.gates.map((g) => ({ label: g.label, status: g.status, detail: g.detail })) ?? [],
+    ranked: result.ranked.map((l) => ({ id: l.id, verdict: l.verdict, rank: l.rank })),
+    hard_stops: result.hardStops.map((s) => s.title),
+    ask_multiple: result.reality.multiple,
+    reality: result.reality.verdict,
+    defense: result.defense,
+    ask_the_merchant: result.askTheMerchant,
+    inputs: input,
+  };
+}
