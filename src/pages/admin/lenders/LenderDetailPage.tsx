@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { useParams, Link, useNavigate } from "react-router-dom";
+import { useParams, Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ArrowLeftIcon,
   GlobeAltIcon,
@@ -203,7 +203,13 @@ export default function LenderDetailPage() {
   const [lender, setLender] = useState<Lender | null>(null);
   const [documents, setDocuments] = useState<LenderDocument[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<"overview" | "contacts" | "documents" | "activity" | "ai">("overview");
+  // ?tab=documents (etc.) opens that tab — the Products page links a funder's
+  // application PDF here, because a storage signed URL would expire.
+  const [searchParams] = useSearchParams();
+  const tabParam = searchParams.get("tab");
+  const [activeTab, setActiveTab] = useState<"overview" | "contacts" | "documents" | "activity" | "ai">(
+    tabParam === "contacts" || tabParam === "documents" || tabParam === "activity" || tabParam === "ai" ? tabParam : "overview",
+  );
   const [documentType, setDocumentType] = useState("agreement");
   const { activities, isLoading: isLoadingActivities, addActivity, refetch: refetchActivities } = useActivityLog("lender", id);
 

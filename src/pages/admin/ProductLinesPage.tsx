@@ -25,7 +25,7 @@ import { LendiniSpreadCalc } from "@/components/admin/funder/LendiniSpreadCalc";
 import { WorkingCapitalCalc } from "@/components/admin/funder/WorkingCapitalCalc";
 import { TermLocCalc } from "@/components/admin/funder/TermLocCalc";
 import { SosLookup } from "@/components/admin/products/SosLookup";
-import { LINES, ONE_WEST_CATCH_ALL, ONE_WEST_NOTES_RULE, type FunderSlot, type ProductLine } from "@/components/admin/products/lines";
+import { LINES, ONE_WEST_CATCH_ALL, ONE_WEST_NOTES_RULE, OUR_MCA_TEMPLATES, type AppLink, type FunderSlot, type ProductLine } from "@/components/admin/products/lines";
 import { PortalLogin, type CredState, type PortalCredRow } from "@/components/admin/products/PortalLogin";
 import { PosterHandout } from "@/components/admin/products/PosterHandout";
 import { LineFlowView } from "@/components/admin/products/LineFlowView";
@@ -301,6 +301,7 @@ function QuickLinks({ slot, label }: { slot: FunderSlot; label?: string }) {
               {p.signup ? "📝 Broker sign-up form" : "🔑 Broker login"} · {p.label}{p.unverified ? " (unverified)" : ""}
             </a>
           ))}
+          {(slot.applications ?? []).map((a) => <AppChip key={a.label} a={a} />)}
           {slot.routes.map((r, i) =>
             r.kind === "email" ? (
               <a key={r.value} className="fp-qlink mail" href={`mailto:${r.value}`} title={r.note}>✉ {r.value}</a>
@@ -311,6 +312,50 @@ function QuickLinks({ slot, label }: { slot: FunderSlot; label?: string }) {
             ) : null,
           )}
         </div>
+  );
+}
+
+/** One application chip. Kept visibly distinct from logins (🔑) and partner links (🔗). */
+function AppChip({ a }: { a: AppLink }) {
+  const req = a.required === "required" ? "required" : a.required === "accepted" ? "accepted" : a.required === "not-used" ? "not used" : "";
+  const title = [a.product ? `For: ${a.product}` : "", req ? `Funder: ${req}` : "", a.note ?? "", a.unverified ? "UNVERIFIED — open it before you rely on it." : ""]
+    .filter(Boolean)
+    .join("\n");
+  const who = a.kind === "ours" ? "Our application" : a.kind === "merchant-link" ? "Merchant applies" : a.kind === "funder" ? "Funder's application" : "";
+  const text = a.kind === "wrong" ? `⛔ ${a.label}` : a.kind === "missing" ? `⚠ ${a.label}` : `📄 ${who} · ${a.label}${a.unverified ? " (unverified)" : ""}`;
+  if (!a.url) {
+    return (
+      <span className={`fp-qlink fp-app fp-app-${a.kind}`} title={title} tabIndex={0}>
+        {text}
+      </span>
+    );
+  }
+  const internal = a.url.startsWith("/");
+  return (
+    <a className={`fp-qlink fp-app fp-app-${a.kind}`} href={a.url} target="_blank" rel={internal ? undefined : "noreferrer"} title={title}>
+      {text}
+    </a>
+  );
+}
+
+/** "Which application goes out on this line" — one sentence, plus our template links where they apply. */
+function LineAppNote({ line }: { line: ProductLine }) {
+  const n = line.applicationNote;
+  if (!n) return null;
+  return (
+    <div className={`fp-appnote fp-appnote-${n.tone}`}>
+      <span className="fp-qlabel">Application for this line</span>
+      <span className="fp-appnote-t">{n.text}</span>
+      {n.showOurTemplates ? (
+        <span className="fp-qlinks">
+          {Object.values(OUR_MCA_TEMPLATES).map((t) => (
+            <a key={t.url} className="fp-qlink fp-app fp-app-ours" href={t.url} target="_blank" rel="noreferrer" title={`Our MCA application — ${t.how}. Opens the template in VibeReach.`}>
+              📄 {t.label}
+            </a>
+          ))}
+        </span>
+      ) : null}
+    </div>
   );
 }
 
@@ -381,6 +426,7 @@ function LineView({ line, creds }: { line: ProductLine; creds: CredState }) {
             <span className="fp-idchip">{line.primary.name}</span>
             {line.secondary ? <span className="fp-idchip">{line.secondary.name}</span> : null}
           </div>
+          <LineAppNote line={line} />
           <div className="fp-headlinks">
             {[line.primary, line.secondary, line.lastResort].filter((x): x is FunderSlot => !!x).map((f) => (
               <QuickLinks key={f.lenderId} slot={f} label={f.shortName ?? f.name} />
@@ -626,6 +672,15 @@ const EXTRA_CSS = `
 .fcs .fp-qlink:hover{border-color:var(--accent);color:var(--accent-ink)}
 .fcs .fp-qlink.send{border-color:color-mix(in srgb,#2f9e44 45%,var(--line));color:#1f7a33}
 .fcs .fp-qlink.login{border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
+.fcs .fp-qlink.fp-app{border-style:dashed}
+.fcs .fp-qlink.fp-app-ours{border-color:color-mix(in srgb,#5b4bc4 55%,var(--line));color:#4335a8}
+.fcs .fp-qlink.fp-app-funder,.fcs .fp-qlink.fp-app-merchant-link{border-color:color-mix(in srgb,#0b7285 55%,var(--line));color:#0b6070}
+.fcs .fp-qlink.fp-app-missing{border-style:solid;border-color:color-mix(in srgb,#e8a400 60%,var(--line));background:color-mix(in srgb,#e8a400 10%,var(--panel));color:#7a5600;cursor:help}
+.fcs .fp-qlink.fp-app-wrong{border-style:solid;border-color:#c92a2a;background:color-mix(in srgb,#c92a2a 10%,var(--panel));color:#a51d1d;font-weight:800;cursor:help}
+.fcs .fp-appnote{margin-top:10px;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--panel);font-size:13px;line-height:1.45}
+.fcs .fp-appnote-stop{border-color:#c92a2a;background:color-mix(in srgb,#c92a2a 7%,var(--panel))}
+.fcs .fp-appnote .fp-qlabel{display:block;margin-bottom:2px}
+.fcs .fp-appnote .fp-qlinks{margin-top:6px}
 .fcs .fp-tutorial{display:flex;gap:12px;align-items:flex-start;margin:12px 0;padding:12px 14px;border:2px solid var(--accent);border-radius:12px;background:color-mix(in srgb,var(--accent) 8%,var(--panel));color:var(--ink);text-decoration:none}
 .fcs .fp-tutorial:hover{background:color-mix(in srgb,var(--accent) 15%,var(--panel))}
 .fcs .fp-tutorial b{display:block;color:var(--accent-ink);font-size:14.5px}

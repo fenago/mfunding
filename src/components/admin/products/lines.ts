@@ -34,6 +34,71 @@ export type PortalRef = {
   signup?: boolean;
 };
 
+/**
+ * An application that goes with a funder for a product — so the right paper
+ * goes out with the right product. Every link here was opened and confirmed on
+ * 2026-12-06; anything that was not is marked `unverified`.
+ *
+ *  · ours          — OUR signable application (a GHL document template)
+ *  · funder        — the funder's own application form (PDF or portal form)
+ *  · merchant-link — the funder's application the MERCHANT fills in (our tracked link)
+ *  · missing       — the application this pairing needs is not in our files (amber)
+ *  · wrong         — the only application we have is the wrong paper for this product (red)
+ *
+ * Signed-URL storage links expire, so a funder PDF we hold links to the funder's
+ * Documents tab in our app (or to the funder's own public copy, when one exists).
+ */
+export type AppLink = {
+  label: string;
+  /** Absent only on `missing` / `wrong`, where there is nothing correct to link to. */
+  url?: string;
+  kind: "ours" | "funder" | "merchant-link" | "missing" | "wrong";
+  /** Which product this application is for — printed in the tooltip. */
+  product?: string;
+  /** Does the funder insist on this one, or will it take another? */
+  required?: "required" | "accepted" | "not-used";
+  note?: string;
+  unverified?: boolean;
+};
+
+// Our signable applications are GHL document templates in the MFunding location.
+// The editor URL pattern was read off VibeReach itself (Payments → Documents &
+// Contracts → Templates → open a template) on 2026-12-06. All three are MCA
+// applications — there is NO loan / credit application template among the 22 in
+// the location (listed via the proposals/templates API, 2026-12-06).
+const GHL_TEMPLATE = (id: string) =>
+  `https://app.vibereach.io/v2/location/t7NmVR4WCy927j4Zon4b/payments/proposals-estimates/templates/edit/${id}`;
+export const OUR_MCA_TEMPLATES = {
+  prefill: { label: "04B MCA PREFILL", url: GHL_TEMPLATE("6a4e84d34bbf13c4cb87ae44"), how: "pre-filled from the app, sent by workflow MCA 04B" },
+  partial: { label: "04C MCA PARTIAL", url: GHL_TEMPLATE("6a5594fa268297575c2770d5"), how: "partly pre-filled, merchant completes the rest, sent by workflow MCA 04C" },
+  fillable: { label: "MCA_Merchant_Funding_Application", url: GHL_TEMPLATE("6a457dd566f3ba043829e318"), how: "blank fillable, sent by workflow MCA 04" },
+};
+/** A funder's PDF we hold: its Documents tab in our app (storage links expire). */
+const LENDER_DOCS = (lenderId: string) => `/admin/lenders/${lenderId}?tab=documents`;
+
+/** Our MCA application, as it goes out on an ADVANCE line. */
+function OUR_MCA_APP(required: AppLink["required"], note?: string): AppLink {
+  return {
+    label: "Our MCA application",
+    url: OUR_MCA_TEMPLATES.prefill.url,
+    kind: "ours",
+    product: "Merchant cash advance",
+    required,
+    note:
+      (note ? note + " " : "") +
+      "Sent from the deal (push-application-to-ghl) as 04B MCA PREFILL; 04C PARTIAL and the blank MCA_Merchant_Funding_Application are the same MCA application — links in the line header.",
+  };
+}
+
+/** The red chip: a credit product where the only application we hold is MCA paper. */
+const NO_LOAN_APP: AppLink = {
+  label: "No loan application — MCA paper would be wrong",
+  kind: "wrong",
+  product: "Term loan · line of credit · equipment · SBA · asset-backed",
+  note:
+    "Every signable application we have (04B, 04C, MCA_Merchant_Funding_Application) is an MCA application. The deal's application form now captures the credit fields (product requested, credit details), but no loan application document exists to send for signature. Use the funder's own form instead — never send our MCA application on a loan file.",
+};
+
 export type SubmitRoute = {
   kind: "email" | "portal" | "selfserve";
   value: string;
@@ -52,6 +117,8 @@ export type FunderSlot = {
   portal: PortalRef[];
   /** Required when `portal` is empty — says so in words rather than rendering nothing. */
   portalNote?: string;
+  /** Which application goes with this funder for this line's product — ours, theirs, or a gap. */
+  applications?: AppLink[];
   /** Step-by-step walkthrough of submitting to this funder (screenshots). Rendered as a prominent link. */
   tutorial?: { url: string; label: string; note?: string };
   /** Credit box — what they will look at. */
@@ -136,6 +203,11 @@ export type ProductLine = {
   range: string;
   tagline: string;
   whoFor: string;
+  /**
+   * Which application goes out on this line, in one sentence, shown in the line
+   * header. `stop` = the line has no correct application of ours.
+   */
+  applicationNote?: { tone: "ok" | "stop"; text: string; showOurTemplates?: boolean };
   /** Shown as a banner when the line cannot be fully worked yet. */
   warning?: { tone: "stop" | "warn"; title: string; body: string };
   primary: FunderSlot;
@@ -164,6 +236,7 @@ export type ProductLine = {
 // ── 1 ── MICRO ───────────────────────────────────────────────────────────────
 const MICRO: ProductLine = {
   id: "micro",
+  applicationNote: { tone: "ok", showOurTemplates: true, text: "Advance line — MCA paper is right. Bitty: key the merchant into Bitty's own Merchant Application in the broker portal (have our MCA application signed so every field is to hand). True Advance: our MCA application with 3 statements." },
   tab: "Micro",
   name: "Momentum Micro",
   vocab: "advance",
@@ -175,6 +248,17 @@ const MICRO: ProductLine = {
     role: "Primary",
     name: "Bitty Advance",
     lenderId: "46bcc237-2837-4316-8afc-6939542411e6",
+    applications: [
+      {
+        label: "Bitty Merchant Application (portal form)",
+        url: "https://broker.bittyadvance.com/application",
+        kind: "funder",
+        product: "Merchant cash advance",
+        required: "required",
+        note: "Bitty's own form, inside the broker portal (Add Application). The portal IS the application: Bitty decides automatically off what is keyed here plus the statements. Opened while signed in, 2026-12-06.",
+      },
+      OUR_MCA_APP("accepted", "Collect it signed so you have every field to key in. Whether Bitty also wants the signed copy uploaded is not on file."),
+    ],
     liveToday: true,
     liveNote:
       "Live. Submission recipe ACTIVE and the broker-portal login is on file — open the portal and key the file in. Nobody has sent Bitty a deal yet, so you would be the first.",
@@ -234,6 +318,15 @@ const MICRO: ProductLine = {
     role: "Secondary",
     name: "True Advance Funding",
     lenderId: "ba3d03cc-6342-433d-a919-fb48cb009265",
+    applications: [
+      OUR_MCA_APP("required", "Their submission recipe asks for the merchant application + the last 3 statements. True Advance has no application form of its own in our files."),
+      {
+        label: "apply.trueadvancefunding.com — do NOT send",
+        kind: "missing",
+        product: "Merchant cash advance",
+        note: "A bare host with no ISO code: a merchant who applies there is untracked and we are paid nothing. It is not our application route.",
+      },
+    ],
     liveToday: true,
     liveNote: "Live vendor, submission recipe ACTIVE. Can submit today.",
     routes: [
@@ -403,6 +496,39 @@ function ONE_WEST_SLOT(lane: "advance" | "credit" | "asset" = "advance"): Funder
     name: asset ? "1 West — the only funder on this line" : "1 West — last resort, and that is a rule",
     shortName: "1 West",
     lenderId: "e5e606c8-55dd-4490-9030-69214179a88b",
+    // 1 West's own forms are product-neutral: neither the Lead nor the Package
+    // form has a product field (their lenders decide what to offer), so the same
+    // three links are right on every lane. What changes is OUR paper: an MCA
+    // application is right on the advance lane and wrong on credit and asset.
+    applications: [
+      {
+        label: "1 West Package form (partner portal)",
+        url: "https://partners.1west.com/portal/deals/new?kind=package",
+        kind: "funder",
+        product: asset ? "Asset-backed financing" : credit ? "Term loan · line of credit · SBA · equipment" : "Short-term financing (our advance lines)",
+        required: "accepted",
+        note: "The full file, 50% of 1 West's compensation. 1 West's own form — no product field; say what the merchant wants in “Notes for 1West”. Opened while signed in, 2026-12-06.",
+      },
+      {
+        label: "1 West Lead form (partner portal)",
+        url: "https://partners.1west.com/portal/deals/new?kind=lead",
+        kind: "funder",
+        product: "Any — the catch-all",
+        required: "accepted",
+        note: "Business + one contact, up to 25%. No application needed — 1 West collects it. Opened while signed in, 2026-12-06.",
+      },
+      {
+        label: "1 West merchant application (our ISO link)",
+        url: "https://apply.1west.com/?iso=a10PZ00000socCfYAI",
+        kind: "merchant-link",
+        product: "Any 1 West product",
+        required: "accepted",
+        note: "The merchant fills in 1 West's own application and uploads statements. Pays like a Lead. Our ISO code is in the link — never retype or shorten it. Opened 2026-12-06: lands on 1 West's site with “Apply now”.",
+      },
+      credit || asset
+        ? { ...NO_LOAN_APP, note: "On a Package by email (partnersubs@1west.com) the reps asked for “a completed application” — on this lane that must NOT be our MCA application. Use the Package form, or send the merchant our 1 West link, so 1 West's own application is the one signed." }
+        : OUR_MCA_APP("accepted", "On the emailed Package route (partnersubs@1west.com) the reps asked for a completed application + 4 months of statements; ours has been accepted there."),
+    ],
     liveToday: true,
     liveNote: asset
       ? "Live vendor, recipe ACTIVE, delivery proven on other products — 5 sends, 5 replies. Asset-backed financing is one of the eight products in their Partner Guide (filed 2026-10-30), and 1 West is the only route we have to it, so on this line it is the PRIMARY. We have never sent them an asset-backed file. Our agreement with them carries no clawback and no non-circumvention clause."
@@ -553,6 +679,7 @@ function ONE_WEST_SLOT(lane: "advance" | "credit" | "asset" = "advance"): Funder
 // $4,000-$6,000 and three to six months on the other side.
 const WORKING_CAPITAL: ProductLine = {
   id: "wc",
+  applicationNote: { tone: "ok", showOurTemplates: true, text: "Advance line — our MCA application goes to Reliant and Green Note (both have underwritten it). Reliant's own prescribed form is not on file. 1 West last: its Package form or our ISO link." },
   tab: "Working Capital",
   name: "Momentum Working Capital",
   vocab: "advance",
@@ -564,6 +691,15 @@ const WORKING_CAPITAL: ProductLine = {
     role: "Primary",
     name: "Reliant Funding",
     lenderId: "9e82cb23-5bb0-4a19-980b-28bb67431151",
+    applications: [
+      OUR_MCA_APP("accepted", "Reliant has underwritten files on our application."),
+      {
+        label: "Reliant's own prescribed form — not on file",
+        kind: "missing",
+        product: "Merchant cash advance",
+        note: "The Reliant ISO agreement asks for a completed application on a form Reliant prescribes; that form is not in our files. The “Merchant_Funding_Application.pdf” on Reliant's record is OUR blank application, not theirs (same title and layout). Ask Lisnet Rodriguez for it.",
+      },
+    ],
     liveToday: true,
     liveNote:
       "Live vendor, submission recipe ACTIVE. Can submit today. Reliant is the PRIME arm of The LCF Group — same parent since 2023 — so a file that turns out not to be clean does not get lost, it moves across to LCF on the Bridge line.",
@@ -624,6 +760,7 @@ const WORKING_CAPITAL: ProductLine = {
     role: "Secondary",
     name: "Green Note Capital",
     lenderId: "75e0c40a-0ab7-40ab-a576-a527a3b1938f",
+    applications: [OUR_MCA_APP("accepted", "Green Note has underwritten our application four times. No Green Note form exists in our files.")],
     liveToday: true,
     liveNote:
       "Live vendor, recipe ACTIVE. Dean Simms is the single most responsive ISO manager in the network and the only funder in live conversation with us this month. Confirmed on a call 2026-10-23.",
@@ -711,6 +848,7 @@ const WORKING_CAPITAL: ProductLine = {
 // ── 3 ── BRIDGE (thin file, distressed, or declined elsewhere) ───────────────
 const BRIDGE: ProductLine = {
   id: "bridge",
+  applicationNote: { tone: "ok", showOurTemplates: true, text: "Advance line — our MCA application goes to Lendini (accepted as their submission form) and LCF. 1 West last: its Package form or our ISO link." },
   tab: "Bridge",
   name: "Momentum Bridge",
   vocab: "advance",
@@ -728,6 +866,7 @@ const BRIDGE: ProductLine = {
     role: "Primary",
     name: "Lendini / Funding Metrics",
     lenderId: "4009c261-a881-4142-982a-6c36997edc37",
+    applications: [OUR_MCA_APP("accepted", "Lendini asked for our blank application at onboarding as “your submission form”. MCA only — Lendini takes no term loans.")],
     liveToday: true,
     liveNote:
       "Live vendor, recipe ACTIVE, delivery proven — they underwrote and answered MF-2026-0166 on 2026-08-12. Confirmed on a call with Account Manager Mia Stephenson 2026-10-23.",
@@ -815,6 +954,7 @@ const BRIDGE: ProductLine = {
     role: "Secondary",
     name: "The LCF Group",
     lenderId: "60cba11b-bf10-435d-b041-9feb3aa894bb",
+    applications: [OUR_MCA_APP("accepted", "LCF asks for a completed, signed application (Titan email trail) and no LCF form exists in our files, so ours goes.")],
     liveToday: true,
     liveNote:
       "Live vendor, recipe ACTIVE. LCF is the catcher for this whole line: it funds all states, all industries and all risk factors, which is precisely the set Lendini refuses.",
@@ -910,6 +1050,7 @@ const BRIDGE: ProductLine = {
 // ── 4 ── TERM & LINE OF CREDIT ───────────────────────────────────────────────
 const TERM: ProductLine = {
   id: "term",
+  applicationNote: { tone: "stop", text: "Credit line — we have NO loan application. Every signable application of ours is MCA paper and must not go on a term, line, equipment or SBA file. Use the funder's own: UCS's Merchant Application (signed within 30 days), GoKapital's Loan Application, or 1 West's Package form / ISO link." },
   tab: "Term & LOC",
   name: "Momentum Term & Line of Credit",
   vocab: "credit",
@@ -927,6 +1068,17 @@ const TERM: ProductLine = {
     role: "Primary",
     name: "United Capital Source",
     lenderId: "f73a9f64-d776-47a4-a0ac-b0a25a559faa",
+    applications: [
+      {
+        label: "UCS Fillable ISO Merchant Application",
+        url: LENDER_DOCS("f73a9f64-d776-47a4-a0ac-b0a25a559faa"),
+        kind: "funder",
+        product: "Term loan · line of credit · equipment · SBA · factoring",
+        required: "required",
+        note: "Use THIS one on a term or line file. UCS's checklist: “a fully completed Merchant Application that is Signed and Dated within last 30 days” for every product — theirs or ours, but ours is MCA paper. Their form is product-neutral (it says “funding”, not advance). PDF on the UCS record → Documents tab.",
+      },
+      NO_LOAN_APP,
+    ],
     liveToday: true,
     liveNote: "Live vendor, recipe ACTIVE. Can submit today. Agreement fully executed 01 Mar 2026.",
     routes: [
@@ -995,6 +1147,17 @@ const TERM: ProductLine = {
     role: "Secondary",
     name: "GoKapital",
     lenderId: "e5516b47-9167-4236-895c-0a108f0f7352",
+    applications: [
+      {
+        label: "GoKapital Loan Application",
+        url: "https://www.gokapital.com/wp-content/uploads/2022/07/GoKapitalLoanApplication.pdf",
+        kind: "funder",
+        product: "Term loan · line of credit · equipment",
+        required: "accepted",
+        note: "GoKapital's own LOAN APPLICATION — public PDF on gokapital.com, same text as the copy on their record (checked 2026-12-06). Adds a second owner, which ours lacks. Email it with the file to deals@gokapital.com; the form's own apply@gokapital.com is untested. SBA files use the SBA application instead (SBA-PFS-1 is on their record).",
+      },
+      NO_LOAN_APP,
+    ],
     liveToday: true,
     liveNote: "Live vendor, recipe ACTIVE, five product rows. Can submit today by email.",
     routes: [
@@ -1096,6 +1259,7 @@ const TERM: ProductLine = {
 // the relationship is real. Everything unknown about it is printed.
 const GIG: ProductLine = {
   id: "gig",
+  applicationNote: { tone: "ok", text: "No application of ours. The merchant fills in Giggle's own application through our tracked link — nothing is signed with us." },
   tab: "Gig",
   name: "Momentum Gig",
   vocab: "advance",
@@ -1113,6 +1277,23 @@ const GIG: ProductLine = {
     role: "Primary",
     name: "Giggle Finance",
     lenderId: "7f0397ba-6367-43de-8c77-113c016a9477",
+    applications: [
+      {
+        label: "Giggle application (our tracked link)",
+        url: "https://flash.gigglefinance.com/frontend/home?flash_channel_id=679&flash_campaign_id=128&plid=146720",
+        kind: "merchant-link",
+        product: "Gig-worker advance",
+        required: "required",
+        note: "The merchant applies on Giggle's own form and connects their bank — Giggle: “Partners do not collect applications, bank statements…”. Opened 2026-12-06: lands on Giggle's apply page. Send the FULL link; plid=146720 is the only thing that pays us.",
+      },
+      {
+        label: "Our application — not used",
+        kind: "missing",
+        product: "Gig-worker advance",
+        required: "not-used",
+        note: "Nothing of ours is signed on this line. Do not send the MCA application to a Giggle merchant.",
+      },
+    ],
     liveToday: true,
     liveNote: "Live vendor. Referral link works today — but it is the ONLY route; nothing is packaged or submitted.",
     routes: [
@@ -1210,6 +1391,7 @@ const GIG: ProductLine = {
 //     repeatedly. Working a file is fine. Advertising the line is not.
 const RELIEF: ProductLine = {
   id: "relief",
+  applicationNote: { tone: "ok", text: "Neither product uses our application. Restructuring: VCF's Debt Restructuring Application + DR Debt Schedule. Bank term loan: VCF's Working Capital Application — VCF would take ours in its place, but ours is MCA paper, so don't." },
   tab: "Debt Relief",
   name: "Momentum Debt Relief",
   vocab: "relief",
@@ -1227,6 +1409,23 @@ const RELIEF: ProductLine = {
     role: "Primary",
     name: "MCA Debt Restructuring",
     lenderId: "ea733ace-66de-4804-8ed8-eb6da259a2d2",
+    applications: [
+      {
+        label: "VCF Debt Restructuring Application",
+        url: LENDER_DOCS("ea733ace-66de-4804-8ed8-eb6da259a2d2"),
+        kind: "funder",
+        product: "MCA debt restructuring",
+        required: "required",
+        note: "VCF's own DR Application — two owners, two signatures, “do not alter any portion”. Send with the VCF DR Business Debt Schedule (fillable). Both PDFs are on the VCF record → Documents tab.",
+      },
+      {
+        label: "Our application — not used",
+        kind: "missing",
+        product: "MCA debt restructuring",
+        required: "not-used",
+        note: "Our MCA application is the wrong document here: nothing is advanced and nothing is lent. Use VCF's DR Application only.",
+      },
+    ],
     liveToday: true,
     liveNote:
       "Live vendor, onboarded, named contact who emailed us directly. Partner program is open to us.",
@@ -1295,6 +1494,17 @@ const RELIEF: ProductLine = {
     role: "Secondary",
     name: "Bank Term Loan & Line of Credit",
     lenderId: "ea733ace-66de-4804-8ed8-eb6da259a2d2",
+    applications: [
+      {
+        label: "VCF Working Capital Application (Bank Term Loan)",
+        url: LENDER_DOCS("ea733ace-66de-4804-8ed8-eb6da259a2d2"),
+        kind: "funder",
+        product: "Bank term loan / line of credit",
+        required: "accepted",
+        note: "VCF's own fillable form, sent with the VCF Business Debt Schedule (Bank Term Loan). Both PDFs are on the VCF record → Documents tab.",
+      },
+      { ...NO_LOAN_APP, note: "VCF's cheat sheet says our own application may stand in for theirs — but ours is MCA paper and this is a bank loan. Use VCF's Working Capital Application." },
+    ],
     liveToday: true,
     liveNote:
       "Same partner, same desk, different program. Try this one FIRST when the merchant is still current on their payments — that is VCF's own triage rule.",
@@ -1379,6 +1589,7 @@ const RELIEF: ProductLine = {
 // printed as unknown rather than filled in.
 const ASSET: ProductLine = {
   id: "asset",
+  applicationNote: { tone: "stop", text: "Credit line — we have NO loan application, and our MCA application is the wrong paper for an asset-backed loan. Use 1 West's Package form, or send the borrower our 1 West ISO link so they sign 1 West's own application." },
   tab: "Asset-Backed",
   name: "Momentum Asset-Backed Lending",
   vocab: "credit",
