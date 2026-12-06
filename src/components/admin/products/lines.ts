@@ -471,6 +471,16 @@ const ONE_WEST_PRODUCT_MAP: ProductMapRow[] = [
   { product: "Personal loan · Home equity line", range: "$5K – $50K at 9–36% APR · $50K – $10M at 8–14% APR", line: "Consumer credit — no Momentum line", position: "DO NOT PLACE", stop: true },
 ];
 
+/** The same map as printed on the ADVANCE lines (Working Capital, Bridge): the
+ *  short-term row is worded as FUNDING, never as a loan or an APR — on an MCA
+ *  card a closer must not read advance pricing as loan pricing. The guide's
+ *  12–99% APR figure stays on the credit and asset cards only. */
+const ONE_WEST_PRODUCT_MAP_ADVANCE: ProductMapRow[] = ONE_WEST_PRODUCT_MAP.map((r, i) =>
+  i === 0
+    ? { ...r, product: "Short-term funding", range: "$500 – $2M · funds in 2–24 hours · 3–24 months · cost set by the lender that takes the file" }
+    : r,
+);
+
 const ONE_WEST_PRODUCT_MAP_NOTE =
   "Short-term → our advance lines is INFERRED: the guide never uses the word “advance”. You do not pick the product on 1 West's forms — neither the Lead nor the Package form has a product field, so their lenders decide what to offer. Say what the merchant wants in “Notes for 1West”. Source: 1 West Partner Guide, filed 2026-10-30.";
 
@@ -553,7 +563,7 @@ function ONE_WEST_SLOT(lane: "advance" | "credit" | "asset" = "advance"): Funder
         ? "A product map of everything 1 West can take and how each one maps to our lines, plus 6 marked-up screenshots: the emailed sign-in link, Lead vs Package (up to 25% referred vs 50% brokered) and how to choose, the Package form, and the stop before \"Continue to document upload\". On this line 1 West is the PRIMARY."
         : "A product map of everything 1 West can take and how each one maps to our lines, plus 6 marked-up screenshots: the emailed sign-in link, Lead vs Package (up to 25% referred vs 50% brokered) and how to choose, the Package form, and the stop before \"Continue to document upload\". On this line 1 West is still LAST RESORT, and it wants 4 months of statements.",
     },
-    productMap: ONE_WEST_PRODUCT_MAP,
+    productMap: lane === "advance" ? ONE_WEST_PRODUCT_MAP_ADVANCE : ONE_WEST_PRODUCT_MAP,
     productMapNote: ONE_WEST_PRODUCT_MAP_NOTE,
     box: [
       ...(asset
@@ -621,7 +631,7 @@ function ONE_WEST_SLOT(lane: "advance" | "credit" | "asset" = "advance"): Funder
       : [
           { k: "Shape", v: "A marketplace, not a funder. They run the file across 45–50 partner lenders on the ABLE engine; the matched lender's own pricing governs" },
           { k: "Decision", v: "24 hours or less" },
-          { k: "Published envelope", v: "Their partner guide prices short-term at 12–99% APR, long-term 8–19%, LOC 12–72%, equipment 7–15%, SBA 8–12%. Those are the ranges ACROSS their lender network, not a box 1 West underwrites to" },
+          { k: "Published envelope", v: "Short-term funding: $500 – $2M, funded in 2–24 hours, cost set by the lender that takes the file. 1 West does not quote a price of its own. Talk about funding, capital or an advance with the merchant until the offer comes back and shows what it is" },
         ],
     pay: {
       headline: "50% brokered (Package) · up to 25% referred (Lead)",
