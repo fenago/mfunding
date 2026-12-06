@@ -1,5 +1,34 @@
 # Plaid — Source of Truth (MFunding.net)
 
+## ✅ VERIFIED 2026-12-06 (dashboard + live API calls + sandbox end-to-end) — read this first
+
+- **Dashboard:** "approved for Production" (Home). Products page: **Statements Enabled, Transactions Enabled**
+  (+ Auth, Balance, Identity). Plan: Pay As You Go. Usage → Statements: per-Item flexible fee billed when a
+  merchant **completes** the Statements Link flow (NOT on link-token creation).
+- **Production accepts our link token** with `products:['transactions']` + `required_if_supported_products:['statements']`
+  + a statements window (live `/link/token/create` → 200, 2026-12-06).
+- **BUG FIXED (c6d697f):** `plaid-pull` called `/statements/download` WITHOUT `access_token` → Plaid 400
+  `MISSING_FIELDS` on every statement, silently skipped. No Plaid statement PDF could ever have been filed before this.
+  Also fixed: numeric month sort, failures named not swallowed, `plaid_items.statements_status/statements_note`.
+- **Selection (eb436a7):** checking accounts only (fallback depository), newest 4 months per account, whole accounts,
+  cap 8.
+- **Sandbox E2E through the DEPLOYED plaid-pull** (test deal MF-2026-0515, deleted after): 4 checking statements
+  Sep–Dec filed as `bank_statement` at `customer/<uuid>/…`, `statements_status=filed`, underwriter ran
+  (`deal_underwriting_attempts.outcome=ok`, bank_doc_count 8 on the first run). Re-pull: 0 new, 4 on file.
+  Item without Statements consent → `/statements/list` 400 `PRODUCT_NOT_ENABLED` → status `unsupported` ("ask for PDFs").
+- **Real usage:** `plaid_items` = 0 rows; `merchant_bank_link_tokens` 31 minted, **0 used** — no merchant has ever connected.
+- **OAuth (dashboard 2026-12-06):** Enabled — AmEx, BofA, BofA Private, Capital One, Chase, Citi, Merrill (x2), U.S. Bank.
+  **PNC and Navy Federal: "Disabled due to inactivity"** (Request access). Schwab/Fidelity: on request.
+  Allowed redirect URIs: **none** — Plaid docs: OAuth works on desktop/mobile web without one (pop-up).
+- **Owner TODO in dashboard:** re-request PNC + Navy Federal; Data Transparency use case still "Verify your identity and
+  prevent fraud"; App profile website = mfunding.com (placeholder) + reason text; 4 security attestations due 2027-01-29;
+  rotate production secret (`keys_rotated_at` null).
+- **Not built:** Link update mode for `ITEM_LOGIN_REQUIRED` (fallback: merchant re-connects → new Item).
+
+The sections below are the 2026-08-08 snapshot; where they conflict with the block above, the block above wins.
+
+---
+
 **Last verified: 2026-08-08** — enabled products read directly from the Plaid dashboard
 (`dashboard.plaid.com/settings/team/products`, team **MFunding.net**, owner Ernesto Lee);
 integration state verified against the codebase + Supabase, not memory.
