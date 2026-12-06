@@ -364,12 +364,16 @@ function LAST_RESORT_1WEST(lane: "advance" | "credit" = "advance"): FunderSlot {
     ],
     portal: [
       {
-        url: "https://apply.1west.com/accounts/login/",
-        label: "Account log-in",
-        note: "From their own contact page. Not yet opened by anyone here, and no login has ever been issued to us. Note that the submission_portal_url on their funder record is NOT this — it holds the merchant self-serve application link carrying our ISO code, which is a thing we send a borrower, not a thing we log into.",
-        unverified: true,
+        url: "https://partners.1west.com",
+        label: "1West Partner Portal (mfunding.net Portal)",
+        note: "Login WORKS — signed in 2026-12-06. No password: enter sales@mfunding.net (NOT sales@send.mfunding.net), click \"Email me a sign-in link\", open the email from noreply@1west.com, click Sign in, then Sign in again. The link works once and expires in 30 minutes. The old 1west.my.site.com portal from the July welcome email now only says \"moved\". Access problems: partnersupport@1westfinance.com.",
       },
     ],
+    tutorial: {
+      url: "https://claude.ai/artifact/VbRvdSuNSRge4ooqgUQqAq",
+      label: "Step-by-step tutorial: signing in to 1 West and submitting a Package",
+      note: "6 marked-up screenshots: the emailed sign-in link, Lead vs Package (25% referral vs 50% brokered), the Package form, and the stop before \"Continue to document upload\". 1 West is still LAST RESORT, and it wants 4 months of statements.",
+    },
     box: credit
       ? [
           { k: "What they broker on this line", v: "TERM LOAN, LINE OF CREDIT, SBA and EQUIPMENT — all four confirmed by their VP of Business Development on a call 2026-10-23. NOT invoice factoring, which our record wrongly claimed" },
