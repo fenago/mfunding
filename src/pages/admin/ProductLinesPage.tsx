@@ -28,6 +28,7 @@ import { SosLookup } from "@/components/admin/products/SosLookup";
 import { LINES, type FunderSlot, type ProductLine } from "@/components/admin/products/lines";
 import { PortalLogin, type CredState, type PortalCredRow } from "@/components/admin/products/PortalLogin";
 import { PosterHandout } from "@/components/admin/products/PosterHandout";
+import { LineFlowView } from "@/components/admin/products/LineFlowView";
 
 function Slot({
   slot,
@@ -207,6 +208,7 @@ function useSections(lineId: string, hasCalc: boolean) {
   const key = `mf.productline.${lineId}.open.v3`;
   const base: Record<string, boolean> = {
     who: false,
+    flow: false,
     funders: false,
     calc: false,
     checklist: false,
@@ -234,7 +236,7 @@ function useSections(lineId: string, hasCalc: boolean) {
 
   const toggle = (k: string) => setOpen((o) => ({ ...o, [k]: !o[k] }));
   const setAll = (v: boolean) =>
-    setOpen({ who: v, funders: v, calc: hasCalc ? v : false, checklist: v, questions: v });
+    setOpen({ who: v, flow: v, funders: v, calc: hasCalc ? v : false, checklist: v, questions: v });
 
   return { open, toggle, setAll };
 }
@@ -334,6 +336,16 @@ function LineView({ line, creds }: { line: ProductLine; creds: CredState }) {
 
       <Sec
         n={2}
+        title="Start to finish — process, application, documents"
+        sub="who does what, what the application must capture, what each funder needs"
+        open={open.flow}
+        onToggle={() => toggle("flow")}
+      >
+        <LineFlowView lineId={line.id} />
+      </Sec>
+
+      <Sec
+        n={3}
         title={line.secondary ? "The two funders behind it" : "The funder behind it"}
         sub="mapped back to the record and the documents"
         open={open.funders}
@@ -365,7 +377,7 @@ function LineView({ line, creds }: { line: ProductLine; creds: CredState }) {
 
       {line.calculator ? (
         <Sec
-          n={3}
+          n={4}
           title="Price it"
           sub={
             line.calculator === "wc"
@@ -390,7 +402,7 @@ function LineView({ line, creds }: { line: ProductLine; creds: CredState }) {
       ) : null}
 
       <Sec
-        n={line.calculator ? 4 : 3}
+        n={line.calculator ? 5 : 4}
         title="Submission checklist"
         sub={`${line.checklist.length} items${
           line.checklist.some((c) => c.funder) ? " · split by funder" : ""
@@ -402,7 +414,7 @@ function LineView({ line, creds }: { line: ProductLine; creds: CredState }) {
       </Sec>
 
       <Sec
-        n={line.calculator ? 5 : 4}
+        n={line.calculator ? 6 : 5}
         title="Open questions on this line"
         sub={`${line.openQuestions.length} · each one is a blocker for something`}
         open={open.questions}
