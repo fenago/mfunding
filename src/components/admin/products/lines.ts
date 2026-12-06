@@ -1634,7 +1634,7 @@ const ASSET: ProductLine = {
     "What is 1 West's own compensation on an asset-backed deal? We get 50% of it brokered and up to 25% referred, and nobody has asked what it is — so nothing on this line can be forecast.",
     "Which documents does an asset-backed file need? 1 West publishes no list.",
     "Does the marketplace-wide qualification band apply to asset-backed as printed, or does the lender that takes the file set its own floor?",
-    "The Product Fit card (src/lib/productFit.ts) does not score this line yet, and there is no merchant one-pager for it.",
+    "There is no merchant one-pager for this line yet. (Product Fit scores it since 1fff8e9 — but the asset-to-pledge check can never pass until 1 West names its collateral types, so the best it can say is \"fits if…\".)",
   ],
 };
 
