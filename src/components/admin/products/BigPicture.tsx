@@ -5,6 +5,20 @@
 // The content is a SUMMARY of lines.ts / flows.ts (both carry the sources).
 // Change a funder or a gate there first, then the one-liner here.
 // Every class is `fp-bp-` prefixed (unlayered page stylesheet).
+// Folded by default (owner: it takes too much space); the open state is
+// remembered per browser, but a first-ever load is always closed.
+
+import { useState } from "react";
+
+const OPEN_KEY = "products.bigpicture.open";
+
+function readOpen(): boolean {
+  try {
+    return window.localStorage.getItem(OPEN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 type Row = {
   id: string;
@@ -24,7 +38,10 @@ const ROWS: Row[] = [
     color: "#2f6fb0",
     when: "Big ask for their revenue · 12+ months · credit 575+ · $25K+/mo",
     funders: ["UCS", "GoKapital", "1 West"],
-    app: { label: "Our application → \"Term loan\" (signable credit form being built)", pending: true },
+    app: {
+      label: 'Our application → "Term loan" (signable credit form being built)',
+      pending: true,
+    },
     docs: "4 months statements · P&L + balance sheet over $100K",
     speed: "1–3 days to decide",
   },
@@ -81,72 +98,130 @@ const ROWS: Row[] = [
 ];
 
 export function BigPicture({ onPick }: { onPick: (lineId: string) => void }) {
+  const [open, setOpen] = useState<boolean>(readOpen);
+  const toggle = () => {
+    const next = !open;
+    setOpen(next);
+    try {
+      window.localStorage.setItem(OPEN_KEY, next ? "1" : "0");
+    } catch {
+      /* storage blocked — the toggle still works for this visit */
+    }
+  };
+
   return (
-    <section className="fp-bp" aria-label="The big picture">
+    <section
+      className={`fp-bp${open ? "" : " shut"}`}
+      aria-label="The big picture"
+    >
       <style>{CSS}</style>
-      <div className="fp-bp-title">The big picture — from the call to the funder</div>
+      <button
+        type="button"
+        className="fp-sectoggle fp-bp-toggle"
+        aria-expanded={open}
+        onClick={toggle}
+      >
+        <span className="fp-bp-title">
+          The big picture — from the call to the funder
+        </span>
+        <span className="fp-caret">{open ? "Hide" : "Show +"}</span>
+      </button>
 
-      <div className="fp-bp-flow">
-        {/* 1 — the call */}
-        <div className="fp-bp-start">
-          <div className="fp-bp-node fp-bp-call">
-            <div className="fp-bp-ic">📞</div>
-            <b>Merchant on the call</b>
-            <span>Setter asks 5 things: monthly revenue · how much · months in business · credit score · what it's for</span>
-          </div>
-          <div className="fp-bp-arrow">➜</div>
-          <div className="fp-bp-node fp-bp-fit">
-            <div className="fp-bp-ic">⚖️</div>
-            <b>Product Fit check</b>
-            <span>Type the answers into the Product Fit card — it picks the line and the funder order</span>
-          </div>
-          <div className="fp-bp-arrow">➜</div>
-        </div>
-
-        {/* 2 — the six lines */}
-        <div className="fp-bp-lines">
-          {ROWS.map((r) => (
-            <button type="button" key={r.id} className="fp-bp-row" onClick={() => onPick(r.id)} style={{ ["--c" as string]: r.color }}>
-              <div className="fp-bp-name">
-                <span className="fp-bp-dot" />
-                {r.name}
-              </div>
-              <div className="fp-bp-when">{r.when}</div>
-              <div className="fp-bp-chain">
-                {r.funders.map((f, i) => (
-                  <span key={f} className="fp-bp-chainitem">
-                    {i > 0 ? <span className="fp-bp-then">then</span> : null}
-                    <span className={`fp-bp-funder${i === 0 ? " first" : ""}`}>{f}</span>
-                  </span>
-                ))}
-              </div>
-              <div className="fp-bp-meta">
-                <span className={`fp-bp-app${r.app.pending ? " pending" : ""}`}>
-                  📝 {r.app.label}
-                  {r.app.pending ? <em>in progress</em> : null}
+      {open ? (
+        <>
+          <div className="fp-bp-flow">
+            {/* 1 — the call */}
+            <div className="fp-bp-start">
+              <div className="fp-bp-node fp-bp-call">
+                <div className="fp-bp-ic">📞</div>
+                <b>Merchant on the call</b>
+                <span>
+                  Setter asks 5 things: monthly revenue · how much · months in
+                  business · credit score · what it's for
                 </span>
-                <span>📄 {r.docs}</span>
-                <span>⏱ {r.speed}</span>
               </div>
-            </button>
-          ))}
-        </div>
-      </div>
+              <div className="fp-bp-arrow">➜</div>
+              <div className="fp-bp-node fp-bp-fit">
+                <div className="fp-bp-ic">⚖️</div>
+                <b>Product Fit check</b>
+                <span>
+                  Type the answers into the Product Fit card — it picks the line
+                  and the funder order
+                </span>
+              </div>
+              <div className="fp-bp-arrow">➜</div>
+            </div>
 
-      <div className="fp-bp-stops">
-        <b>Stop — don't submit an advance</b>
-        <span>In a debt-settlement program</span>
-        <span>Revenue under $2,500/mo</span>
-        <span>Asking more than ~2× monthly revenue as an advance → redirect to Term or a smaller amount</span>
-      </div>
-      <div className="fp-bp-foot">Click a line to open its tab — section 2 has the step-by-step picture, the application fields and every funder's documents.</div>
+            {/* 2 — the six lines */}
+            <div className="fp-bp-lines">
+              {ROWS.map((r) => (
+                <button
+                  type="button"
+                  key={r.id}
+                  className="fp-bp-row"
+                  onClick={() => onPick(r.id)}
+                  style={{ ["--c" as string]: r.color }}
+                >
+                  <div className="fp-bp-name">
+                    <span className="fp-bp-dot" />
+                    {r.name}
+                  </div>
+                  <div className="fp-bp-when">{r.when}</div>
+                  <div className="fp-bp-chain">
+                    {r.funders.map((f, i) => (
+                      <span key={f} className="fp-bp-chainitem">
+                        {i > 0 ? (
+                          <span className="fp-bp-then">then</span>
+                        ) : null}
+                        <span
+                          className={`fp-bp-funder${i === 0 ? " first" : ""}`}
+                        >
+                          {f}
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                  <div className="fp-bp-meta">
+                    <span
+                      className={`fp-bp-app${r.app.pending ? " pending" : ""}`}
+                    >
+                      📝 {r.app.label}
+                      {r.app.pending ? <em>in progress</em> : null}
+                    </span>
+                    <span>📄 {r.docs}</span>
+                    <span>⏱ {r.speed}</span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="fp-bp-stops">
+            <b>Stop — don't submit an advance</b>
+            <span>In a debt-settlement program</span>
+            <span>Revenue under $2,500/mo</span>
+            <span>
+              Asking more than ~2× monthly revenue as an advance → redirect to
+              Term or a smaller amount
+            </span>
+          </div>
+          <div className="fp-bp-foot">
+            Click a line to open its tab — section 2 has the step-by-step
+            picture, the application fields and every funder's documents.
+          </div>
+        </>
+      ) : null}
     </section>
   );
 }
 
 const CSS = `
 .fcs .fp-bp{margin:18px 0 22px;padding:18px;border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);box-shadow:var(--shadow)}
-.fcs .fp-bp-title{font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-faint);margin-bottom:14px}
+.fcs .fp-bp.shut{padding:8px 18px}
+.fcs .fp-bp-title{font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-faint)}
+.fcs .fp-bp-toggle{align-items:center;margin-bottom:14px}
+.fcs .fp-bp-toggle:hover .fp-bp-title{color:var(--accent-ink)}
+.fcs .fp-bp.shut .fp-bp-toggle{margin-bottom:0;padding:4px 0;border-bottom:0}
 .fcs .fp-bp-flow{display:grid;grid-template-columns:minmax(220px,300px) 1fr;gap:0;align-items:center}
 .fcs .fp-bp-start{display:flex;flex-direction:column;align-items:stretch;gap:6px;padding-right:6px}
 .fcs .fp-bp-node{border-radius:12px;padding:12px 14px;border:2px solid var(--line);background:var(--ground);display:flex;flex-direction:column;gap:4px}
