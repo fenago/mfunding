@@ -50,6 +50,8 @@ export type FunderSlot = {
   portal: PortalRef[];
   /** Required when `portal` is empty — says so in words rather than rendering nothing. */
   portalNote?: string;
+  /** Step-by-step walkthrough of submitting to this funder (screenshots). Rendered as a prominent link. */
+  tutorial?: { url: string; label: string; note?: string };
   /** Credit box — what they will look at. */
   box: { k: string; v: string; missing?: boolean }[];
   /** What the merchant pays. Same missing-field treatment as the credit box. */
@@ -163,12 +165,12 @@ const MICRO: ProductLine = {
         label: "Bitty broker portal",
         note: "The submission route as well as the login. Manual entry is the method they mark preferred. Credentials are below — reveal them here rather than asking around for them.",
       },
-      {
-        url: "https://claude.ai/artifact/4H9Rr8chAMkLqovmJK8HhL",
-        label: "Step-by-step tutorial: submitting a Bitty application (marked-up screenshots)",
-        note: "16 steps from sign-in to the Submit button, recorded on a real file. Have all four documents first: signed application, 3 bank statements, driver's license, and a voided check. If there's no voided check, a bank-portal screenshot showing account holder, account # and routing # works.",
-      },
     ],
+    tutorial: {
+      url: "https://claude.ai/artifact/4H9Rr8chAMkLqovmJK8HhL",
+      label: "Step-by-step tutorial: how to submit a Bitty application",
+      note: "16 marked-up screenshots, from sign-in to the Submit button. Before you start, have all four: signed application, 3 bank statements, driver's license, voided check. No voided check? A bank-portal screenshot showing account holder, account # and routing # works.",
+    },
     box: [
       { k: "Funding", v: "$2,000 – $100,000" },
       { k: "Time in business", v: "12 months on every priced tier (6 is only the auto-decline floor)" },
@@ -295,7 +297,9 @@ const MICRO: ProductLine = {
     { id: "m-web", group: "Collect", label: "Business location or website — home-based needs an online presence", hard: true, why: "A Bitty requirement. Find the online footprint before you submit." },
     { id: "m-ucc", group: "Collect", label: "No unresolved cash-advance UCCs or funding judgments", hard: true, why: "“Unresolved” is the operative word — a paid-off advance still needs a termination letter, and that takes days." },
     { id: "m-own", group: "Collect", label: "Owner name, DOB, SSN, home address, ownership %", hard: true },
-    { id: "m-cell", group: "Collect", label: "Owner's mobile is correct and they will answer a text after signing", why: "Bitty auto-texts an ID verification link after signing. Do not chase a photo ID; confirm the cell." },
+    { id: "m-cell", group: "Collect", label: "Owner's mobile is correct and they will answer a text after signing", why: "Bitty auto-texts an ID verification link after signing. Confirm the cell is the owner's own." },
+    { id: "m-dl", group: "Collect", label: "Owner's driver's license (front)", why: "Bitty's upload page asks for it, along with a voided check, for priority processing. Get it with the statements so the file goes up complete." },
+    { id: "m-void", group: "Collect", label: "Voided check — or a bank-portal screenshot with account holder, account # and routing #", why: "Bitty asks for it for priority processing. The screenshot substitutes for a check; a missing check never holds the file." },
     {
       id: "m-naics",
       group: "Before you submit",

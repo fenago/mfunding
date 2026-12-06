@@ -102,6 +102,16 @@ function Slot({
         ))}
       </div>
 
+      {slot.tutorial ? (
+        <a className="fp-tutorial" href={slot.tutorial.url} target="_blank" rel="noreferrer">
+          <span className="fp-tutorial-ic" aria-hidden="true">▶</span>
+          <span>
+            <b>{slot.tutorial.label}</b>
+            {slot.tutorial.note ? <span className="fp-tutorial-note">{slot.tutorial.note}</span> : null}
+          </span>
+        </a>
+      ) : null}
+
       <PortalLogin
         lenderId={slot.lenderId}
         funderName={slot.name}
@@ -534,6 +544,11 @@ const EXTRA_CSS = `
 .fcs .fp-phint{font-size:11.5px;color:var(--ink-faint)}
 .fcs .fp-perr{font-size:11.5px;font-weight:700;color:var(--d)}
 .fcs .fp-link{color:var(--accent-ink);text-decoration:none;border-bottom:1px solid color-mix(in srgb,var(--accent) 40%,transparent)}
+.fcs .fp-tutorial{display:flex;gap:12px;align-items:flex-start;margin:12px 0;padding:12px 14px;border:2px solid var(--accent);border-radius:12px;background:color-mix(in srgb,var(--accent) 8%,var(--panel));color:var(--ink);text-decoration:none}
+.fcs .fp-tutorial:hover{background:color-mix(in srgb,var(--accent) 15%,var(--panel))}
+.fcs .fp-tutorial b{display:block;color:var(--accent-ink);font-size:14.5px}
+.fcs .fp-tutorial-ic{flex:0 0 30px;height:30px;border-radius:999px;background:var(--accent);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:12px}
+.fcs .fp-tutorial-note{display:block;margin-top:3px;font-size:12.5px;color:var(--ink-soft);line-height:1.45}
 .fcs .fp-link:hover{border-bottom-color:var(--accent)}
 .fcs .fp-evid{margin:0;padding-left:18px;font-size:12.5px;color:var(--ink-soft);line-height:1.6}
 .fcs .fp-evid li{break-inside:avoid}
