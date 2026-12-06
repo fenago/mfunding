@@ -643,8 +643,7 @@ const BRIDGE: ProductLine = {
       {
         url: "https://portal.fundingmetrics.com/dashboard",
         label: "Funding Metrics broker portal",
-        note: "Credentials issued to us and vaulted 2026-10-30. Nobody has signed in yet, so the login is on file but unproven — if it is refused, the username may be the other way round (our company sending address is sales@send.mfunding.net).",
-        unverified: true,
+        note: "Login WORKS — signed in 2026-12-06 as sales@send.mfunding.net (password vaulted below). Submit Now is a single-page form; see the tutorial.",
       },
       {
         url: "https://partners.lendini.com",
