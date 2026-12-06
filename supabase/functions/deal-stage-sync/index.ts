@@ -50,25 +50,22 @@
 // Migration 20261206a. Backward moves that DO reach GHL are shielded (below).
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { corsHeaders, serviceClient, getGhlConfig, ghlFetch, addContactTags } from "../_shared/ghl.ts";
-import { loadMerchantIdentity } from "../_shared/merchantIdentity.ts";
+import { corsHeaders, serviceClient, getGhlConfig, ghlFetch } from "../_shared/ghl.ts";
+import { tagStatementsInForCustomer } from "../_shared/statementsInTag.ts";
 import { shieldContactEmail, liftContactShield, runInBackground } from "../_shared/stageShield.ts";
 
 const MCA_PIPELINE_ID = "bG9ZEh4eP9x60E1CyaMx";
 
-/** The tag that means "this merchant's bank statements are on file". Already
- *  written by the portal/link upload lanes (_shared/merchantDocArrived.ts);
- *  "MCA 06 - Bank Statements (Seq A)" checks it (If/Else) before its emails so a
- *  merchant who already sent statements is never told "we still need them". */
-const STATEMENTS_IN_TAG = "portal-statements-in";
+// portal-statements-in ("this merchant's bank statements are on file") lives in
+// _shared/statementsInTag.ts, shared with the {action:"statements_in"} lane below.
+// "MCA 06 - Bank Statements (Seq A)" checks it (If/Else) before its emails so a
+// merchant who already sent statements is never told "we still need them".
 
 /**
  * When a deal lands on bank_statements with statements actually on file, tag
- * EVERY GHL contact of the merchant (merchantIdentity — a merchant is a set of
- * contacts) BEFORE the opportunity moves, so MCA 06's entry check sees it.
- * Covers the lanes merchantDocArrived does not: emailed statements and staff
- * uploads, which advance the stage via trg_customer_documents_advance_stage.
- * Best-effort: never blocks the stage sync. Outcome goes on the receipt row.
+ * EVERY GHL contact of the merchant BEFORE the opportunity moves, so MCA 06's
+ * entry check sees it. Best-effort: never blocks the stage sync. Outcome goes on
+ * the receipt row. Contacts the doc-insert lane already tagged cost 0 calls.
  */
 async function tagStatementsIn(
   db: ReturnType<typeof serviceClient>,
@@ -80,17 +77,10 @@ async function tagStatementsIn(
     .eq("customer_id", deal.customer_id).eq("document_type", "bank_statement");
   if (error) return { skipped: `statement count UNREADABLE (${error.message}) — not tagged` };
   if (!count) return { skipped: "no bank_statement on file — not tagged" };
-  const ident = await loadMerchantIdentity(db, { customerId: deal.customer_id, contactId: deal.ghl_contact_id });
-  if (!ident.readable || ident.contactIds.length === 0) {
-    return { skipped: `merchant identity unreadable (${ident.unreadableReason ?? "no contacts"}) — not tagged` };
-  }
-  const cfg = await getGhlConfig(db);
-  const results: Record<string, number> = {};
-  for (const cid of ident.contactIds) {
-    const r = await addContactTags(cfg, cid, [STATEMENTS_IN_TAG]);
-    results[cid] = r.status;
-  }
-  return { tag: STATEMENTS_IN_TAG, statements: count, contacts: results };
+  const r = await tagStatementsInForCustomer(db, {
+    customerId: deal.customer_id, contactId: deal.ghl_contact_id, source: "stage_move",
+  });
+  return { ...r, statements: count };
 }
 
 /** deals.status → GHL stage id. Mirrors STAGE_BY_STATUS in ghl-sync and the
@@ -141,17 +131,32 @@ Deno.serve(async (req) => {
   let ok = false;
   let contactId: string | null = null;
 
-  const finish = async (status = 200) => {
+  const finish = async (status = 200, type = "deal_stage_sync") => {
     const { error } = await db.from("ghl_event_hook_log").insert({
-      type: "deal_stage_sync", contact_id: contactId, actions, ok,
+      type, contact_id: contactId, actions, ok,
     });
     if (error) console.error("[deal-stage-sync] receipt log insert failed:", error.message);
     return json({ ok, ...actions }, status);
   };
 
   try {
-    let body: { deal_id?: string } = {};
+    let body: { deal_id?: string; action?: string; customer_id?: string; document_id?: string } = {};
     try { body = await req.json(); } catch { /* fall through */ }
+    // ── Lane 2: a bank_statement row landed (trg_customer_documents_statements_in,
+    // migration 20261206j). Tag only — no deal, no stage. Own receipt type.
+    if (body.action === "statements_in") {
+      const customerId = (body.customer_id ?? "").trim();
+      const documentId = (body.document_id ?? "").trim() || null;
+      actions.action = "statements_in";
+      actions.customer_id = customerId || null;
+      actions.document_id = documentId;
+      if (!customerId) { actions.reason = "no customer_id"; return await finish(200, "statements_in_tag"); }
+      const r = await tagStatementsInForCustomer(db, { customerId, documentId, source: "doc_insert" });
+      Object.assign(actions, r);
+      ok = r.ok;
+      return await finish(200, "statements_in_tag");
+    }
+
     const dealId = (body.deal_id ?? "").trim();
     if (!dealId) {
       actions.reason = "no deal_id";
