@@ -310,29 +310,44 @@ async function tryStatements(
       note: `statements/list FAILED (${code || list.status || "network"}: ${(list.error ?? "").slice(0, 120)}) — unreadable, NOT the same as "no statements"` };
   }
 
-  // Depository accounts only (a credit card statement is not a bank statement). If
-  // /accounts/get failed we have no types — then keep every account rather than none.
-  const typeById = new Map(accounts.map((a) => [a.account_id, a]));
-  const isDepository = (id: string) => !typeById.size || (typeById.get(id)?.type ?? "depository") === "depository";
+  // WHICH statements: an underwriter wants ~4 consecutive months of the OPERATING
+  // account, not one month of every account. So: checking accounts only (fall back
+  // to other depository accounts when there is no checking; never credit cards),
+  // and fill the cap WHOLE ACCOUNTS at a time — newest 4 months each. Verified on
+  // sandbox 2026-12-06: a newest-first cut across all accounts spent the cap on six
+  // accounts' December statements (savings, CD, money market) instead.
+  // If /accounts/get failed we have no types — then keep every account, not none.
+  const metaById = new Map(accounts.map((a) => [a.account_id, a]));
+  const listed = list.data?.accounts ?? [];
+  const typeKnown = metaById.size > 0;
+  const isDepository = (id: string) => !typeKnown || (metaById.get(id)?.type ?? "") === "depository";
+  const isChecking = (id: string) => (metaById.get(id)?.subtype ?? "") === "checking";
+  const depository = listed.filter((a) => isDepository(a.account_id));
+  const checking = depository.filter((a) => isChecking(a.account_id));
+  const pool = checking.length ? checking : depository;
 
-  const picked: Array<{ statement_id: string; month: number; year: number; account_id: string; mask: string | null }> = [];
-  for (const a of list.data?.accounts ?? []) {
-    if (!isDepository(a.account_id)) continue;
-    // month/year arrive as NUMBERS (sandbox: month 12, year 2026). Sort numerically —
-    // a string concat sorts "20269" above "202612" and drops the newest month.
-    const sts = (a.statements ?? []).map((s) => ({
+  const perAccount = pool.map((a) =>
+    (a.statements ?? []).map((s) => ({
       statement_id: s.statement_id, month: Number(s.month), year: Number(s.year),
       account_id: a.account_id, mask: a.account_mask ?? null,
     })).filter((s) => Number.isFinite(s.month) && Number.isFinite(s.year))
+      // month/year arrive as NUMBERS — sort numerically (a string concat ranks
+      // "20269" above "202612" and drops the newest month).
       .sort((x, y) => (y.year * 100 + y.month) - (x.year * 100 + x.month))
-      .slice(0, STATEMENTS_PER_ACCOUNT);
-    picked.push(...sts);
+      .slice(0, STATEMENTS_PER_ACCOUNT)
+  ).filter((arr) => arr.length)
+    // Most months first, then most recent — the likeliest operating account leads.
+    .sort((x, y) => (y.length - x.length) || ((y[0].year * 100 + y[0].month) - (x[0].year * 100 + x[0].month)));
+
+  const recent: Array<{ statement_id: string; month: number; year: number; account_id: string; mask: string | null }> = [];
+  for (const arr of perAccount) {
+    if (recent.length + arr.length > STATEMENTS_TOTAL_CAP && recent.length) break;
+    recent.push(...arr.slice(0, STATEMENTS_TOTAL_CAP - recent.length));
   }
-  if (!picked.length) {
+  if (!recent.length) {
     return { available: true, saved: 0, failed: 0, status: "none_returned",
-      note: "statements API answered but listed NO statements for the depository accounts — ask the merchant for PDF statements" };
+      note: `statements API answered but listed NO statements for the ${checking.length ? "checking" : "depository"} accounts — ask the merchant for PDF statements` };
   }
-  const recent = picked.sort((x, y) => (y.year * 100 + y.month) - (x.year * 100 + x.month)).slice(0, STATEMENTS_TOTAL_CAP);
 
   let saved = 0, skipped = 0;
   const failures: string[] = [];
