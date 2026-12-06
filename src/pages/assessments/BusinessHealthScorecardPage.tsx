@@ -286,31 +286,24 @@ export default function BusinessHealthScorecardPage() {
         catScores.margins,
       )}.`;
 
-      const fn = isDistress ? "vcf-intake" : "mca-intake";
-      const body = isDistress
-        ? {
-            business_name: form.business_name,
-            contact_first_name: form.contact_first_name,
-            contact_last_name: form.contact_last_name,
-            email: form.email,
-            phone: form.phone,
-            active_positions: String(meta.positions || 2),
-            total_balance: String(meta.balance || 0),
-            daily_debit: String(meta.debit || 0),
-            current_funders: "",
-            hardship_reason: summary,
-          }
-        : {
-            business_name: form.business_name,
-            contact_first_name: form.contact_first_name,
-            contact_last_name: form.contact_last_name,
-            email: form.email,
-            phone: form.phone,
-            amount_requested: Math.round(meta.revenue || 25000),
-            use_of_funds: "Working capital",
-            lead_source: "assessment",
-            lead_source_detail: summary,
-          };
+      // Every result goes through mca-intake. High-debt-load results used to go
+      // to vcf-intake (the debt-relief funnel), which was retired on purpose and
+      // now answers 410 — the debt grade still travels in lead_source_detail so
+      // the specialist sees it before calling.
+      const fn = "mca-intake";
+      const body = {
+        business_name: form.business_name,
+        contact_first_name: form.contact_first_name,
+        contact_last_name: form.contact_last_name,
+        email: form.email,
+        phone: form.phone,
+        amount_requested: Math.round(meta.revenue || 25000),
+        use_of_funds: "Working capital",
+        lead_source: "assessment",
+        lead_source_detail: isDistress
+          ? `${summary} High debt load (${meta.positions || 2} positions) — review positions before new funding.`
+          : summary,
+      };
 
       const { data, error } = await supabase.functions.invoke(fn, { body });
       if (error) throw new Error(error.message);
