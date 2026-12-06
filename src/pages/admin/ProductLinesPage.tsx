@@ -72,6 +72,25 @@ function Slot({
         </div>
       </button>
 
+      {/* Every link a closer needs, outside the collapse: where to log in, what
+          to send the merchant, where the file goes. One click from the scan. */}
+      <div className="fp-qlinks">
+        {slot.portal.map((p) => (
+          <a key={p.url} className="fp-qlink login" href={p.url} target="_blank" rel="noreferrer" title={p.note}>
+            🔑 {p.label}{p.unverified ? " (unverified)" : ""}
+          </a>
+        ))}
+        {slot.routes.map((r, i) =>
+          r.kind === "email" ? (
+            <a key={r.value} className="fp-qlink mail" href={`mailto:${r.value}`} title={r.note}>✉ {r.value}</a>
+          ) : r.kind === "selfserve" && r.value.startsWith("http") ? (
+            <a key={r.value} className="fp-qlink send" href={r.value} target="_blank" rel="noreferrer" title={r.note}>
+              🔗 {i === slot.routes.findIndex((x) => x.kind === "selfserve") ? "Merchant link — send this" : "Co-branded page"}
+            </a>
+          ) : null,
+        )}
+      </div>
+
       {/* The tutorial sits outside the collapse: a closer looking for "how do I
           submit to this funder" must find it without opening the card. */}
       {slot.tutorial ? (
@@ -546,6 +565,10 @@ const EXTRA_CSS = `
 .fcs .fp-phint{font-size:11.5px;color:var(--ink-faint)}
 .fcs .fp-perr{font-size:11.5px;font-weight:700;color:var(--d)}
 .fcs .fp-link{color:var(--accent-ink);text-decoration:none;border-bottom:1px solid color-mix(in srgb,var(--accent) 40%,transparent)}
+.fcs .fp-qlinks{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 0}
+.fcs .fp-qlink{font-size:12.5px;font-weight:600;padding:4px 10px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--ink);text-decoration:none;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fcs .fp-qlink:hover{border-color:var(--accent);color:var(--accent-ink)}
+.fcs .fp-qlink.login{border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
 .fcs .fp-tutorial{display:flex;gap:12px;align-items:flex-start;margin:12px 0;padding:12px 14px;border:2px solid var(--accent);border-radius:12px;background:color-mix(in srgb,var(--accent) 8%,var(--panel));color:var(--ink);text-decoration:none}
 .fcs .fp-tutorial:hover{background:color-mix(in srgb,var(--accent) 15%,var(--panel))}
 .fcs .fp-tutorial b{display:block;color:var(--accent-ink);font-size:14.5px}
