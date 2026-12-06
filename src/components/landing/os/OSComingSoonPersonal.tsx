@@ -22,7 +22,7 @@ export default function OSComingSoonPersonal() {
         Personal loans and home equity lines of credit. Not available yet.
       </p>
       <p className="oscs-fine">
-        These products are not currently offered by MFunding. Nothing on this page is an offer of credit.
+        These products are not currently offered by Momentum Funding. Nothing on this page is an offer of credit.
       </p>
     </div>
   );
