@@ -39,7 +39,7 @@ const ROWS: Row[] = [
     when: "Big ask for their revenue · 12+ months · credit 575+ · $25K+/mo",
     funders: ["UCS", "GoKapital", "1 West"],
     app: {
-      label: 'Our application → "Term loan" (signable credit form being built)',
+      label: "Our Loan V1 application (send from VibeReach → Documents until the app button is confirmed)",
       pending: true,
     },
     docs: "4 months statements · P&L + balance sheet over $100K",

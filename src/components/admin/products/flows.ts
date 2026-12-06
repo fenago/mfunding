@@ -346,7 +346,7 @@ const BRIDGE: LineFlow = {
 // barrier" for submissions.
 const TERM: LineFlow = {
   blockers: [
-    "Our signed application is worded as an MCA (a purchase of future receivables). A term file needs a credit application — UCS accepts ours or theirs (\"either use your application or ours\"), but it must be a loan application, signed and dated within 30 days.",
+    "A term file needs a credit application, never our MCA one. Ours is Loan V1 (lending language, built in VibeReach 2026-12-06); the app's Send button is being connected to it — until that's confirmed, send it from VibeReach → Documents. UCS accepts ours or theirs (\"either use your application or ours\"), signed and dated within 30 days.",
     "Every submission recipe on this line is MCA-shaped. The UCS template hard-codes \"Product sought: Merchant Cash Advance\" and \"Defaults: none known\"; GoKapital's says \"purchase of future receivables (MCA) — not a loan\". Email term files by hand until the recipes are split by product.",
     "No document type exists for a P&L, balance sheet, AR/AP report or credit report — they file as \"other\". We hold zero tax returns on any file.",
   ],

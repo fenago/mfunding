@@ -25,7 +25,7 @@ import { LendiniSpreadCalc } from "@/components/admin/funder/LendiniSpreadCalc";
 import { WorkingCapitalCalc } from "@/components/admin/funder/WorkingCapitalCalc";
 import { TermLocCalc } from "@/components/admin/funder/TermLocCalc";
 import { SosLookup } from "@/components/admin/products/SosLookup";
-import { LINES, ONE_WEST_CATCH_ALL, ONE_WEST_NOTES_RULE, OUR_MCA_TEMPLATES, type AppLink, type FunderSlot, type ProductLine } from "@/components/admin/products/lines";
+import { LINES, ONE_WEST_CATCH_ALL, ONE_WEST_NOTES_RULE, OUR_LOAN_TEMPLATE, OUR_MCA_TEMPLATES, type AppLink, type FunderSlot, type ProductLine } from "@/components/admin/products/lines";
 import { PortalLogin, type CredState, type PortalCredRow } from "@/components/admin/products/PortalLogin";
 import { PosterHandout } from "@/components/admin/products/PosterHandout";
 import { LineFlowView } from "@/components/admin/products/LineFlowView";
@@ -355,6 +355,13 @@ function LineAppNote({ line }: { line: ProductLine }) {
           ))}
         </span>
       ) : null}
+      {n.showLoanTemplate ? (
+        <span className="fp-qlinks">
+          <a className="fp-qlink fp-app fp-app-ours" href={OUR_LOAN_TEMPLATE.url} target="_blank" rel="noreferrer" title={`Our loan application — ${OUR_LOAN_TEMPLATE.how}. Opens the template in VibeReach.`}>
+            📄 Our application · {OUR_LOAN_TEMPLATE.label}
+          </a>
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -570,6 +577,8 @@ function LineView({ line, creds }: { line: ProductLine; creds: CredState }) {
 
 export default function ProductLinesPage() {
   const [tab, setTab] = useState(LINES[0].id);
+  // The catch-all rule is reference, not active work: folded by default.
+  const [nofitOpen, setNofitOpen] = useState(false);
   const line = LINES.find((l) => l.id === tab) ?? LINES[0];
   const [creds, setCreds] = useState<CredState>({ s: "load" });
 
@@ -626,11 +635,14 @@ export default function ProductLinesPage() {
 
         {/* The catch-all routing rule sits above every tab: it is the answer
             when a file fits none of them, so it cannot live inside one. */}
-        <div className="fp-nofit">
-          <b>{ONE_WEST_CATCH_ALL.title}</b>
+        <details className="fp-nofit" open={nofitOpen} onToggle={(e) => setNofitOpen(e.currentTarget.open)}>
+          <summary className="fp-nofit-sum">
+            <b>{ONE_WEST_CATCH_ALL.title}</b>
+            <span className="fp-caret">{nofitOpen ? "Hide" : "Show +"}</span>
+          </summary>
           <p>{ONE_WEST_CATCH_ALL.body}</p>
           <p>{ONE_WEST_NOTES_RULE}</p>
-        </div>
+        </details>
 
         <BigPicture onPick={setTab} />
 
@@ -710,6 +722,10 @@ const EXTRA_CSS = `
 .fcs .fp-pmap-tab tr.fp-pmap-stop td{background:var(--d-bg);color:var(--d)}
 .fcs .fp-pmap-note{padding:8px 12px 10px;font-size:11.5px;color:var(--ink-soft);line-height:1.5}
 .fcs .fp-nofit{margin:16px 0 0;padding:12px 16px;border:2px solid var(--accent);border-radius:var(--radius);background:color-mix(in srgb,var(--accent) 7%,var(--panel))}
+.fcs .fp-nofit-sum{display:flex;align-items:center;gap:10px;cursor:pointer;list-style:none}
+.fcs .fp-nofit-sum::-webkit-details-marker{display:none}
+.fcs .fp-nofit-sum:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.fcs .fp-nofit-sum:hover .fp-caret{color:var(--accent-ink)}
 .fcs .fp-nofit b{display:block;font-size:14.5px;color:var(--accent-ink)}
 .fcs .fp-nofit p{margin:6px 0 0;font-size:13px;line-height:1.55;color:var(--ink)}
 .fcs .fp-cklist{display:block;margin-top:6px}

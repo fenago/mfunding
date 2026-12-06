@@ -63,15 +63,28 @@ export type AppLink = {
 
 // Our signable applications are GHL document templates in the MFunding location.
 // The editor URL pattern was read off VibeReach itself (Payments → Documents &
-// Contracts → Templates → open a template) on 2026-12-06. All three are MCA
-// applications — there is NO loan / credit application template among the 22 in
-// the location (listed via the proposals/templates API, 2026-12-06).
+// Contracts → Templates → open a template) on 2026-12-06. The three below are MCA
+// applications. Our credit application is a separate template, "Loan V1" (see
+// OUR_LOAN_TEMPLATE) — built and save/reload-verified 2026-12-06, and present in
+// the location's proposals/templates API list (24 templates) the same day.
 const GHL_TEMPLATE = (id: string) =>
   `https://app.vibereach.io/v2/location/t7NmVR4WCy927j4Zon4b/payments/proposals-estimates/templates/edit/${id}`;
 export const OUR_MCA_TEMPLATES = {
   prefill: { label: "04B MCA PREFILL", url: GHL_TEMPLATE("6a4e84d34bbf13c4cb87ae44"), how: "pre-filled from the app, sent by workflow MCA 04B" },
   partial: { label: "04C MCA PARTIAL", url: GHL_TEMPLATE("6a5594fa268297575c2770d5"), how: "partly pre-filled, merchant completes the rest, sent by workflow MCA 04C" },
   fillable: { label: "MCA_Merchant_Funding_Application", url: GHL_TEMPLATE("6a457dd566f3ba043829e318"), how: "blank fillable, sent by workflow MCA 04" },
+};
+/**
+ * Our LOAN application — VibeReach template "Loan V1". Lending language; covers
+ * term loan, line of credit, equipment, SBA and asset-backed. Its MCA sibling is
+ * "MCA V2" (6b15a3e953552ef295973387), not yet switched in on the advance lines.
+ * The app's Send button is being connected to it (2026-12-06); until that is
+ * confirmed it goes out from VibeReach → Documents.
+ */
+export const OUR_LOAN_TEMPLATE = {
+  label: "Loan V1",
+  url: GHL_TEMPLATE("6b15a76a5356805ceb4a366b"),
+  how: "our loan application (lending language) — the app's Send button is being connected to it; until that's confirmed, send it from VibeReach → Documents",
 };
 /** A funder's PDF we hold: its Documents tab in our app (storage links expire). */
 const LENDER_DOCS = (lenderId: string) => `/admin/lenders/${lenderId}?tab=documents`;
@@ -90,14 +103,19 @@ function OUR_MCA_APP(required: AppLink["required"], note?: string): AppLink {
   };
 }
 
-/** The red chip: a credit product where the only application we hold is MCA paper. */
-const NO_LOAN_APP: AppLink = {
-  label: "No loan application — MCA paper would be wrong",
-  kind: "wrong",
-  product: "Term loan · line of credit · equipment · SBA · asset-backed",
-  note:
-    "Every signable application we have (04B, 04C, MCA_Merchant_Funding_Application) is an MCA application. The deal's application form now captures the credit fields (product requested, credit details), but no loan application document exists to send for signature. Use the funder's own form instead — never send our MCA application on a loan file.",
-};
+/** Our loan application, as it goes out on a CREDIT line (term, line, equipment, SBA, asset-backed). */
+function OUR_LOAN_APP(required?: AppLink["required"], note?: string): AppLink {
+  return {
+    label: OUR_LOAN_TEMPLATE.label,
+    url: OUR_LOAN_TEMPLATE.url,
+    kind: "ours",
+    product: "Term loan · line of credit · equipment · SBA · asset-backed",
+    required,
+    note:
+      (note ? note + " " : "") +
+      "Loan V1 is our loan application — lending language, built in VibeReach 2026-12-06. The app's Send button is being connected to it; until that's confirmed, send it from VibeReach → Documents. Never send MCA paper (04B / 04C / MCA_Merchant_Funding_Application) on a credit file.",
+  };
+}
 
 export type SubmitRoute = {
   kind: "email" | "portal" | "selfserve";
@@ -207,7 +225,7 @@ export type ProductLine = {
    * Which application goes out on this line, in one sentence, shown in the line
    * header. `stop` = the line has no correct application of ours.
    */
-  applicationNote?: { tone: "ok" | "stop"; text: string; showOurTemplates?: boolean };
+  applicationNote?: { tone: "ok" | "stop"; text: string; showOurTemplates?: boolean; showLoanTemplate?: boolean };
   /** Shown as a banner when the line cannot be fully worked yet. */
   warning?: { tone: "stop" | "warn"; title: string; body: string };
   primary: FunderSlot;
@@ -536,7 +554,7 @@ function ONE_WEST_SLOT(lane: "advance" | "credit" | "asset" = "advance"): Funder
         note: "The merchant fills in 1 West's own application and uploads statements. Pays like a Lead. Our ISO code is in the link — never retype or shorten it. Opened 2026-12-06: lands on 1 West's site with “Apply now”.",
       },
       credit || asset
-        ? { ...NO_LOAN_APP, note: "On a Package by email (partnersubs@1west.com) the reps asked for “a completed application” — on this lane that must NOT be our MCA application. Use the Package form, or send the merchant our 1 West link, so 1 West's own application is the one signed." }
+        ? OUR_LOAN_APP("accepted", "On a Package by email (partnersubs@1west.com) the reps asked for “a completed application” — on this lane that is Loan V1, never our MCA application. 1 West has not yet seen a Loan V1 file.")
         : OUR_MCA_APP("accepted", "On the emailed Package route (partnersubs@1west.com) the reps asked for a completed application + 4 months of statements; ours has been accepted there."),
     ],
     liveToday: true,
@@ -1060,7 +1078,7 @@ const BRIDGE: ProductLine = {
 // ── 4 ── TERM & LINE OF CREDIT ───────────────────────────────────────────────
 const TERM: ProductLine = {
   id: "term",
-  applicationNote: { tone: "stop", text: "Credit line — we have NO loan application. Every signable application of ours is MCA paper and must not go on a term, line, equipment or SBA file. Use the funder's own: UCS's Merchant Application (signed within 30 days), GoKapital's Loan Application, or 1 West's Package form / ISO link." },
+  applicationNote: { tone: "ok", showLoanTemplate: true, text: "Credit line — our application is Loan V1 (lending language). Never send MCA paper on a term, line, equipment or SBA file. Loan V1 is built in VibeReach; the app's Send button is being connected to it — until that's confirmed, send it from VibeReach → Documents. The funders' own forms still work: UCS's Merchant Application (signed within 30 days), GoKapital's Loan Application, 1 West's Package form / ISO link." },
   tab: "Term & LOC",
   name: "Momentum Term & Line of Credit",
   vocab: "credit",
@@ -1085,9 +1103,9 @@ const TERM: ProductLine = {
         kind: "funder",
         product: "Term loan · line of credit · equipment · SBA · factoring",
         required: "required",
-        note: "Use THIS one on a term or line file. UCS's checklist: “a fully completed Merchant Application that is Signed and Dated within last 30 days” for every product — theirs or ours, but ours is MCA paper. Their form is product-neutral (it says “funding”, not advance). PDF on the UCS record → Documents tab.",
+        note: "UCS's checklist: “a fully completed Merchant Application that is Signed and Dated within last 30 days” for every product — theirs or ours. Their form is product-neutral (it says “funding”, not advance). PDF on the UCS record → Documents tab.",
       },
-      NO_LOAN_APP,
+      OUR_LOAN_APP("accepted", "UCS takes “either your application or ours”, signed and dated within 30 days."),
     ],
     liveToday: true,
     liveNote: "Live vendor, recipe ACTIVE. Can submit today. Agreement fully executed 01 Mar 2026.",
@@ -1166,7 +1184,7 @@ const TERM: ProductLine = {
         required: "accepted",
         note: "GoKapital's own LOAN APPLICATION — public PDF on gokapital.com, same text as the copy on their record (checked 2026-12-06). Adds a second owner, which ours lacks. Email it with the file to deals@gokapital.com; the form's own apply@gokapital.com is untested. SBA files use the SBA application instead (SBA-PFS-1 is on their record).",
       },
-      NO_LOAN_APP,
+      OUR_LOAN_APP(undefined, "Not yet confirmed that GoKapital takes ours in place of their own Loan Application — send theirs if in doubt."),
     ],
     liveToday: true,
     liveNote: "Live vendor, recipe ACTIVE, five product rows. Can submit today by email.",
@@ -1401,7 +1419,7 @@ const GIG: ProductLine = {
 //     repeatedly. Working a file is fine. Advertising the line is not.
 const RELIEF: ProductLine = {
   id: "relief",
-  applicationNote: { tone: "ok", text: "Neither product uses our application. Restructuring: VCF's Debt Restructuring Application + DR Debt Schedule. Bank term loan: VCF's Working Capital Application — VCF would take ours in its place, but ours is MCA paper, so don't." },
+  applicationNote: { tone: "ok", text: "Neither product uses our application. Restructuring: VCF's Debt Restructuring Application + DR Debt Schedule. Bank term loan: VCF's Working Capital Application — VCF's cheat sheet says ours may stand in, and on a bank loan ours means Loan V1, never MCA paper." },
   tab: "Debt Relief",
   name: "Momentum Debt Relief",
   vocab: "relief",
@@ -1513,7 +1531,7 @@ const RELIEF: ProductLine = {
         required: "accepted",
         note: "VCF's own fillable form, sent with the VCF Business Debt Schedule (Bank Term Loan). Both PDFs are on the VCF record → Documents tab.",
       },
-      { ...NO_LOAN_APP, note: "VCF's cheat sheet says our own application may stand in for theirs — but ours is MCA paper and this is a bank loan. Use VCF's Working Capital Application." },
+      OUR_LOAN_APP("accepted", "Bank term loan / line of credit only. VCF's cheat sheet says our own application may stand in for theirs — on a bank loan that means Loan V1, never MCA paper. Their Working Capital Application stays the first choice."),
     ],
     liveToday: true,
     liveNote:
@@ -1599,7 +1617,7 @@ const RELIEF: ProductLine = {
 // printed as unknown rather than filled in.
 const ASSET: ProductLine = {
   id: "asset",
-  applicationNote: { tone: "stop", text: "Credit line — we have NO loan application, and our MCA application is the wrong paper for an asset-backed loan. Use 1 West's Package form, or send the borrower our 1 West ISO link so they sign 1 West's own application." },
+  applicationNote: { tone: "ok", showLoanTemplate: true, text: "Credit line — our application is Loan V1 (lending language). Never send MCA paper on an asset-backed file. Loan V1 is built in VibeReach; the app's Send button is being connected to it — until that's confirmed, send it from VibeReach → Documents. Or use 1 West's Package form, or send the borrower our 1 West ISO link so they sign 1 West's own application." },
   tab: "Asset-Backed",
   name: "Momentum Asset-Backed Lending",
   vocab: "credit",
