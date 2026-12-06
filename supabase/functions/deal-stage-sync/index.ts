@@ -37,7 +37,45 @@
 // verify_jwt=false at the gateway — the caller is a Postgres trigger.
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { corsHeaders, serviceClient, getGhlConfig, ghlFetch } from "../_shared/ghl.ts";
+import { corsHeaders, serviceClient, getGhlConfig, ghlFetch, addContactTags } from "../_shared/ghl.ts";
+import { loadMerchantIdentity } from "../_shared/merchantIdentity.ts";
+
+/** The tag that means "this merchant's bank statements are on file". Already
+ *  written by the portal/link upload lanes (_shared/merchantDocArrived.ts);
+ *  "MCA 06 - Bank Statements (Seq A)" checks it (If/Else) before its emails so a
+ *  merchant who already sent statements is never told "we still need them". */
+const STATEMENTS_IN_TAG = "portal-statements-in";
+
+/**
+ * When a deal lands on bank_statements with statements actually on file, tag
+ * EVERY GHL contact of the merchant (merchantIdentity — a merchant is a set of
+ * contacts) BEFORE the opportunity moves, so MCA 06's entry check sees it.
+ * Covers the lanes merchantDocArrived does not: emailed statements and staff
+ * uploads, which advance the stage via trg_customer_documents_advance_stage.
+ * Best-effort: never blocks the stage sync. Outcome goes on the receipt row.
+ */
+async function tagStatementsIn(
+  db: ReturnType<typeof serviceClient>,
+  deal: { id: string; customer_id: string | null; ghl_contact_id: string | null },
+): Promise<Record<string, unknown>> {
+  if (!deal.customer_id) return { skipped: "no customer_id" };
+  const { count, error } = await db.from("customer_documents")
+    .select("id", { count: "exact", head: true })
+    .eq("customer_id", deal.customer_id).eq("document_type", "bank_statement");
+  if (error) return { skipped: `statement count UNREADABLE (${error.message}) — not tagged` };
+  if (!count) return { skipped: "no bank_statement on file — not tagged" };
+  const ident = await loadMerchantIdentity(db, { customerId: deal.customer_id, contactId: deal.ghl_contact_id });
+  if (!ident.readable || ident.contactIds.length === 0) {
+    return { skipped: `merchant identity unreadable (${ident.unreadableReason ?? "no contacts"}) — not tagged` };
+  }
+  const cfg = await getGhlConfig(db);
+  const results: Record<string, number> = {};
+  for (const cid of ident.contactIds) {
+    const r = await addContactTags(cfg, cid, [STATEMENTS_IN_TAG]);
+    results[cid] = r.status;
+  }
+  return { tag: STATEMENTS_IN_TAG, statements: count, contacts: results };
+}
 
 /** deals.status → GHL stage id. Mirrors STAGE_BY_STATUS in ghl-sync and the
  *  reverse map in ghl-webhook; those three are the same ladder seen from three
@@ -106,7 +144,7 @@ Deno.serve(async (req) => {
 
     const { data: deal, error: dErr } = await db
       .from("deals")
-      .select("id, deal_number, status, deal_type, ghl_opportunity_id, ghl_contact_id")
+      .select("id, deal_number, status, deal_type, ghl_opportunity_id, ghl_contact_id, customer_id")
       .eq("id", dealId).maybeSingle();
     if (dErr) { actions.reason = `deal lookup failed: ${dErr.message}`; return await finish(); }
     if (!deal) { actions.reason = "deal not found"; return await finish(); }
@@ -114,6 +152,16 @@ Deno.serve(async (req) => {
     contactId = (deal.ghl_contact_id as string | null) ?? null;
     actions.deal_number = deal.deal_number;
     actions.status = deal.status;
+
+    if (deal.deal_type === "mca" && deal.status === "bank_statements") {
+      try {
+        actions.statements_in = await tagStatementsIn(db, deal as {
+          id: string; customer_id: string | null; ghl_contact_id: string | null;
+        });
+      } catch (e) {
+        actions.statements_in = { error: e instanceof Error ? e.message : String(e) };
+      }
+    }
 
     const oppId = (deal.ghl_opportunity_id as string | null) ?? "";
     if (!oppId) {
