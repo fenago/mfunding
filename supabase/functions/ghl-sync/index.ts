@@ -19,6 +19,7 @@ import {
   listCustomFields, updateContactCustomFields, findFieldByName, addContactTags,
   createBusiness, linkContactToBusiness,
 } from "../_shared/ghl.ts";
+import { type ShieldState, shieldContactEmail, liftContactShield, runInBackground } from "../_shared/stageShield.ts";
 
 // ---- Funder / vendor → Business + Contact(s) helpers -------------------------
 
@@ -117,7 +118,7 @@ Deno.serve(async (req) => {
         .select("id, paydown_percentage, ghl_contact_id, customer:customers!customer_id(ghl_contact_id)")
         .eq("id", dealId).single();
       if (error || !d) return json({ error: `deal not found: ${error?.message}` }, 404);
-      const contactId = d.ghl_contact_id ?? d.customer?.ghl_contact_id ?? null;
+      const contactId = d.ghl_contact_id ?? (d.customer as unknown as { ghl_contact_id?: string | null } | null)?.ghl_contact_id ?? null;
       if (!contactId) return json({ error: "deal has no linked GHL contact — sync the deal first" }, 422);
 
       const cf = await listCustomFields(cfg);
@@ -157,14 +158,14 @@ Deno.serve(async (req) => {
         .select("ghl_contact_id, customer:customers!customer_id(ghl_contact_id)")
         .eq("id", dealId).single();
       if (error || !d) return json({ error: `deal not found: ${error?.message}` }, 404);
-      const contactId = d.ghl_contact_id ?? d.customer?.ghl_contact_id ?? null;
+      const contactId = d.ghl_contact_id ?? (d.customer as unknown as { ghl_contact_id?: string | null } | null)?.ghl_contact_id ?? null;
       if (!contactId) return json({ error: "deal has no linked GHL contact — sync the deal first" }, 422);
 
       const { data: lenders } = await db.from("lenders").select("ghl_tag_slug").in("id", lenderIds);
       const tags = (lenders ?? [])
         .map((l: { ghl_tag_slug: string | null }) => l.ghl_tag_slug)
-        .filter(Boolean)
-        .map((slug: string) => `submit:${slug}`);
+        .filter((slug): slug is string => !!slug)
+        .map((slug) => `submit:${slug}`);
       if (tags.length === 0) return json({ ok: true, tagged: [], warning: "No GHL tag slugs on those funders." });
 
       const r = await addContactTags(cfg, contactId, tags);
@@ -301,64 +302,42 @@ function docPrefillFields(cust: any, deal?: any) {
       let oppId = d.ghl_opportunity_id as string | null;
 
       // ── Backward-move email shield ──────────────────────────────────────
-      // Some GHL stage automations trigger on ENTERING a stage regardless of
-      // direction (verified live Jul 14 2026: MCA 03 emails the merchant ~1s
-      // after the opportunity re-enters Qualifying). A BACKWARD move is an
-      // admin pipeline correction and must NEVER email the merchant, and GHL
-      // has no "move stage without automations" — so when the target stage is
-      // EARLIER than the opportunity's current stage we shield the contact
-      // with a temporary email DND for the moment the stage-entry workflow
-      // fires (DND makes GHL skip the send), then lift it ~15s later in the
-      // background. A contact that was ALREADY email-DND'd is left untouched.
+      // Entering some stages emails the merchant whichever direction the card
+      // came from (MCA 03 on Qualifying, verified Jul 14 2026). A BACKWARD move
+      // is a correction and must never email the merchant, so we put a
+      // temporary email DND on the contact around the move. Shared with
+      // deal-stage-sync via _shared/stageShield.ts (rules + safety notes there).
       // Forward moves are unaffected: their stage automations still fire.
-      let liftDndLater = false;
-      let priorDndSettings: Record<string, unknown> = {};
+      let shieldState: ShieldState | null = null;
       if (oppId) {
         const cur = await ghlFetch<{ opportunity: { pipelineStageId?: string } }>(cfg, "GET", `/opportunities/${oppId}`);
         const curStageId = cur.data?.opportunity?.pipelineStageId ?? null;
         const curIdx = curStageId ? pipeline.stages.findIndex((s) => s.id === curStageId) : -1;
         const tgtIdx = pipeline.stages.findIndex((s) => s.id === stage.id);
         if (curIdx !== -1 && tgtIdx !== -1 && tgtIdx < curIdx) {
-          const c = await getContact(cfg, contactId);
-          const contact = (c.data?.contact ?? {}) as Record<string, unknown>;
-          priorDndSettings = (contact.dndSettings as Record<string, unknown> | undefined) ?? {};
-          const emailStatus = (priorDndSettings.Email as { status?: string } | undefined)?.status ?? "inactive";
-          const alreadyShielded = contact.dnd === true || emailStatus !== "inactive";
-          if (!alreadyShielded) {
-            const on = await ghlFetch(cfg, "PUT", `/contacts/${contactId}`, {
-              dndSettings: { ...priorDndSettings, Email: { status: "active", message: "backward stage sync — automation shield" } },
-            });
-            if (!on.ok) {
-              // Shield failed → do NOT move the stage backward; that would email
-              // the merchant. Fail loudly instead of silently breaking the rule.
-              return json({ error: `backward stage sync aborted — could not shield contact from stage automations (${on.status}): ${on.error}` }, 502);
-            }
-            liftDndLater = true;
+          const sh = await shieldContactEmail(cfg, contactId);
+          if (!sh.ok) {
+            // Shield failed → do NOT move the stage backward; that would email
+            // the merchant. Fail loudly instead of silently breaking the rule.
+            return json({ error: `backward stage sync aborted — could not shield contact from stage automations: ${sh.error}` }, 502);
           }
+          shieldState = sh.state;
         }
       }
-      const liftShield = async (delayMs: number) => {
-        if (delayMs > 0) await new Promise((res) => setTimeout(res, delayMs));
-        await ghlFetch(cfg, "PUT", `/contacts/${contactId}`, {
-          dndSettings: { ...priorDndSettings, Email: { status: "inactive" } },
-        });
-      };
 
       const r = oppId
         ? await updateOpportunity(cfg, oppId, { pipelineStageId: stage.id, status: oppStatus, monetaryValue: d.amount_requested ?? undefined })
         : await createOpportunity(cfg, { pipelineId: pipeline.id, pipelineStageId: stage.id, contactId, name, status: oppStatus, monetaryValue: d.amount_requested ?? undefined });
       if (!r.ok) {
-        if (liftDndLater) await liftShield(0); // nothing moved — restore DND immediately
+        if (shieldState?.shielded) await liftContactShield(cfg, contactId, shieldState, 0); // nothing moved — restore now
         return json({ error: `GHL opportunity ${oppId ? "update" : "create"} failed (${r.status}): ${r.error}` }, 502);
       }
       oppId = oppId ?? r.data?.opportunity?.id ?? null;
-      if (liftDndLater) {
-        // Lift the shield AFTER the stage-entry workflow's instant send attempt
-        // has come and gone; don't block the HTTP response on the wait.
-        const lifting = liftShield(15000);
-        // deno-lint-ignore no-explicit-any
-        const rt = (globalThis as any).EdgeRuntime;
-        if (rt?.waitUntil) rt.waitUntil(lifting); else await lifting;
+      if (shieldState?.shielded) {
+        // Lift AFTER the stage-entry workflow's instant send attempt has come
+        // and gone; don't block the HTTP response on the wait.
+        const pending = runInBackground(liftContactShield(cfg, contactId, shieldState));
+        if (pending) await pending;
       }
 
       await db.from("deals").update({ ghl_contact_id: contactId, ghl_opportunity_id: oppId }).eq("id", id);

@@ -35,10 +35,26 @@
 // Auth: shared secret only (?secret= / x-ghl-secret vs get_ghl_config()'s
 // webhook_secret), same fail-closed gate as ghl-event-hook and dnd-enforce.
 // verify_jwt=false at the gateway — the caller is a Postgres trigger.
+//
+// ── BULK-SUPPRESS SWITCH (for SQL backfills / corrections) ──────────────────
+// The trigger deals_stage_sync_to_ghl does NOT call this function when the
+// writing transaction has set
+//     perform set_config('app.suppress_ghl_stage_sync', 'on', true);
+// (transaction-local; absent/unreadable means SYNC). It writes a receipt row
+// (ghl_event_hook_log type 'deal_stage_sync', actions.suppressed=true) per
+// skipped deal instead, so a suppressed backfill is visible, not silent.
+// A full "correct our records, tell nobody" backfill sets BOTH switches:
+//     perform set_config('app.suppress_ghl_stage_sync', 'on', true);  -- no GHL stage move
+//     perform set_config('app.suppress_merchant_notify', 'on', true); -- no portal notice
+// (+ 'app.allow_stage_retreat' if it rewinds a deal down its ladder).
+// Migration 20261206a. Backward moves that DO reach GHL are shielded (below).
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { corsHeaders, serviceClient, getGhlConfig, ghlFetch, addContactTags } from "../_shared/ghl.ts";
 import { loadMerchantIdentity } from "../_shared/merchantIdentity.ts";
+import { shieldContactEmail, liftContactShield, runInBackground } from "../_shared/stageShield.ts";
+
+const MCA_PIPELINE_ID = "bG9ZEh4eP9x60E1CyaMx";
 
 /** The tag that means "this merchant's bank statements are on file". Already
  *  written by the portal/link upload lanes (_shared/merchantDocArrived.ts);
@@ -188,7 +204,7 @@ Deno.serve(async (req) => {
 
     const cfg = await getGhlConfig(db);
 
-    const od = await ghlFetch<{ opportunity?: { id: string; status: string; pipelineStageId: string } }>(
+    const od = await ghlFetch<{ opportunity?: { id: string; status: string; pipelineStageId: string; pipelineId?: string; contactId?: string } }>(
       cfg, "GET", `/opportunities/${oppId}`,
     );
     if (!od.ok || !od.data?.opportunity) {
@@ -214,12 +230,77 @@ Deno.serve(async (req) => {
       return await finish();
     }
 
+    // ── BACKWARD-MOVE EMAIL SHIELD (ported from ghl-sync, 2026-12-06) ──────
+    // Entering Qualifying (MCA 03) or Bank Statements (MCA 06) emails the
+    // merchant whichever direction the card came from. This trigger-driven path
+    // moved stages with no shield, so any backward status write (SQL, RPC,
+    // admin rewind) could email a merchant about progress that didn't happen.
+    // Direction is read from the LIVE pipeline order, same as ghl-sync. The
+    // parked stage (Nurture / Re-engage — where nurture/declined/dead land) is
+    // exempt: it is canary-verified silent (9/14), and it is exactly where the
+    // DND kill lands — shielding there would race dnd-enforce's real DND.
+    const parkedStage = MCA_STAGE.nurture;
+    let shield: Awaited<ReturnType<typeof shieldContactEmail>> | null = null;
+    const shieldContactId = (opp.contactId ?? contactId ?? "") as string;
+    if (target !== parkedStage) {
+      const pl = await ghlFetch<{ pipelines: Array<{ id: string; stages: Array<{ id: string }> }> }>(
+        cfg, "GET", `/opportunities/pipelines?locationId=${cfg.locationId}`,
+      );
+      const pipe = pl.ok
+        ? pl.data?.pipelines?.find((p) => p.id === (opp.pipelineId ?? MCA_PIPELINE_ID))
+        : undefined;
+      if (!pipe) {
+        // Direction unknowable → refuse rather than risk an unshielded backward move.
+        actions.reason = `pipeline order unreadable (${pl.status}) — move NOT made (cannot tell backward from forward)`;
+        return await finish();
+      }
+      const curIdx = pipe.stages.findIndex((s) => s.id === opp.pipelineStageId);
+      const tgtIdx = pipe.stages.findIndex((s) => s.id === target);
+      const backward = curIdx !== -1 && tgtIdx !== -1 && tgtIdx < curIdx;
+      actions.direction = backward ? "backward" : "forward";
+      if (backward) {
+        if (!shieldContactId) {
+          actions.reason = "backward move but no contact id to shield — move NOT made";
+          return await finish();
+        }
+        shield = await shieldContactEmail(cfg, shieldContactId);
+        if (!shield.ok) {
+          actions.reason = `backward move aborted — ${shield.error}`;
+          return await finish();
+        }
+        actions.shield = shield.state.note;
+      }
+    }
+
     const pr = await ghlFetch(cfg, "PUT", `/opportunities/${oppId}`, { pipelineStageId: target });
     actions.moved = pr.ok;
     actions.from_stage = opp.pipelineStageId;
     actions.to_stage = target;
     if (!pr.ok) actions.error = `${pr.status}: ${pr.error ?? "unknown"}`;
     ok = pr.ok;
+
+    if (shield?.ok && shield.state.shielded) {
+      const state = shield.state;
+      const customerId = (deal as { customer_id?: string | null }).customer_id ?? null;
+      // Second veto: never lift on a merchant our own DB now marks do-not-contact.
+      const stillLiftable = async () => {
+        if (!customerId) return true;
+        const { data, error } = await db.from("customers").select("do_not_contact").eq("id", customerId).maybeSingle();
+        if (error) return false; // unreadable → keep the shield on (fail safe)
+        return data?.do_not_contact !== true;
+      };
+      const lifting = liftContactShield(cfg, shieldContactId, state, pr.ok ? undefined : 0, stillLiftable)
+        .then(async (outcome) => {
+          const { error } = await db.from("ghl_event_hook_log").insert({
+            type: "deal_stage_sync", contact_id: shieldContactId,
+            actions: { deal_number: deal.deal_number, shield_lift: outcome }, ok: !outcome.includes("FAILED"),
+          });
+          if (error) console.error("[deal-stage-sync] shield-lift receipt insert failed:", error.message);
+        });
+      const pending = runInBackground(lifting);
+      if (pending) await pending;
+      actions.shield_lift = "scheduled";
+    }
     return await finish();
   } catch (e) {
     actions.reason = e instanceof Error ? e.message : String(e);
