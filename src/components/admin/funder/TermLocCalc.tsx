@@ -615,12 +615,12 @@ export function TermLocCalc() {
         they did not state. Ask for the amortisation on the approval instead.{" "}
         <b>Where these rates come from, and how firmly.</b> The UCS figures are the strongest thing on this page:
         the 1–3% line-of-credit rate and its initial-draw basis are both extracted verbatim from UCS ISO
-        Compensation Schedule A Rev 04-2018 and held as a quoted fact. The GoKapital figures are weaker in one
-        specific way — they sit on GoKapital&rsquo;s funder record attributing them to Broker Referral Agreement
-        Exhibit A, nothing anywhere contradicts them, and no figure differing from 2.5% / 0.5% exists in our
-        records, <b>but no extraction from that document is on file</b>, so the 2.5%-of-the-whole-facility basis
-        that makes a line of credit worth four times as much here is our own record speaking, not theirs. It is
-        the number to confirm before a line-of-credit file is routed on the strength of it.{" "}
+        Compensation Schedule A Rev 04-2018 and held as a quoted fact. The GoKapital figures — 2.5% / 0.5% on a
+        line of credit, paid on the total approved and accepted amount after the first draw — are{" "}
+        <b>verified against GoKapital&rsquo;s own Broker Referral Agreement PDF (Exhibit A, 2022)</b>, so the
+        basis that makes a line of credit worth four times as much here is their document speaking, not only our
+        record. One caveat: that is their public copy, and our own signed Broker Referral Agreement is not on
+        file.{" "}
         <b>Nothing here is a quote to a borrower.</b>
       </div>
     </div>
