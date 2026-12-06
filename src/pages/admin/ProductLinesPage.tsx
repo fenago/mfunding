@@ -265,7 +265,7 @@ function QuickLinks({ slot, label }: { slot: FunderSlot; label?: string }) {
           {label && slot.tutorial ? (
             <a className="fp-qlink login" href={slot.tutorial.url} target="_blank" rel="noreferrer">▶ Step-by-step tutorial</a>
           ) : null}
-          {slot.portal.filter((p) => !slot.routes.some((r) => r.value === p.url)).map((p) => (
+          {slot.portal.filter((p) => !slot.routes.some((r) => r.kind === "selfserve" && r.value === p.url)).map((p) => (
             <a key={p.url} className="fp-qlink login" href={p.url} target="_blank" rel="noreferrer" title={p.note}>
               {p.signup ? "📝 Broker sign-up form" : "🔑 Broker login"} · {p.label}{p.unverified ? " (unverified)" : ""}
             </a>
