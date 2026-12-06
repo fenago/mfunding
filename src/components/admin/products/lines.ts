@@ -163,6 +163,11 @@ const MICRO: ProductLine = {
         label: "Bitty broker portal",
         note: "The submission route as well as the login. Manual entry is the method they mark preferred. Credentials are below — reveal them here rather than asking around for them.",
       },
+      {
+        url: "https://claude.ai/artifact/4H9Rr8chAMkLqovmJK8HhL",
+        label: "Step-by-step tutorial: submitting a Bitty application (marked-up screenshots)",
+        note: "16 steps from sign-in to the Submit button, recorded on a real file. Have all four documents first: signed application, 3 bank statements, driver's license, and a voided check. If there's no voided check, a bank-portal screenshot showing account holder, account # and routing # works.",
+      },
     ],
     box: [
       { k: "Funding", v: "$2,000 – $100,000" },
