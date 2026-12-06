@@ -977,9 +977,9 @@ const GIG: ProductLine = {
     ],
     portal: [
       {
-        url: "https://partners.gigglefinance.com/agentic-voice-inc/ernesto-lee",
-        label: "Our co-branded partner page",
-        note: "A page about us, not an account. There is no Giggle login — nothing is ever submitted, so there is nothing to log in and look at.",
+        url: "https://partners.gigglefinance.com",
+        label: "Giggle partner portal (Partner.io)",
+        note: "There IS a partner login: Partner.io emails a one-time sign-in link — no password. Accounts under sales@send.mfunding.net and sales@mfunding.net (approved 2026-07-03). It shows our referred leads (created, approved, won, churned) and training. Nothing is submitted here; merchants apply through our partner link.",
       },
     ],
     box: [
