@@ -25,7 +25,7 @@ import { LendiniSpreadCalc } from "@/components/admin/funder/LendiniSpreadCalc";
 import { WorkingCapitalCalc } from "@/components/admin/funder/WorkingCapitalCalc";
 import { TermLocCalc } from "@/components/admin/funder/TermLocCalc";
 import { SosLookup } from "@/components/admin/products/SosLookup";
-import { LINES, ONE_WEST_CATCH_ALL, ONE_WEST_NOTES_RULE, OUR_LOAN_TEMPLATE, OUR_MCA_TEMPLATES, type AppLink, type FunderSlot, type ProductLine } from "@/components/admin/products/lines";
+import { COMING_SOON_LINES, LINES, ONE_WEST_CATCH_ALL, ONE_WEST_NOTES_RULE, OUR_LOAN_TEMPLATE, OUR_MCA_V2_TEMPLATE, type AppLink, type ComingSoonLine, type FunderSlot, type ProductLine } from "@/components/admin/products/lines";
 import { PortalLogin, type CredState, type PortalCredRow } from "@/components/admin/products/PortalLogin";
 import { PosterHandout } from "@/components/admin/products/PosterHandout";
 import { LineFlowView } from "@/components/admin/products/LineFlowView";
@@ -103,7 +103,7 @@ function Slot({
               </thead>
               <tbody>
                 {slot.productMap.map((r) => (
-                  <tr key={r.product} className={r.primary ? "fp-pmap-pri" : r.stop ? "fp-pmap-stop" : undefined}>
+                  <tr key={r.product} className={r.primary ? "fp-pmap-pri" : r.stop ? "fp-pmap-stop" : r.soon ? "fp-pmap-soon" : undefined}>
                     <td><b>{r.product}</b>{r.inferred ? <span className="fp-unver">inferred</span> : null}</td>
                     <td>{r.range}</td>
                     <td>{r.line}</td>
@@ -346,13 +346,11 @@ function LineAppNote({ line }: { line: ProductLine }) {
     <div className={`fp-appnote fp-appnote-${n.tone}`}>
       <span className="fp-qlabel">Application for this line</span>
       <span className="fp-appnote-t">{n.text}</span>
-      {n.showOurTemplates ? (
+      {n.showMcaTemplate ? (
         <span className="fp-qlinks">
-          {Object.values(OUR_MCA_TEMPLATES).map((t) => (
-            <a key={t.url} className="fp-qlink fp-app fp-app-ours" href={t.url} target="_blank" rel="noreferrer" title={`Our MCA application — ${t.how}. Opens the template in VibeReach.`}>
-              📄 {t.label}
-            </a>
-          ))}
+          <a className="fp-qlink fp-app fp-app-ours" href={OUR_MCA_V2_TEMPLATE.url} target="_blank" rel="noreferrer" title={`Our MCA application — ${OUR_MCA_V2_TEMPLATE.how}. Opens the template in VibeReach.`}>
+            📄 Our application · {OUR_MCA_V2_TEMPLATE.label}
+          </a>
         </span>
       ) : null}
       {n.showLoanTemplate ? (
@@ -366,6 +364,25 @@ function LineAppNote({ line }: { line: ProductLine }) {
   );
 }
 
+/** A line that is NOT offered yet. No funders, no checklist, no Product Fit — just the status and why. */
+function ComingSoonView({ line }: { line: ComingSoonLine }) {
+  return (
+    <section className="fp-soon" aria-label={`${line.name} — coming soon`}>
+      <h2>{line.name}</h2>
+      <p className="fp-role">{line.products}</p>
+      <span className="fp-soon-badge">Coming soon · {line.status}</span>
+      <dl>
+        {line.points.map((x) => (
+          <div key={x.k} style={{ display: "contents" }}>
+            <dt>{x.k}</dt>
+            <dd>{x.v}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
 function LineView({ line, creds }: { line: ProductLine; creds: CredState }) {
   const { open, toggle, setAll } = useSections(line.id, Boolean(line.calculator));
   // RLS hands an unauthorised reader an empty list rather than an error, so a
@@ -375,9 +392,9 @@ function LineView({ line, creds }: { line: ProductLine; creds: CredState }) {
   // list made a closer answer mid-call. A check now names its funder and the
   // list collapses into one block per funder, with everything that is true
   // either way sitting in a shared block at the top.
-  const sectionFor = (f?: "primary" | "secondary" | "last"): string | undefined => {
+  const sectionFor = (f?: "primary" | "secondary" | "secondary2" | "last"): string | undefined => {
     if (!f) return undefined;
-    const slot = f === "primary" ? line.primary : f === "secondary" ? line.secondary : line.lastResort;
+    const slot = f === "primary" ? line.primary : f === "secondary" ? line.secondary : f === "secondary2" ? line.secondary2 : line.lastResort;
     if (!slot) return undefined;
     const nm = slot.shortName ?? slot.name;
     return f === "last" ? `${nm} — only if it goes here, and it goes here last` : `${nm} only`;
@@ -432,10 +449,11 @@ function LineView({ line, creds }: { line: ProductLine; creds: CredState }) {
             </span>
             <span className="fp-idchip">{line.primary.name}</span>
             {line.secondary ? <span className="fp-idchip">{line.secondary.name}</span> : null}
+            {line.secondary2 ? <span className="fp-idchip">{line.secondary2.name}</span> : null}
           </div>
           <LineAppNote line={line} />
           <div className="fp-headlinks">
-            {[line.primary, line.secondary, line.lastResort].filter((x): x is FunderSlot => !!x).map((f) => (
+            {[line.primary, line.secondary, line.secondary2, line.lastResort].filter((x): x is FunderSlot => !!x).map((f) => (
               <QuickLinks key={f.lenderId} slot={f} label={f.shortName ?? f.name} />
             ))}
           </div>
@@ -477,14 +495,17 @@ function LineView({ line, creds }: { line: ProductLine; creds: CredState }) {
 
       <Sec
         n={3}
-        title={line.secondary ? "The two funders behind it" : "The funder behind it"}
+        title={line.secondary2 ? "The three funders behind it" : line.secondary ? "The two funders behind it" : "The funder behind it"}
         sub="mapped back to the record and the documents"
         open={open.funders}
         onToggle={() => toggle("funders")}
       >
         <Slot slot={line.primary} creds={creds} allEmpty={allEmpty} />
         {line.secondary ? (
-          <Slot slot={line.secondary} creds={creds} allEmpty={allEmpty} />
+          <>
+            <Slot slot={line.secondary} creds={creds} allEmpty={allEmpty} />
+            {line.secondary2 ? <Slot slot={line.secondary2} creds={creds} allEmpty={allEmpty} /> : null}
+          </>
         ) : (
           // A line with one funder says so in words. Padding the slot with a
           // funder that cannot serve this borrower would read as cover and
@@ -580,6 +601,7 @@ export default function ProductLinesPage() {
   // The catch-all rule is reference, not active work: folded by default.
   const [nofitOpen, setNofitOpen] = useState(false);
   const line = LINES.find((l) => l.id === tab) ?? LINES[0];
+  const soon = COMING_SOON_LINES.find((l) => l.id === tab);
   const [creds, setCreds] = useState<CredState>({ s: "load" });
 
   // One query for every funder on every line, rather than one per card. The
@@ -589,7 +611,7 @@ export default function ProductLinesPage() {
     let cancelled = false;
     const ids = [
       ...new Set(
-        LINES.flatMap((l) => [l.primary.lenderId, l.secondary?.lenderId ?? "", l.lastResort?.lenderId ?? ""]).filter(
+        LINES.flatMap((l) => [l.primary.lenderId, l.secondary?.lenderId ?? "", l.secondary2?.lenderId ?? "", l.lastResort?.lenderId ?? ""]).filter(
           Boolean,
         ),
       ),
@@ -659,9 +681,21 @@ export default function ProductLinesPage() {
               {l.tab}
             </button>
           ))}
+          {COMING_SOON_LINES.map((l) => (
+            <button
+              key={l.id}
+              type="button"
+              role="tab"
+              className="tab fp-soontab"
+              aria-selected={tab === l.id}
+              onClick={() => setTab(l.id)}
+            >
+              {l.tab}
+            </button>
+          ))}
         </div>
 
-        <LineView key={line.id} line={line} creds={creds} />
+        {soon ? <ComingSoonView line={soon} /> : <LineView key={line.id} line={line} creds={creds} />}
       </div>
     </div>
   );
@@ -720,6 +754,15 @@ const EXTRA_CSS = `
 .fcs .fp-pmap-tab td{padding:6px 10px;border-bottom:1px solid var(--line-soft);vertical-align:top;color:var(--ink)}
 .fcs .fp-pmap-tab tr.fp-pmap-pri td{background:color-mix(in srgb,var(--accent) 10%,var(--panel))}
 .fcs .fp-pmap-tab tr.fp-pmap-stop td{background:var(--d-bg);color:var(--d)}
+.fcs .fp-pmap-tab tr.fp-pmap-soon td{background:var(--c-bg);color:var(--ink)}
+.fcs .fp-pmap-tab tr.fp-pmap-soon td:last-child b{color:var(--c)}
+.fcs .tab.fp-soontab{color:var(--c)}
+.fcs .fp-soon{margin-top:18px;padding:16px 18px;border:2px dashed var(--c);border-radius:var(--radius);background:color-mix(in srgb,var(--c-bg) 60%,var(--panel))}
+.fcs .fp-soon h2{margin:0}
+.fcs .fp-soon-badge{display:inline-block;margin:8px 0 4px;padding:2px 10px;border-radius:999px;background:var(--c-bg);color:var(--c);border:1px solid var(--c);font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase}
+.fcs .fp-soon dl{margin:10px 0 0;display:grid;grid-template-columns:minmax(120px,180px) 1fr;gap:6px 14px;font-size:13px;line-height:1.5}
+.fcs .fp-soon dt{font-weight:800;color:var(--ink)}
+.fcs .fp-soon dd{margin:0;color:var(--ink)}
 .fcs .fp-pmap-note{padding:8px 12px 10px;font-size:11.5px;color:var(--ink-soft);line-height:1.5}
 .fcs .fp-nofit{margin:16px 0 0;padding:12px 16px;border:2px solid var(--accent);border-radius:var(--radius);background:color-mix(in srgb,var(--accent) 7%,var(--panel))}
 .fcs .fp-nofit-sum{display:flex;align-items:center;gap:10px;cursor:pointer;list-style:none}

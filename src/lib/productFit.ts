@@ -219,14 +219,15 @@ export type FitResult = {
 };
 
 // ── Citation: resolve a gate's source text from lines.ts ─────────────────────
-function slotOf(line: ProductLine, slot: "primary" | "secondary" | "last"): FunderSlot | undefined {
-  return slot === "primary" ? line.primary : slot === "secondary" ? line.secondary : line.lastResort;
+type SlotKey = "primary" | "secondary" | "secondary2" | "last";
+function slotOf(line: ProductLine, slot: SlotKey): FunderSlot | undefined {
+  return slot === "primary" ? line.primary : slot === "secondary" ? line.secondary : slot === "secondary2" ? line.secondary2 : line.lastResort;
 }
 
 /** Look up the box row (or checklist item) a gate came from. Degrades to a visible "not found" rather than inventing text. */
 export function cite(
   lineId: LineId,
-  slot: "primary" | "secondary" | "last",
+  slot: SlotKey,
   key: string,
   from: "box" | "check" = "box",
 ): Cite {
@@ -440,7 +441,7 @@ const clip = (r: Range | null, fmin: number, fmax: number): Range | null =>
 // ── Funder evaluations, per line ─────────────────────────────────────────────
 type Built = { funders: FunderFit[]; product: string; reach: Range | null; extraReasons?: string[] };
 
-function funder(line: ProductLine, slot: "primary" | "secondary" | "last", gates: Gate[], reach: Range | null): FunderFit {
+function funder(line: ProductLine, slot: SlotKey, gates: Gate[], reach: Range | null): FunderFit {
   const f = slotOf(line, slot)!;
   return {
     name: f.shortName ?? f.name,
@@ -452,14 +453,15 @@ function funder(line: ProductLine, slot: "primary" | "secondary" | "last", gates
   };
 }
 
-function oneWest(ctx: Ctx, line: ProductLine, lineId: LineId, reach: Range | null): FunderFit {
+/** 1 West's door band. Last resort on the advance lines; PRIMARY on Term & LOC (owner's ruling 2026-12-06). */
+function oneWest(ctx: Ctx, line: ProductLine, lineId: LineId, reach: Range | null, slot: SlotKey = "last"): FunderFit {
   const g: Gate[] = [
-    gateMin("6+ months trading", ctx.tib, 6, " mo", cite(lineId, "last", "Time in business"), "How long have you been in business?"),
-    gateCredit(ctx, 550, cite(lineId, "last", "Credit")),
+    gateMin("6+ months trading", ctx.tib, 6, " mo", cite(lineId, slot, "Time in business"), "How long have you been in business?"),
+    gateCredit(ctx, 550, cite(lineId, slot, "Credit")),
   ];
   const worst = n(ctx.i.worstMonthRevenue);
   // "Must EXCEED $10,000 every month" — strictly greater, so the floor is $10,001.
-  const revG = gateMin("Over $10K every month", worst ?? ctx.rev, 10_001, "$", cite(lineId, "last", "Revenue"), "What are your monthly deposits?");
+  const revG = gateMin("Over $10K every month", worst ?? ctx.rev, 10_001, "$", cite(lineId, slot, "Revenue"), "What are your monthly deposits?");
   if (worst === null && revG.status === "pass") {
     revG.status = "unknown";
     revG.detail = `average ${money(ctx.rev ?? 0)} — they test EVERY month`;
@@ -467,8 +469,8 @@ function oneWest(ctx: Ctx, line: ProductLine, lineId: LineId, reach: Range | nul
   }
   g.push(revG);
   const r = clip(reach, 5_000, 1_000_000);
-  g.push(gateAmount(ctx, r, 5_000, 1_000_000, cite(lineId, "last", "Funding"), ""));
-  return funder(line, "last", g, r);
+  g.push(gateAmount(ctx, r, 5_000, 1_000_000, cite(lineId, slot, "Funding"), ""));
+  return funder(line, slot, g, r);
 }
 
 function buildMicro(ctx: Ctx, line: ProductLine, adv: Range | null): Built {
@@ -554,48 +556,50 @@ function buildBridge(ctx: Ctx, line: ProductLine, adv: Range | null): Built {
   return { product: "Bridge advance", reach: adv, funders: [funder(line, "primary", len, lReach), funder(line, "secondary", lcf, cReach), oneWest(ctx, line, "bridge", adv)] };
 }
 
+// Term & LOC order (owner's ruling 2026-12-06): 1 West PRIMARY so a file can
+// start immediately; UCS (`secondary`) and GoKapital (`secondary2`) behind it.
 function buildTerm(ctx: Ctx, line: ProductLine, cred: Range | null): Built {
   const use = ctx.i.useOfFunds;
   if (use === "equipment") {
     const g: Gate[] = [
-      gateMin("3+ months trading", ctx.tib, 3, " mo", cite("term", "primary", "Also"), "How long have you been in business?"),
-      gateCredit(ctx, 575, cite("term", "primary", "Also")),
+      gateMin("3+ months trading", ctx.tib, 3, " mo", cite("term", "secondary", "Also"), "How long have you been in business?"),
+      gateCredit(ctx, 575, cite("term", "secondary", "Also")),
     ];
     // Equipment is secured by the asset — size off affordability, up to $10M.
     const r = clip(cred, 0, 10_000_000);
-    g.push(gateAmount(ctx, r, 0, 10_000_000, cite("term", "primary", "Also"), ""));
-    return { product: "Equipment financing", reach: cred, funders: [funder(line, "primary", g, r), oneWest(ctx, line, "term", cred)] };
+    g.push(gateAmount(ctx, r, 0, 10_000_000, cite("term", "secondary", "Also"), ""));
+    return { product: "Equipment financing", reach: cred, funders: [oneWest(ctx, line, "term", cred, "primary"), funder(line, "secondary", g, r)] };
   }
   const loc = use === "inventory";
   const ucs: Gate[] = [
-    gateMin("12+ months trading", ctx.tib, 12, " mo", cite("term", "primary", "Time in business"), "How long have you been in business?"),
-    gateCredit(ctx, 575, cite("term", "primary", "Credit")),
-    gateMin("$25K+/mo revenue", ctx.rev, 25_000, "$", cite("term", "primary", "Revenue"), "What are your monthly deposits?"),
+    gateMin("12+ months trading", ctx.tib, 12, " mo", cite("term", "secondary", "Time in business"), "How long have you been in business?"),
+    gateCredit(ctx, 575, cite("term", "secondary", "Credit")),
+    gateMin("$25K+/mo revenue", ctx.rev, 25_000, "$", cite("term", "secondary", "Revenue"), "What are your monthly deposits?"),
   ];
   const uMin = loc ? 1_000 : 5_000;
   const uMax = loc ? 1_000_000 : 10_000_000;
   const uReach = clip(cred, uMin, uMax);
-  ucs.push(gateAmount(ctx, uReach, uMin, uMax, cite("term", "primary", loc ? "Line of credit" : "Term loan"), ""));
+  ucs.push(gateAmount(ctx, uReach, uMin, uMax, cite("term", "secondary", loc ? "Line of credit" : "Term loan"), ""));
 
   const gk: Gate[] = loc
     ? [
-        gateMin("36+ months trading", ctx.tib, 36, " mo", cite("term", "secondary", "Line of credit"), "How long have you been in business?"),
-        gateCredit(ctx, 650, cite("term", "secondary", "Line of credit")),
-        gateMin("$15K+/mo revenue", ctx.rev, 15_000, "$", cite("term", "secondary", "Line of credit"), "What are your monthly deposits?"),
-        gateMin("$5K avg daily balance", n(ctx.i.avgDailyBalance), 5_000, "$", cite("term", "secondary", "Line of credit"), "What's your typical daily balance?"),
+        gateMin("36+ months trading", ctx.tib, 36, " mo", cite("term", "secondary2", "Line of credit — CONTESTED"), "How long have you been in business?"),
+        gateCredit(ctx, 650, cite("term", "secondary2", "Line of credit — CONTESTED")),
+        gateMin("$15K+/mo revenue", ctx.rev, 15_000, "$", cite("term", "secondary2", "Line of credit — CONTESTED"), "What are your monthly deposits?"),
+        gateMin("$5K avg daily balance", n(ctx.i.avgDailyBalance), 5_000, "$", cite("term", "secondary2", "Line of credit — CONTESTED"), "What's your typical daily balance?"),
       ]
     : [
-        gateMin("24+ months trading", ctx.tib, 24, " mo", cite("term", "secondary", "Term loan"), "How long have you been in business?"),
-        gateCredit(ctx, 660, cite("term", "secondary", "Term loan")),
-        gateMin("$250K+/yr revenue", ctx.rev === null ? null : ctx.rev * 12, 250_000, "$", cite("term", "secondary", "Term loan"), "What are your annual sales?"),
+        gateMin("24+ months trading", ctx.tib, 24, " mo", cite("term", "secondary2", "Term loan — CONTESTED"), "How long have you been in business?"),
+        gateCredit(ctx, 660, cite("term", "secondary2", "Term loan — CONTESTED")),
+        gateMin("$250K+/yr revenue", ctx.rev === null ? null : ctx.rev * 12, 250_000, "$", cite("term", "secondary2", "Term loan — CONTESTED"), "What are your annual sales?"),
       ];
   const gMin = loc ? 5_000 : 10_000;
   const gReach = clip(cred, gMin, 350_000);
-  gk.push(gateAmount(ctx, gReach, gMin, 350_000, cite("term", "secondary", loc ? "Line of credit" : "Term loan"), ""));
+  gk.push(gateAmount(ctx, gReach, gMin, 350_000, cite("term", "secondary2", loc ? "Line of credit — CONTESTED" : "Term loan — CONTESTED"), ""));
   return {
     product: loc ? "Line of credit" : "Term loan",
     reach: cred,
-    funders: [funder(line, "primary", ucs, uReach), funder(line, "secondary", gk, gReach), oneWest(ctx, line, "term", cred)],
+    funders: [oneWest(ctx, line, "term", cred, "primary"), funder(line, "secondary", ucs, uReach), funder(line, "secondary2", gk, gReach)],
   };
 }
 

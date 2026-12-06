@@ -64,7 +64,7 @@ const CHECK: CheckItem[] = [
     group: "Ask this FIRST — it is the question that kills 1 West files",
     label: "You have confirmed no direct funder of ours is a better first stop",
     hard: true,
-    why: <>Going to 1 West first draws on their whole partner pool at once. Spend a direct funder's look before you spend the marketplace's.</>,
+    why: <>Going to 1 West first draws on their whole partner pool at once. On the advance lines, spend a direct funder's look before you spend the marketplace's. On Term &amp; LOC and Asset-Backed, 1 West IS the primary (owner's ruling 2026-12-06) — there, just confirm nobody else already has the file.</>,
   },
   {
     id: "w-startup",

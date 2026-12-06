@@ -346,7 +346,7 @@ const BRIDGE: LineFlow = {
 // barrier" for submissions.
 const TERM: LineFlow = {
   blockers: [
-    "A term file needs a credit application, never our MCA one. Ours is Loan V1 (lending language, built in VibeReach 2026-12-06); the app's Send button is being connected to it — until that's confirmed, send it from VibeReach → Documents. UCS accepts ours or theirs (\"either use your application or ours\"), signed and dated within 30 days.",
+    "A term file needs a credit application, never our MCA one. Ours is Loan V1 (lending language). UCS accepts ours or theirs (\"either use your application or ours\"), signed and dated within 30 days.",
     "Every submission recipe on this line is MCA-shaped. The UCS template hard-codes \"Product sought: Merchant Cash Advance\" and \"Defaults: none known\"; GoKapital's says \"purchase of future receivables (MCA) — not a loan\". Email term files by hand until the recipes are split by product.",
     "No document type exists for a P&L, balance sheet, AR/AP report or credit report — they file as \"other\". We hold zero tax returns on any file.",
   ],
@@ -363,7 +363,7 @@ const TERM: LineFlow = {
       who: "Setter",
       detail:
         "UCS term / line / factoring: FICO 575+, 12+ months, $25K+/mo, 2 or fewer open positions. UCS equipment: 575+, 3+ months (their merchant guide says 6 months and 475 — qualify on the checklist). UCS SBA: 650+ (guide: 675, 640 for commercial real estate, 5 years).",
-      fallback: "GoKapital — term loans in 29 states + DC only (NOT AK, AR, CO, CT, FL, GA, MA, MI, MN, MT, NV, NY, ND, OK, PA, RI, SD, TN, TX, VT, WV) — then 1 West last",
+      fallback: "1 West is PRIMARY on this line (owner's ruling 2026-12-06) — it can take the file today. UCS and GoKapital are the secondaries; GoKapital term loans are 29 states + DC only (NOT AK, AR, CO, CT, FL, GA, MA, MI, MN, MT, NV, NY, ND, OK, PA, RI, SD, TN, TX, VT, WV)",
     },
     {
       title: "Credit application signed and dated within 30 days",
@@ -378,7 +378,14 @@ const TERM: LineFlow = {
         "UCS term: 4 months of statements; YTD P&L and balance sheet over $100K. Line: 4 months; P&L and balance sheet over $150K. Equipment: invoice or quote; tax return over $150K. Factoring: AR/AP or work-in-progress report, tax return, P&L, balance sheet. Plus a voided check (UCS ISO Agreement §5E).",
     },
     {
-      title: "Email UCS — as the product, not as an MCA",
+      title: "Submit to 1 West first — the primary on this line",
+      who: "Processor",
+      detail:
+        "Owner's ruling 2026-12-06: 1 West is PRIMARY so the file can start immediately. Package (Loan V1 + 4 months of statements, 50% of 1 West's compensation) in the partner portal, or a Lead if the borrower won't give documents. Fill both “Your notes” fields. Ask the borrower who already has their file before you send — one submission reaches 45–50 lenders.",
+      fallback: "1 West declines or can't place it → UCS (next step), or GoKapital on a line of credit",
+    },
+    {
+      title: "Secondary: email UCS — as the product, not as an MCA",
       who: "Processor",
       detail:
         "isosubmissions@unitedcapitalsource.com. Subject = the exact legal / DBA name. Fill the Merchant Information Sheet (checklist p.2) and send it with every file.",
@@ -413,6 +420,18 @@ const TERM: LineFlow = {
     { label: "Net income / profit", gap: true, why: "SBA (GoKapital: 10%+ profit on returns)." },
   ],
   funders: [
+    {
+      funder: "1 West — primary",
+      route: "Email our Loan V1 application + 4 months of statements to partnersubs@1west.com, or our ISO-coded link",
+      docs: [
+        { doc: "Completed application — with the owner's SSN", when: "submit", file: "type", src: "Ria Khan 7/7 · Pankaj Pandey 9/10" },
+        { doc: "4 months of statements", when: "submit", file: "type", src: "Ria Khan 7/7" },
+      ],
+      notes: [
+        "PRIMARY on this line (owner's ruling 2026-12-06) so a file can start immediately. A marketplace: one submission goes to 45–50 lenders at once.",
+        "Minimum time in business differs by file: 6 months, 1 year, 3 months. No state list in any file.",
+      ],
+    },
     {
       funder: "United Capital Source",
       product: "Term loan",
@@ -504,18 +523,6 @@ const TERM: LineFlow = {
         { doc: "Voided check", when: "submit", file: "type", src: "Product Summary 2022 p.1" },
       ],
       notes: ["File box: $5K–$55K, 550 FICO, 2 years. Live site: 660, $5K–$150K."],
-    },
-    {
-      funder: "1 West — last",
-      route: "Email our application + 4 months of statements to partnersubs@1west.com, or our ISO-coded link",
-      docs: [
-        { doc: "Completed application — with the owner's SSN", when: "submit", file: "type", src: "Ria Khan 7/7 · Pankaj Pandey 9/10" },
-        { doc: "4 months of statements", when: "submit", file: "type", src: "Ria Khan 7/7" },
-      ],
-      notes: [
-        "A marketplace: one submission goes to 45–50 lenders at once — it goes here last.",
-        "Minimum time in business differs by file: 6 months, 1 year, 3 months. No state list in any file.",
-      ],
     },
   ],
 };

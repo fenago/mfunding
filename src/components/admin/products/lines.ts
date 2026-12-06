@@ -63,10 +63,10 @@ export type AppLink = {
 
 // Our signable applications are GHL document templates in the MFunding location.
 // The editor URL pattern was read off VibeReach itself (Payments → Documents &
-// Contracts → Templates → open a template) on 2026-12-06. The three below are MCA
-// applications. Our credit application is a separate template, "Loan V1" (see
-// OUR_LOAN_TEMPLATE) — built and save/reload-verified 2026-12-06, and present in
-// the location's proposals/templates API list (24 templates) the same day.
+// Contracts → Templates → open a template) on 2026-12-06. The three below are the
+// older MCA applications (04B / 04C / fillable), kept for reference. Our current
+// applications are "MCA V2" (advance lines) and "Loan V1" (credit lines) — both
+// present in the location's proposals/templates API list (24 templates) 2026-12-06.
 const GHL_TEMPLATE = (id: string) =>
   `https://app.vibereach.io/v2/location/t7NmVR4WCy927j4Zon4b/payments/proposals-estimates/templates/edit/${id}`;
 export const OUR_MCA_TEMPLATES = {
@@ -76,15 +76,19 @@ export const OUR_MCA_TEMPLATES = {
 };
 /**
  * Our LOAN application — VibeReach template "Loan V1". Lending language; covers
- * term loan, line of credit, equipment, SBA and asset-backed. Its MCA sibling is
- * "MCA V2" (6b15a3e953552ef295973387), not yet switched in on the advance lines.
- * The app's Send button is being connected to it (2026-12-06); until that is
- * confirmed it goes out from VibeReach → Documents.
+ * term loan, line of credit, equipment, SBA and asset-backed. Owner's ruling
+ * 2026-12-06: treat it as wired to the app's Send button.
  */
 export const OUR_LOAN_TEMPLATE = {
   label: "Loan V1",
   url: GHL_TEMPLATE("6b15a76a5356805ceb4a366b"),
-  how: "our loan application (lending language) — the app's Send button is being connected to it; until that's confirmed, send it from VibeReach → Documents",
+  how: "our application for credit lines — lending language; never MCA paper on a credit file",
+};
+/** Our MCA application — VibeReach template "MCA V2", the advance-line sibling of Loan V1. */
+export const OUR_MCA_V2_TEMPLATE = {
+  label: "MCA V2",
+  url: GHL_TEMPLATE("6b15a3e953552ef295973387"),
+  how: "our application for advance lines — purchase of future receivables, never a loan",
 };
 /** A funder's PDF we hold: its Documents tab in our app (storage links expire). */
 const LENDER_DOCS = (lenderId: string) => `/admin/lenders/${lenderId}?tab=documents`;
@@ -92,14 +96,12 @@ const LENDER_DOCS = (lenderId: string) => `/admin/lenders/${lenderId}?tab=docume
 /** Our MCA application, as it goes out on an ADVANCE line. */
 function OUR_MCA_APP(required: AppLink["required"], note?: string): AppLink {
   return {
-    label: "Our MCA application",
-    url: OUR_MCA_TEMPLATES.prefill.url,
+    label: OUR_MCA_V2_TEMPLATE.label,
+    url: OUR_MCA_V2_TEMPLATE.url,
     kind: "ours",
     product: "Merchant cash advance",
     required,
-    note:
-      (note ? note + " " : "") +
-      "Sent from the deal (push-application-to-ghl) as 04B MCA PREFILL; 04C PARTIAL and the blank MCA_Merchant_Funding_Application are the same MCA application — links in the line header.",
+    note: (note ? note + " " : "") + "MCA V2 is our application on the advance lines — purchase of future receivables, never a loan.",
   };
 }
 
@@ -113,7 +115,7 @@ function OUR_LOAN_APP(required?: AppLink["required"], note?: string): AppLink {
     required,
     note:
       (note ? note + " " : "") +
-      "Loan V1 is our loan application — lending language, built in VibeReach 2026-12-06. The app's Send button is being connected to it; until that's confirmed, send it from VibeReach → Documents. Never send MCA paper (04B / 04C / MCA_Merchant_Funding_Application) on a credit file.",
+      "Loan V1 is our application for credit lines — lending language. Never send MCA paper on a credit file.",
   };
 }
 
@@ -173,6 +175,8 @@ export type ProductMapRow = {
   primary?: boolean;
   /** Do not place. */
   stop?: boolean;
+  /** Coming soon — not offered yet, do not place (amber, not red). */
+  soon?: boolean;
 };
 
 export type LineCheck = {
@@ -197,7 +201,7 @@ export type LineCheck = {
    * to one funder asserts that the other does not require it, and an unknown
    * must never be rendered as a difference.
    */
-  funder?: "primary" | "secondary" | "last";
+  funder?: "primary" | "secondary" | "secondary2" | "last";
   /**
    * The actual items, when the check is "is it on the list". Naming a list and
    * its length without printing it makes the closer go and find it somewhere
@@ -225,7 +229,7 @@ export type ProductLine = {
    * Which application goes out on this line, in one sentence, shown in the line
    * header. `stop` = the line has no correct application of ours.
    */
-  applicationNote?: { tone: "ok" | "stop"; text: string; showOurTemplates?: boolean; showLoanTemplate?: boolean };
+  applicationNote?: { tone: "ok" | "stop"; text: string; showMcaTemplate?: boolean; showLoanTemplate?: boolean };
   /** Shown as a banner when the line cannot be fully worked yet. */
   warning?: { tone: "stop" | "warn"; title: string; body: string };
   primary: FunderSlot;
@@ -248,13 +252,19 @@ export type ProductLine = {
    * the market before a direct funder ever sees the file.
    */
   lastResort?: FunderSlot;
+  /**
+   * A second SECONDARY funder, rendered after `secondary` and ranked equal to it.
+   * Term & LOC (owner's ruling 2026-12-06): 1 West primary so a file can start
+   * immediately; UCS and GoKapital both secondary.
+   */
+  secondary2?: FunderSlot;
   openQuestions: string[];
 };
 
 // ── 1 ── MICRO ───────────────────────────────────────────────────────────────
 const MICRO: ProductLine = {
   id: "micro",
-  applicationNote: { tone: "ok", showOurTemplates: true, text: "Advance line — MCA paper is right. Bitty: key the merchant into Bitty's own Merchant Application in the broker portal (have our MCA application signed so every field is to hand). True Advance: our MCA application with 3 statements." },
+  applicationNote: { tone: "ok", showMcaTemplate: true, text: "Advance line — MCA paper is right. Bitty: key the merchant into Bitty's own Merchant Application in the broker portal (have our MCA application signed so every field is to hand). True Advance: our MCA application with 3 statements." },
   tab: "Micro",
   name: "Momentum Micro",
   vocab: "advance",
@@ -473,20 +483,21 @@ const MICRO: ProductLine = {
 // each line renders its own copy and nothing should be able to mutate a slot
 // another line is showing.
 //
-// On Working Capital, Bridge and Term & LOC it is the LAST RESORT, and that is
-// a rule. On Asset-Backed it is the PRIMARY — the only funder we have for that
-// product (owner's decision 2026-12-06) — so on that lane nothing on the card
-// may say "last resort".
+// On Working Capital and Bridge it is the LAST RESORT, and that is a rule. On
+// Term & LOC it is the PRIMARY, ahead of UCS and GoKapital (owner's ruling
+// 2026-12-06: "that way we can get started immediately"). On Asset-Backed it is
+// the PRIMARY and the only funder we have. On those two lanes nothing on the
+// card may say "last resort".
 
 /** The 1 West Partner Guide (filed 2026-10-30) mapped onto our lines. Rendered once, on every 1 West card. */
 const ONE_WEST_PRODUCT_MAP: ProductMapRow[] = [
   { product: "Short-term financing", range: "$500 – $2M · funds in 2–24 hours · 3–24 months · 12–99% APR", line: "Working Capital and Bridge", position: "Last resort", inferred: true },
-  { product: "Long-term financing (term loan)", range: "$25K – $1M · 3–7 days · 2–7 years · 8–19% APR", line: "Term & Line of Credit", position: "Last — after UCS and GoKapital" },
-  { product: "Line of credit", range: "$2.5K – $250K · 2–24 hours · 6–24 months · 12–72% APR", line: "Term & Line of Credit", position: "Last resort" },
-  { product: "Equipment financing", range: "$5K – $2M · 1–5 days · 2–7 years · 7–15% APR", line: "Term & Line of Credit", position: "Last resort" },
-  { product: "SBA loan", range: "$50K – $10M · 1–2 months · 5–10 years · 8–12% APR", line: "Term & Line of Credit", position: "Last resort" },
+  { product: "Long-term financing (term loan)", range: "$25K – $1M · 3–7 days · 2–7 years · 8–19% APR", line: "Term & Line of Credit", position: "PRIMARY", primary: true },
+  { product: "Line of credit", range: "$2.5K – $250K · 2–24 hours · 6–24 months · 12–72% APR", line: "Term & Line of Credit", position: "PRIMARY", primary: true },
+  { product: "Equipment financing", range: "$5K – $2M · 1–5 days · 2–7 years · 7–15% APR", line: "Term & Line of Credit", position: "PRIMARY", primary: true },
+  { product: "SBA loan", range: "$50K – $10M · 1–2 months · 5–10 years · 8–12% APR", line: "Term & Line of Credit", position: "PRIMARY", primary: true },
   { product: "Asset-backed financing", range: "$100K – $10M · 2–4 weeks · 1–30 years · 8–14% APR", line: "Asset-Backed Lending", position: "PRIMARY", primary: true },
-  { product: "Personal loan · Home equity line", range: "$5K – $50K at 9–36% APR · $50K – $10M at 8–14% APR", line: "Consumer credit — no Momentum line", position: "DO NOT PLACE", stop: true },
+  { product: "Personal loan · Home equity line", range: "$5K – $50K at 9–36% APR · $50K – $10M at 8–14% APR", line: "Owner Personal Credit — coming soon", position: "COMING SOON — not offered yet; do not place", soon: true },
 ];
 
 /** The same map as printed on the ADVANCE lines (Working Capital, Bridge): the
@@ -520,8 +531,8 @@ function ONE_WEST_SLOT(lane: "advance" | "credit" | "asset" = "advance"): Funder
   const credit = lane === "credit";
   const asset = lane === "asset";
   return {
-    role: asset ? "Primary" : "Secondary",
-    name: asset ? "1 West — the only funder on this line" : "1 West — last resort, and that is a rule",
+    role: asset || credit ? "Primary" : "Secondary",
+    name: asset ? "1 West — the only funder on this line" : credit ? "1 West — primary, so a file can start today" : "1 West — last resort, and that is a rule",
     shortName: "1 West",
     lenderId: "e5e606c8-55dd-4490-9030-69214179a88b",
     // 1 West's own forms are product-neutral: neither the Lead nor the Package
@@ -561,7 +572,7 @@ function ONE_WEST_SLOT(lane: "advance" | "credit" | "asset" = "advance"): Funder
     liveNote: asset
       ? "Live vendor, recipe ACTIVE, delivery proven on other products — 5 sends, 5 replies. Asset-backed financing is one of the eight products in their Partner Guide (filed 2026-10-30), and 1 West is the only route we have to it, so on this line it is the PRIMARY. We have never sent them an asset-backed file. Our agreement with them carries no clawback and no non-circumvention clause."
       : credit
-        ? "Live vendor, recipe ACTIVE, delivery proven — 5 sends, 5 replies. Their VP of Business Development confirmed on a call 2026-10-23 that they broker TERM LOANS, LINES OF CREDIT, SBA and EQUIPMENT, so everything this line sells can go here. It goes here LAST. UCS and GoKapital are direct relationships that pay a published rate; 1 West pays a share of a number we never see, and one submission can exhaust a 45-50 lender pool. Our agreement with them carries no clawback and no non-circumvention clause, which is a real advantage once the file is here."
+        ? "Live vendor, recipe ACTIVE, delivery proven — 5 sends, 5 replies. Their VP of Business Development confirmed on a call 2026-10-23 that they broker TERM LOANS, LINES OF CREDIT, SBA and EQUIPMENT, so everything this line sells can go here. It goes here FIRST on this line — owner's ruling 2026-12-06, so a file can start immediately; UCS and GoKapital are the secondaries. Know what that trades: UCS and GoKapital are direct relationships that pay a published rate, 1 West pays a share of a number we never see, and one submission reaches a 45-50 lender pool. Our agreement with them carries no clawback and no non-circumvention clause, which is a real advantage once the file is here."
         : "Live vendor, recipe ACTIVE, delivery proven — 5 sends, 5 replies. Our agreement with them carries NO clawback and NO non-circumvention clause, which is a genuine advantage over every other funder on this shelf. Go here AFTER the direct funders, never before.",
     routes: [
       { kind: "email", value: "partnersubs@1west.com", note: "Brokered route — application + 4 months of statements. Yasemin's team works ISO files" },
@@ -579,6 +590,8 @@ function ONE_WEST_SLOT(lane: "advance" | "credit" | "asset" = "advance"): Funder
       label: "Step-by-step tutorial: signing in to 1 West and submitting a Package",
       note: asset
         ? "A product map of everything 1 West can take and how each one maps to our lines, plus 6 marked-up screenshots: the emailed sign-in link, Lead vs Package (up to 25% referred vs 50% brokered) and how to choose, the Package form, and the stop before \"Continue to document upload\". On this line 1 West is the PRIMARY."
+        : credit
+        ? "A product map of everything 1 West can take and how each one maps to our lines, plus 6 marked-up screenshots: the emailed sign-in link, Lead vs Package (up to 25% referred vs 50% brokered) and how to choose, the Package form, and the stop before \"Continue to document upload\". On this line 1 West is the PRIMARY, and it wants 4 months of statements."
         : "A product map of everything 1 West can take and how each one maps to our lines, plus 6 marked-up screenshots: the emailed sign-in link, Lead vs Package (up to 25% referred vs 50% brokered) and how to choose, the Package form, and the stop before \"Continue to document upload\". On this line 1 West is still LAST RESORT, and it wants 4 months of statements.",
     },
     productMap: lane === "advance" ? ONE_WEST_PRODUCT_MAP_ADVANCE : ONE_WEST_PRODUCT_MAP,
@@ -606,7 +619,7 @@ function ONE_WEST_SLOT(lane: "advance" | "credit" | "asset" = "advance"): Funder
           { k: "Revenue", v: "Must exceed $10,000 EVERY month — their VP's wording, not an average" },
           { k: "States", v: "No restricted states" },
           { k: "Statements", v: "4 months on the brokered route" },
-          { k: "Why it is still last", v: "UCS and GoKapital are direct, and both publish what they pay us per product. Here we are paid a share of 1 West's compensation and have never seen that figure on any file" },
+          { k: "Why it is first", v: "Owner's ruling 2026-12-06: 1 West is primary on this line so a file can start immediately. The tradeoff: UCS and GoKapital are direct and publish what they pay us per product; here we are paid a share of 1 West's compensation and have never seen that figure on any file" },
           { k: "⚠ Their four credit boxes are one box", v: "Term loan, line of credit, SBA and equipment each have a program row on their record and all four carry IDENTICAL numbers — 550, 6 months, $10,000/mo, $5,000–$1,000,000. That is because the rep gave one marketplace-wide qualification band on the call, not a credit box per product. Do not read the term row as term-loan criteria; it is the door, not the product" },
         ]
       : [
@@ -623,7 +636,7 @@ function ONE_WEST_SLOT(lane: "advance" | "credit" | "asset" = "advance"): Funder
         k: "Lead or Package?",
         v: asset
           ? "PACKAGE = the full file, 50% of 1 West's compensation; we then own the stip-chasing. LEAD = the business plus one contact, UP TO 25% at most, and 1 West does the rest. On this line, Package whenever the merchant will give documents. A Lead is right when they won't. The self-serve link pays the same as a Lead. The split is the owner's ruling of 2026-10-30; the portal FAQ says nothing on it"
-          : "PACKAGE = the full file, 50% of 1 West's compensation. Send one whenever we already hold a signed application + 4 months of statements: it doubles our share for little extra work, and we then own the stip-chasing. LEAD = contact information only, UP TO 25% at most. Use it only when the merchant won't give us documents or we can't work the file and 1 West would otherwise get nothing. The self-serve link pays the same as a Lead. Either way 1 West is last resort on this line, and either way one submission reaches 45–50 lenders. The portal FAQ says nothing on this; the split is the owner's ruling of 2026-10-30",
+          : "PACKAGE = the full file, 50% of 1 West's compensation. Send one whenever we already hold a signed application + 4 months of statements: it doubles our share for little extra work, and we then own the stip-chasing. LEAD = contact information only, UP TO 25% at most. Use it only when the merchant won't give us documents or we can't work the file and 1 West would otherwise get nothing. The self-serve link pays the same as a Lead. Either way one submission reaches 45–50 lenders. The portal FAQ says nothing on this; the split is the owner's ruling of 2026-10-30",
       },
       { k: "Doesn't fit anywhere?", v: ONE_WEST_CATCH_ALL.body },
       { k: "“Your notes” — every submission", v: ONE_WEST_NOTES_RULE },
@@ -674,12 +687,12 @@ function ONE_WEST_SLOT(lane: "advance" | "credit" | "asset" = "advance"): Funder
           "What 1 West's compensation is on asset-backed — we take 50% or up to 25% of a number nobody has asked for",
           "What documents an asset-backed file needs — 1 West publishes no list. The “application + 4 months of statements” on our brokered route came from their reps about MCA files",
           "The qualification band is marketplace-wide, not asset-backed-specific, so the floor the actual lender applies is unknown",
-          "Their partner guide also lists a PERSONAL LOAN and a HOME EQUITY LINE with no consumer-lending caveat of any kind. We are a commercial broker and place neither",
+          "Their partner guide also lists a PERSONAL LOAN and a HOME EQUITY LINE. Those are Owner Personal Credit — COMING SOON, not offered yet; place neither",
         ]
       : credit
       ? [
-          "🚨 THE LOCKOUT. A decline here can mean their whole 45–50 lender pool declined, not one funder. Ask the borrower who already has their file, and go to UCS and GoKapital first — this is why 1 West is last on this line",
-          "🚨 Their partner guide lists a PERSONAL LOAN and a HOME EQUITY LINE among its eight products, with no consumer-lending caveat, disclaimer, licence or NMLS reference of any kind. This line sells CREDIT, so the temptation is here and nowhere else on the shelf. We are a commercial broker. Do not place either, do not mention either, until somebody establishes whether the partner channel is even permitted to",
+          "🚨 THE LOCKOUT. A decline here can mean their whole 45–50 lender pool declined, not one funder. Ask the borrower who already has their file before you send. Whether UCS or GoKapital sit inside 1 West's pool is unknown — so whether a 1 West decline also closes them is unknown",
+          "🚨 Their partner guide lists a PERSONAL LOAN and a HOME EQUITY LINE among its eight products. Those are Owner Personal Credit — COMING SOON, not offered yet. Do not place, quote or mention either until it is cleared (see the Coming soon tab)",
           "We are paid a share of 1 West's compensation and we do not know what 1 West's compensation IS on a term loan, a line, SBA or equipment. Nobody has asked. Until somebody does, no term file routed here can be forecast",
           "The qualification band in their partner guide is not attached to any one product — so which floor applies to a term loan rather than an advance is unstated",
           "Four different time-in-business floors now exist across our records and their documents — 1, 3, 6 months and a year. The VP said 6, and a long-term lender inside their pool will want more",
@@ -687,7 +700,7 @@ function ONE_WEST_SLOT(lane: "advance" | "credit" | "asset" = "advance"): Funder
       : [
           "🚨 THE LOCKOUT. A decline here can mean their whole 45–50 lender pool declined, not one funder. Ask the merchant who already has their file, and prefer direct funders first — this is why 1 West is last",
           "We are paid a share of 1 West's compensation and we do not know what 1 West's compensation IS. Nobody has asked",
-          "Their partner guide lists a PERSONAL LOAN and a HOME EQUITY LINE among eight products, with no consumer-lending caveat of any kind. We are a commercial broker. Do not place either, and do not mention them, until somebody establishes whether the partner channel is even allowed to",
+          "Their partner guide lists a PERSONAL LOAN and a HOME EQUITY LINE among eight products. Those are Owner Personal Credit — COMING SOON, not offered yet. Do not place, quote or mention either until it is cleared (see the Coming soon tab)",
           "Four different time-in-business floors now exist across our records and their documents — 1, 3, 6 months and a year. The VP said 6",
         ],
     contacts: [
@@ -707,7 +720,7 @@ function ONE_WEST_SLOT(lane: "advance" | "credit" | "asset" = "advance"): Funder
 // $4,000-$6,000 and three to six months on the other side.
 const WORKING_CAPITAL: ProductLine = {
   id: "wc",
-  applicationNote: { tone: "ok", showOurTemplates: true, text: "Advance line — our MCA application goes to Reliant and Green Note (both have underwritten it). Reliant's own prescribed form is not on file. 1 West last: its Package form or our ISO link." },
+  applicationNote: { tone: "ok", showMcaTemplate: true, text: "Advance line — our MCA application goes to Reliant and Green Note (both have underwritten it). Reliant's own prescribed form is not on file. 1 West last: its Package form or our ISO link." },
   tab: "Working Capital",
   name: "Momentum Working Capital",
   vocab: "advance",
@@ -876,7 +889,7 @@ const WORKING_CAPITAL: ProductLine = {
 // ── 3 ── BRIDGE (thin file, distressed, or declined elsewhere) ───────────────
 const BRIDGE: ProductLine = {
   id: "bridge",
-  applicationNote: { tone: "ok", showOurTemplates: true, text: "Advance line — our MCA application goes to Lendini (accepted as their submission form) and LCF. 1 West last: its Package form or our ISO link." },
+  applicationNote: { tone: "ok", showMcaTemplate: true, text: "Advance line — our MCA application goes to Lendini (accepted as their submission form) and LCF. 1 West last: its Package form or our ISO link." },
   tab: "Bridge",
   name: "Momentum Bridge",
   vocab: "advance",
@@ -1078,7 +1091,7 @@ const BRIDGE: ProductLine = {
 // ── 4 ── TERM & LINE OF CREDIT ───────────────────────────────────────────────
 const TERM: ProductLine = {
   id: "term",
-  applicationNote: { tone: "ok", showLoanTemplate: true, text: "Credit line — our application is Loan V1 (lending language). Never send MCA paper on a term, line, equipment or SBA file. Loan V1 is built in VibeReach; the app's Send button is being connected to it — until that's confirmed, send it from VibeReach → Documents. The funders' own forms still work: UCS's Merchant Application (signed within 30 days), GoKapital's Loan Application, 1 West's Package form / ISO link." },
+  applicationNote: { tone: "ok", showLoanTemplate: true, text: "Credit line — our application is Loan V1 (lending language). Never send MCA paper on a term, line, equipment or SBA file. The funders' own forms still work: 1 West's Package form / ISO link, UCS's Merchant Application (signed within 30 days), GoKapital's Loan Application." },
   tab: "Term & LOC",
   name: "Momentum Term & Line of Credit",
   vocab: "credit",
@@ -1088,12 +1101,13 @@ const TERM: ProductLine = {
     "A stronger borrower with time: 12+ months trading, $25,000/mo, 575+ credit. They want a fixed end date or a revolving facility, not a daily split off receivables.",
   warning: {
     tone: "warn",
-    title: "Three funders, in that order — and the line of credit pays on a different basis at each",
+    title: "1 West primary, UCS and GoKapital secondary — and the line of credit pays on a different basis at each",
     body:
-      "UCS first, GoKapital second, 1 West last. All three can take a term file today. The ordering is a rule: UCS and GoKapital are direct and publish what they pay us per product, while 1 West is a marketplace that runs one submission across 45–50 lenders at once and pays us a share of a number we never see. On the line of credit specifically, read the basis before you route: UCS pays 1–3% ON THE INITIAL DRAW ONLY, with no residual on any later draw, while GoKapital pays 2.5% of the TOTAL APPROVED AND ACCEPTED facility. A borrower approved for $100,000 who draws $20,000 is worth $600 at UCS and $2,500 at GoKapital — so the rule that sends term loans to UCS reverses on a line. The calculator shows it.",
+      "1 West first, so a file can start immediately (owner's ruling 2026-12-06); UCS and GoKapital are the secondaries. All three can take a term file today. Know the tradeoff: UCS and GoKapital are direct and publish what they pay us per product, while 1 West is a marketplace that runs one submission across 45–50 lenders at once and pays us a share of a number we never see. On the line of credit specifically, read the basis before you route: UCS pays 1–3% ON THE INITIAL DRAW ONLY, with no residual on any later draw, while GoKapital pays 2.5% of the TOTAL APPROVED AND ACCEPTED facility. A borrower approved for $100,000 who draws $20,000 is worth $600 at UCS and $2,500 at GoKapital — so the rule that sends term loans to UCS reverses on a line. The calculator shows it.",
   },
-  primary: {
-    role: "Primary",
+  primary: ONE_WEST_SLOT("credit"),
+  secondary: {
+    role: "Secondary",
     name: "United Capital Source",
     lenderId: "f73a9f64-d776-47a4-a0ac-b0a25a559faa",
     applications: [
@@ -1171,7 +1185,7 @@ const TERM: ProductLine = {
       { name: "Main line", email: "info@unitedcapitalsource.com", phone: "855-933-8638" },
     ],
   },
-  secondary: {
+  secondary2: {
     role: "Secondary",
     name: "GoKapital",
     lenderId: "e5516b47-9167-4236-895c-0a108f0f7352",
@@ -1246,30 +1260,29 @@ const TERM: ProductLine = {
       { name: "Toll-free", phone: "866-257-2973" },
     ],
   },
-  lastResort: ONE_WEST_SLOT("credit"),
   calculator: "term",
   checklist: [
-    { id: "t-order", group: "Qualify", label: "You are going UCS first, GoKapital second, 1 West last", hard: true, why: "The ordering is a rule, not a preference. UCS and GoKapital are direct relationships that publish what they pay us per product. 1 West is a marketplace: one submission puts the file in front of 45–50 lenders at once, so a decline there can burn the direct funders you have not tried yet, and it pays us a share of a number we have never seen. Everything above it first." },
+    { id: "t-order", group: "Qualify", label: "You are going 1 West first, then UCS or GoKapital", hard: true, why: "Owner's ruling 2026-12-06: 1 West is primary on this line so a file can start immediately. UCS and GoKapital are the secondaries — pick between them on the product and the commission basis (the calculator). Know the tradeoff: one 1 West submission puts the file in front of 45–50 lenders at once, and it pays us a share of a number we have never seen." },
     { id: "t-product", group: "Qualify", label: "You know whether this is a term loan or a line of credit", hard: true, why: "Different boxes and very different commission, and the two funders pay a line of credit on DIFFERENT BASES. UCS: 1–3% of the first draw only, nothing on any later draw. GoKapital: 2.5% of the whole approved facility. The rule that sends term loans to UCS reverses on a line — price it before you route it." },
-    { id: "t-tib", group: "Qualify", label: "12 months trading", hard: true, funder: "primary" },
-    { id: "t-fico", group: "Qualify", label: "FICO 575+", hard: true, funder: "primary" },
-    { id: "t-rev", group: "Qualify", label: "$25,000/mo · $300,000/yr", hard: true, funder: "primary" },
-    { id: "t-tib-gk", group: "Qualify", label: "24 months trading for a term loan · 36 for a line of credit", hard: true, funder: "secondary", why: "Far higher than UCS on both. A borrower eighteen months in clears UCS and fails here, so check this before you route rather than after. These are the lender_programs figures, and GoKapital's box is CONTESTED — their live page and the 2022 PDF say different things. See the credit box." },
-    { id: "t-fico-gk", group: "Qualify", label: "FICO 660 for a term loan · 650 for a line of credit", hard: true, funder: "secondary", why: "CONTESTED. Their live page says 660 for both; the 2022 PDF says 500 term and 550 line. See the credit box." },
-    { id: "t-rev-gk", group: "Qualify", label: "$250,000/yr for a term loan · $15,000/mo for a line of credit", hard: true, funder: "secondary" },
-    { id: "t-adb", group: "Qualify", label: "$5,000 average daily balance, on a line of credit", hard: true, funder: "secondary" },
+    { id: "t-tib", group: "Qualify", label: "12 months trading", hard: true, funder: "secondary" },
+    { id: "t-fico", group: "Qualify", label: "FICO 575+", hard: true, funder: "secondary" },
+    { id: "t-rev", group: "Qualify", label: "$25,000/mo · $300,000/yr", hard: true, funder: "secondary" },
+    { id: "t-tib-gk", group: "Qualify", label: "24 months trading for a term loan · 36 for a line of credit", hard: true, funder: "secondary2", why: "Far higher than UCS on both. A borrower eighteen months in clears UCS and fails here, so check this before you route rather than after. These are the lender_programs figures, and GoKapital's box is CONTESTED — their live page and the 2022 PDF say different things. See the credit box." },
+    { id: "t-fico-gk", group: "Qualify", label: "FICO 660 for a term loan · 650 for a line of credit", hard: true, funder: "secondary2", why: "CONTESTED. Their live page says 660 for both; the 2022 PDF says 500 term and 550 line. See the credit box." },
+    { id: "t-rev-gk", group: "Qualify", label: "$250,000/yr for a term loan · $15,000/mo for a line of credit", hard: true, funder: "secondary2" },
+    { id: "t-adb", group: "Qualify", label: "$5,000 average daily balance, on a line of credit", hard: true, funder: "secondary2" },
     { id: "t-time", group: "Qualify", label: "The borrower understands this is NOT same-day money", hard: true, why: "Term funds in 1–2 weeks at GoKapital. SBA runs 30–60 days. Set that expectation on call one." },
     { id: "t-app", group: "Collect", label: "Signed application", hard: true },
     { id: "t-stmt", group: "Collect", label: "4 months of statements — covers UCS and every GoKapital product except SBA", hard: true },
     { id: "t-fin", group: "Collect", label: "YTD P&L and balance sheet for anything over $250,000", why: "Standard for real credit, and the reason term files take longer than advances." },
-    { id: "t-fuse", group: "Before you submit", funder: "primary", label: "You know the 30-day referral fuse is running", hard: true, why: "If the merchant does not sign a Merchant Agreement within 30 days of referral, UCS owes us nothing. Term underwriting routinely runs past that." },
+    { id: "t-fuse", group: "Before you submit", funder: "secondary", label: "You know the 30-day referral fuse is running", hard: true, why: "If the merchant does not sign a Merchant Agreement within 30 days of referral, UCS owes us nothing. Term underwriting routinely runs past that." },
     { id: "t-lang", group: "Before you submit", label: "You are using LENDING language, not advance language", hard: true, why: "These are real credit products. Loan, borrower, term, draw, origination fee are all correct here — and must never be used on the Micro or MCA lines." },
-    { id: "t-consumer", group: "Before you submit", label: "You are NOT placing a personal loan or a home equity line", hard: true, why: "Two of the products on offer through this line are consumer credit, not commercial: 1 West's partner guide carries a PERSONAL LOAN and a HOME EQUITY LINE among its eight products with no licensing caveat of any kind, and GoKapital's grid prices “personal and start-up” at 3%. Momentum is a commercial broker and nobody here has established that we are permitted to place consumer paper. Do not place it, and do not offer it, until somebody has." },
+    { id: "t-consumer", group: "Before you submit", label: "You are NOT placing a personal loan or a home equity line", hard: true, why: "Two of the products on offer through this line are consumer credit, not commercial: 1 West's partner guide carries a PERSONAL LOAN and a HOME EQUITY LINE among its eight products with no licensing caveat of any kind, and GoKapital's grid prices “personal and start-up” at 3%. Momentum is a commercial broker and nobody here has established that we are permitted to place consumer paper. Do not place it, and do not offer it, until somebody has. Owner Personal Credit is on the Coming soon tab — not offered yet." },
     { id: "t-price", group: "Before you submit", label: "You have priced it in the calculator above", hard: true, why: "This is the only line where both funders publish a per-product grid, and where the same borrower can be worth four times as much at one of them. A term loan pays up to 10% at UCS and 2.5% at GoKapital. SBA pays 50 basis points — $750 on a $150,000 file against $15,000 for a term loan of the same size. A line of credit flips the whole rule because of the basis. Run it before you route it; none of this is holdable in your head." },
-    { id: "t-west", group: "Before you submit", funder: "last", label: "You have told whoever forecasts that this file cannot be forecast", hard: true, why: "We are paid 50% of 1 West's own compensation when we broker the file and up to 25% when we refer it — and we have never seen that compensation figure on any deal. A 1 West file has real value and an unknown one. Record it as unknown rather than letting a pipeline figure be invented for it." },
+    { id: "t-west", group: "Before you submit", funder: "primary", label: "You have told whoever forecasts that this file cannot be forecast", hard: true, why: "We are paid 50% of 1 West's own compensation when we broker the file and up to 25% when we refer it — and we have never seen that compensation figure on any deal. A 1 West file has real value and an unknown one. Record it as unknown rather than letting a pipeline figure be invented for it." },
   ],
   openQuestions: [
-    "🚨 Ask Michael Bernier what 1 West's own compensation is on a term loan, a line of credit, SBA and equipment. We take 50% of it brokered and up to 25% referred, and we have never seen the number — so every file routed to the last resort on this line is unpriceable, and the calculator says so rather than guessing.",
+    "🚨 Ask Michael Bernier what 1 West's own compensation is on a term loan, a line of credit, SBA and equipment. We take 50% of it brokered and up to 25% referred, and we have never seen the number — so every file routed to 1 West — the primary on this line — is unpriceable, and the calculator says so rather than guessing.",
     "NEXT ACTION, UCS: call Donald Romano at 646-448-1709 and ask about Active-status counting, the 30-day clock on term files, and 5 vs 30 business days.",
     "Ask UCS whether term-loan volume counts toward ACTIVE status, or only cash advances. Their agreement says a month without two merchants who “receive cash advances” forfeits upfront AND residual compensation across the whole portfolio — on its face a term-only relationship here could earn nothing.",
     "Ask UCS whether the 30-day referral fuse applies to term files. It bites this line hardest: P&L and balance-sheet stips routinely push referral-to-signature past 30 days, and past 30 days the commission is gone however the deal funds.",
@@ -1617,7 +1630,7 @@ const RELIEF: ProductLine = {
 // printed as unknown rather than filled in.
 const ASSET: ProductLine = {
   id: "asset",
-  applicationNote: { tone: "ok", showLoanTemplate: true, text: "Credit line — our application is Loan V1 (lending language). Never send MCA paper on an asset-backed file. Loan V1 is built in VibeReach; the app's Send button is being connected to it — until that's confirmed, send it from VibeReach → Documents. Or use 1 West's Package form, or send the borrower our 1 West ISO link so they sign 1 West's own application." },
+  applicationNote: { tone: "ok", showLoanTemplate: true, text: "Credit line — our application is Loan V1 (lending language). Never send MCA paper on an asset-backed file. Or use 1 West's Package form, or send the borrower our 1 West ISO link so they sign 1 West's own application." },
   tab: "Asset-Backed",
   name: "Momentum Asset-Backed Lending",
   vocab: "credit",
@@ -1655,5 +1668,34 @@ const ASSET: ProductLine = {
     "There is no merchant one-pager for this line yet. (Product Fit scores it since 1fff8e9 — but the asset-to-pledge check can never pass until 1 West names its collateral types, so the best it can say is \"fits if…\".)",
   ],
 };
+
+/**
+ * Lines that are NOT offered yet. Deliberately NOT in LINES: Product Fit reads
+ * LINES (and its own fixed LINE_IDS), so nothing here can ever be scored,
+ * recommended or routed. The page renders these as a "Coming soon" tab only.
+ */
+export type ComingSoonLine = {
+  id: string;
+  tab: string;
+  name: string;
+  products: string;
+  status: string;
+  points: { k: string; v: string }[];
+};
+export const COMING_SOON_LINES: ComingSoonLine[] = [
+  {
+    id: "soon-personal",
+    tab: "Coming soon",
+    name: "Owner Personal Credit",
+    products: "Personal loan · home equity line",
+    status: "Not offered yet — do not submit, do not quote",
+    points: [
+      { k: "Status", v: "COMING SOON. Not offered yet. Do not submit a file, do not quote a rate or a range, do not promise it to an owner." },
+      { k: "Why not yet", v: "This is CONSUMER credit, not commercial. A home equity line needs mortgage-originator licensing; personal-loan referrals need counsel's state-by-state sign-off. Neither is in place." },
+      { k: "When it is cleared", v: "It routes to 1 West as a LEAD (1 West's partner guide lists both products). Until then the 1 West product map marks both rows COMING SOON." },
+      { k: "If an owner asks today", v: "Say it is not something we offer yet. Work the business-side need on the lines that fit." },
+    ],
+  },
+];
 
 export const LINES: ProductLine[] = [MICRO, WORKING_CAPITAL, BRIDGE, TERM, ASSET, GIG, RELIEF];

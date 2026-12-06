@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Term & Line of Credit calculator — UCS, GoKapital, and 1 West last
+// Term & Line of Credit calculator — 1 West (primary), UCS and GoKapital (secondary)
 //
 // This line is unlike every other calculator in this book. On Bitty and
 // Lendini we choose a margin. On Working Capital the funder prices the deal
@@ -20,8 +20,8 @@
 //  3. Selling SBA for the commission. 50 basis points at UCS. It is a
 //     relationship product, and the tool says so out loud.
 //
-// 1 West is the last resort here by the owner's rule, exactly as on the other
-// lines, and it is the one funder whose file CANNOT be priced: we are paid a
+// 1 West is the PRIMARY here by the owner's ruling of 2026-12-06 (so a file can
+// start immediately), unlike the advance lines where it is last resort, and it is the one funder whose file CANNOT be priced: we are paid a
 // share of 1 West's own compensation and we have never seen that number. The
 // panel refuses to print a figure rather than borrowing one. An empty read
 // must never render as a zero.
@@ -133,7 +133,7 @@ const PRODUCTS: Product[] = [
 const FUNDER_LABEL: Record<FunderId, string> = {
   ucs: "United Capital Source",
   gk: "GoKapital",
-  onewest: "1 West — last resort",
+  onewest: "1 West — primary",
 };
 
 const money = (n: number) =>
@@ -298,7 +298,7 @@ export function TermLocCalc() {
         <div className="fp-field">
           <label htmlFor="tlc-who">1 · Funder</label>
           <select id="tlc-who" value={who} onChange={(e) => pickFunder(e.target.value as FunderId)}>
-            {(["ucs", "gk", "onewest"] as FunderId[]).map((f) => (
+            {(["onewest", "ucs", "gk"] as FunderId[]).map((f) => (
               <option key={f} value={f}>
                 {FUNDER_LABEL[f]}
               </option>
@@ -459,11 +459,11 @@ export function TermLocCalc() {
               </div>
             </div>
             <div className="fp-ocell">
-              <div className="fp-ok2">Why it is last</div>
+              <div className="fp-ok2">Know the tradeoff</div>
               <div className="fp-ov">45–50</div>
               <div className="fp-on">
-                partner lenders see the file at once. A decline here can mean the whole pool declined, which
-                burns the direct funders above. Five sends, five declines, zero funded
+                partner lenders see the file at once. A decline here can mean the whole pool declined. Ask
+                who already has the file before you send. Five sends, five declines, zero funded
               </div>
             </div>
             <div className="fp-ocell">
