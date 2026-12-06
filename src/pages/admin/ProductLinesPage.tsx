@@ -72,24 +72,7 @@ function Slot({
         </div>
       </button>
 
-      {/* Every link a closer needs, outside the collapse: where to log in, what
-          to send the merchant, where the file goes. One click from the scan. */}
-      <div className="fp-qlinks">
-        {slot.portal.map((p) => (
-          <a key={p.url} className="fp-qlink login" href={p.url} target="_blank" rel="noreferrer" title={p.note}>
-            🔑 {p.label}{p.unverified ? " (unverified)" : ""}
-          </a>
-        ))}
-        {slot.routes.map((r, i) =>
-          r.kind === "email" ? (
-            <a key={r.value} className="fp-qlink mail" href={`mailto:${r.value}`} title={r.note}>✉ {r.value}</a>
-          ) : r.kind === "selfserve" && r.value.startsWith("http") ? (
-            <a key={r.value} className="fp-qlink send" href={r.value} target="_blank" rel="noreferrer" title={r.note}>
-              🔗 {i === slot.routes.findIndex((x) => x.kind === "selfserve") ? "Merchant link — send this" : "Co-branded page"}
-            </a>
-          ) : null,
-        )}
-      </div>
+      <QuickLinks slot={slot} />
 
       {/* The tutorial sits outside the collapse: a closer looking for "how do I
           submit to this funder" must find it without opening the card. */}
@@ -273,6 +256,33 @@ function useSections(lineId: string, hasCalc: boolean) {
   return { open, toggle, setAll };
 }
 
+/** Every link a closer needs for one funder — where to log in, what to send the
+ *  merchant, where the file goes. Rendered outside every collapse. */
+function QuickLinks({ slot, label }: { slot: FunderSlot; label?: string }) {
+  return (
+      <div className="fp-qlinks">
+          {label ? <span className="fp-qlabel">{label}</span> : null}
+          {label && slot.tutorial ? (
+            <a className="fp-qlink login" href={slot.tutorial.url} target="_blank" rel="noreferrer">▶ Step-by-step tutorial</a>
+          ) : null}
+          {slot.portal.filter((p) => !slot.routes.some((r) => r.value === p.url)).map((p) => (
+            <a key={p.url} className="fp-qlink login" href={p.url} target="_blank" rel="noreferrer" title={p.note}>
+              🔑 Broker login · {p.label}{p.unverified ? " (unverified)" : ""}
+            </a>
+          ))}
+          {slot.routes.map((r, i) =>
+            r.kind === "email" ? (
+              <a key={r.value} className="fp-qlink mail" href={`mailto:${r.value}`} title={r.note}>✉ {r.value}</a>
+            ) : r.kind === "selfserve" && r.value.startsWith("http") ? (
+              <a key={r.value} className="fp-qlink send" href={r.value} target="_blank" rel="noreferrer" title={r.note}>
+                🔗 {i === slot.routes.findIndex((x) => x.kind === "selfserve") ? "Partner application link · send to merchant" : "Co-branded partner page"}
+              </a>
+            ) : null,
+          )}
+        </div>
+  );
+}
+
 function LineView({ line, creds }: { line: ProductLine; creds: CredState }) {
   const { open, toggle, setAll } = useSections(line.id, Boolean(line.calculator));
   // RLS hands an unauthorised reader an empty list rather than an error, so a
@@ -339,6 +349,11 @@ function LineView({ line, creds }: { line: ProductLine; creds: CredState }) {
             </span>
             <span className="fp-idchip">{line.primary.name}</span>
             {line.secondary ? <span className="fp-idchip">{line.secondary.name}</span> : null}
+          </div>
+          <div className="fp-headlinks">
+            {[line.primary, line.secondary, line.lastResort].filter((x): x is FunderSlot => !!x).map((f) => (
+              <QuickLinks key={f.lenderId} slot={f} label={f.shortName ?? f.name} />
+            ))}
           </div>
         </div>
         <PosterHandout lineId={line.id} lineName={line.name} />
@@ -565,9 +580,12 @@ const EXTRA_CSS = `
 .fcs .fp-phint{font-size:11.5px;color:var(--ink-faint)}
 .fcs .fp-perr{font-size:11.5px;font-weight:700;color:var(--d)}
 .fcs .fp-link{color:var(--accent-ink);text-decoration:none;border-bottom:1px solid color-mix(in srgb,var(--accent) 40%,transparent)}
+.fcs .fp-headlinks{margin-top:8px}.fcs .fp-headlinks .fp-qlinks{margin-top:6px;align-items:center}
+.fcs .fp-qlabel{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-soft);margin-right:2px}
 .fcs .fp-qlinks{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 0}
 .fcs .fp-qlink{font-size:12.5px;font-weight:600;padding:4px 10px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--ink);text-decoration:none;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fcs .fp-qlink:hover{border-color:var(--accent);color:var(--accent-ink)}
+.fcs .fp-qlink.send{border-color:color-mix(in srgb,#2f9e44 45%,var(--line));color:#1f7a33}
 .fcs .fp-qlink.login{border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
 .fcs .fp-tutorial{display:flex;gap:12px;align-items:flex-start;margin:12px 0;padding:12px 14px;border:2px solid var(--accent);border-radius:12px;background:color-mix(in srgb,var(--accent) 8%,var(--panel));color:var(--ink);text-decoration:none}
 .fcs .fp-tutorial:hover{background:color-mix(in srgb,var(--accent) 15%,var(--panel))}
