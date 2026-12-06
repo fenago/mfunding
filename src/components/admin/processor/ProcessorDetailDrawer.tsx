@@ -41,6 +41,7 @@ import SchedulePicker from "./SchedulePicker";
 import GateTracker from "./GateTracker";
 import QuickAppModal from "./QuickAppModal";
 import MerchantLinksMenu from "../MerchantLinksMenu";
+import RequestBankStatements from "../RequestBankStatements";
 import {
   appComplete,
   hasReachedApplicationSent,
@@ -883,6 +884,20 @@ export default function ProcessorDetailDrawer({
                     Application done — now get the bank statements in (chase below).
                   </p>
                 )}
+              </section>
+
+              {/* Request bank statements — Plaid first, then upload, then email.
+                  Copy the text/email or send the email without leaving the drawer. */}
+              <section>
+                <RequestBankStatements
+                  dealId={dealId}
+                  customerId={(deal.customer_id as string | null) ?? null}
+                  merchantFirstName={(customer.first_name as string | null) ?? null}
+                  merchantEmail={(customer.email as string | null) ?? null}
+                  businessName={(customer.business_name as string | null) ?? null}
+                  doNotContact={(customer.do_not_contact as boolean | null) ?? null}
+                  doNotContactReason={(customer.do_not_contact_reason as string | null) ?? null}
+                />
               </section>
 
               {/* Schedule actions */}

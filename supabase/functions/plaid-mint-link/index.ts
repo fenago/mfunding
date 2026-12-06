@@ -8,8 +8,9 @@
 // resolvePlaidCaller) — it is NEVER readable over the API and grants nothing but the
 // ability to start a Plaid connection for that one merchant.
 //
-// verify_jwt = true at the gateway PLUS an in-code staff role check (a service-role
-// bearer is not a session and is rejected — house rule).
+// verify_jwt = true at the gateway PLUS an in-code role check (a service-role
+// bearer is not a session and is rejected — house rule): ops staff, a processor,
+// or the closer who owns the deal/customer.
 //
 // POST body: { dealId } | { customerId }
 // Returns:   { ok, url, token, expires_at }
@@ -40,10 +41,33 @@ Deno.serve(async (req) => {
   const caller = userData?.user;
   if (userErr || !caller) return json({ error: "Invalid session" }, 401);
   const { data: staff } = await db.rpc("is_ops_staff", { uid: caller.id });
-  if (staff !== true) return json({ error: "Forbidden — staff only" }, 403);
 
   let body: { dealId?: string; customerId?: string };
   try { body = await req.json(); } catch { return json({ error: "invalid JSON" }, 400); }
+
+  // Closers (setters + processors are role=closer) may mint the link ONLY for a
+  // merchant they are already allowed to email — the SAME gate send-merchant-email
+  // applies: a processor works the whole board; any other closer must own the deal
+  // (or, for a customerId-only call, the customer). Before 2026-12-06 this was
+  // is_ops_staff only, which 403'd every setter/processor surface that shows the
+  // button (SetterConnectBank, the processor drawer). The money wall is untouched:
+  // the response is a URL the caller texts to the merchant, nothing more.
+  if (staff !== true) {
+    const { data: isCloser } = await db.rpc("is_closer", { uid: caller.id });
+    if (isCloser !== true) return json({ error: "Forbidden — staff only" }, 403);
+    const { data: proc } = await db.rpc("is_processor", { uid: caller.id });
+    if (proc !== true) {
+      let owns = false;
+      if (body.dealId) {
+        const { data } = await db.rpc("closer_owns_deal", { uid: caller.id, d_id: body.dealId });
+        owns = data === true;
+      } else if (body.customerId) {
+        const { data } = await db.rpc("closer_owns_customer", { uid: caller.id, cust_id: body.customerId });
+        owns = data === true;
+      }
+      if (!owns) return json({ error: "Forbidden — this merchant isn't assigned to you" }, 403);
+    }
+  }
 
   let customerId = body.customerId ?? null;
   let dealId = body.dealId ?? null;

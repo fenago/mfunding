@@ -41,6 +41,7 @@ import PipelineFlow from "../../../components/shared/PipelineFlow";
 import QualificationPanel from "../../../components/admin/QualificationPanel";
 import DealDocRequests from "../../../components/admin/DealDocRequests";
 import DealBankPanel from "../../../components/admin/DealBankPanel";
+import RequestBankStatements from "../../../components/admin/RequestBankStatements";
 import SendForSignature from "../../../components/admin/SendForSignature";
 import RenewalProjectionEditor from "../../../components/admin/RenewalProjectionEditor";
 import DealAssistant from "../../../components/admin/DealAssistant";
@@ -1183,6 +1184,16 @@ export default function DealDetailPage() {
         <div className="space-y-6">
           {/* Bank connection (Plaid) — the 60-second path to verified revenue */}
           <DealBankPanel dealId={deal.id} customerId={deal.customer_id} />
+
+          {/* Ask for statements — copy a ready-to-send text/email (Plaid first). */}
+          <RequestBankStatements
+            dealId={deal.id}
+            customerId={deal.customer_id}
+            merchantFirstName={deal.customer?.first_name}
+            merchantEmail={deal.customer?.email}
+            businessName={deal.customer?.business_name}
+            doNotContact={deal.customer?.do_not_contact}
+          />
 
           {/* Request documents from the merchant (also how funder stips reach them) */}
           <DealDocRequests dealId={deal.id} customerId={deal.customer_id} />

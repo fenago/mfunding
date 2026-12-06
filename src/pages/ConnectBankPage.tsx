@@ -220,8 +220,9 @@ export default function ConnectBankPage() {
             <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
               {token ? (
                 <>
-                  Pick <strong>any one</strong> of the three ways below. The funders review your
-                  statements — that is what decides your offer.
+                  <strong>Connecting your bank is the fastest way</strong> (about 60 seconds). You
+                  can also upload or email them below. The funders review your statements — that
+                  is what decides your offer.
                 </>
               ) : (
                 <>
@@ -261,7 +262,7 @@ export default function ConnectBankPage() {
             <section className="rounded-2xl border-2 border-ocean-blue/40 dark:border-ocean-blue/50 bg-white dark:bg-gray-900 p-6 sm:p-7 shadow-xl">
               <div className="flex items-center gap-2 mb-4">
                 <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-ocean-blue text-white">
-                  Fastest
+                  Recommended · Fastest
                 </span>
                 <span className="text-[11px] font-semibold text-gray-500 dark:text-gray-400">
                   about 60 seconds
@@ -332,14 +333,19 @@ export default function ConnectBankPage() {
             </section>
           )}
 
-          {/* ══ LANE 2 — Upload. A real option, same weight as lane 1. ══ */}
+          {/* ══ LANE 2 — Upload. A real option, but secondary: Plaid first (owner). ══ */}
           {token && (
-            <section className="rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-6 sm:p-7 shadow-lg">
+            <p className="pt-2 text-center text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+              Can't connect? Other ways to send them
+            </p>
+          )}
+          {token && (
+            <section className="rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-6 sm:p-7 shadow-sm">
               <div className="w-12 h-12 rounded-xl bg-mint-green/10 dark:bg-mint-green/20 flex items-center justify-center mb-4">
                 <ArrowUpTrayIcon className="w-7 h-7 text-mint-green" />
               </div>
 
-              <h2 className="text-xl font-bold text-gray-900 dark:text-white">
+              <h2 className="text-lg font-bold text-gray-900 dark:text-white">
                 Option 2 — Upload them here
               </h2>
               <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
@@ -461,12 +467,12 @@ export default function ConnectBankPage() {
           )}
 
           {/* ══ LANE 3 — Email. A plain instruction, no form. ══ */}
-          <section className="rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-6 sm:p-7 shadow-lg">
+          <section className="rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-6 sm:p-7 shadow-sm">
             <div className="w-12 h-12 rounded-xl bg-gray-100 dark:bg-gray-800 flex items-center justify-center mb-4">
               <EnvelopeIcon className="w-7 h-7 text-gray-500 dark:text-gray-400" />
             </div>
 
-            <h2 className="text-xl font-bold text-gray-900 dark:text-white">
+            <h2 className="text-lg font-bold text-gray-900 dark:text-white">
               {token ? "Option 3 — Email them to us" : "Email them to us"}
             </h2>
             <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">

@@ -3,6 +3,7 @@ import { BoltIcon, PencilSquareIcon } from "@heroicons/react/24/outline";
 import MerchantApplicationModal from "../MerchantApplicationModal";
 import AdHocSendMenu from "../AdHocSendMenu";
 import MerchantLinksMenu from "../MerchantLinksMenu";
+import RequestBankStatements from "../RequestBankStatements";
 import QuickAppModal from "../processor/QuickAppModal";
 import SetterDndButton from "./SetterDndButton";
 import { ensureDealStageAtLeast } from "../../../services/dealService";
@@ -91,6 +92,17 @@ export default function SetterActionRail({
           <SetterDndButton deal={deal} onRefresh={onRefresh} />
         </span>
       </div>
+
+      {/* Ask for bank statements — copy the text (setter texts it from their own
+          phone) or the email; Plaid first, then upload, then email. */}
+      <RequestBankStatements
+        dealId={deal.id}
+        customerId={deal.customer_id}
+        merchantFirstName={deal.customer?.first_name}
+        merchantEmail={deal.customer?.email}
+        businessName={deal.customer?.business_name}
+        doNotContact={deal.customer?.do_not_contact}
+      />
 
       {showQuickApp && (
         <QuickAppModal

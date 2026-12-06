@@ -67,6 +67,7 @@ import { openGhlUploadViaProxy, readDocsStatus, duplicateContactNote, type GhlDo
 import type { Readable } from "@/lib/readable";
 import EmailHealthChip from "../../components/admin/EmailHealthChip";
 import EmailMerchantPanel from "../../components/admin/EmailMerchantPanel";
+import RequestBankStatements from "../../components/admin/RequestBankStatements";
 import CallHistoryPanel from "../../components/admin/CallHistoryPanel";
 import LeadGradeChip from "../../components/admin/LeadGradeChip";
 import EnrichmentCard from "../../components/admin/EnrichmentCard";
@@ -5591,6 +5592,27 @@ function StepCard({
             <span className="text-gray-400">A stage move alone does not send anything.</span>
           </div>
         )}
+
+        {/* Request bank statements — copy a ready-to-send text / email (Plaid
+            first, then upload, then email) or send the email, right at the step
+            where statements are asked for. The closer never leaves the playbook. */}
+        {(step.stageKey === "application_sent" ||
+          step.stageKey === "docs_collected" ||
+          step.stageKey === "bank_statements") &&
+          interactive &&
+          deal &&
+          deal.deal_type !== "vcf" && (
+            <div className="mt-3">
+              <RequestBankStatements
+                dealId={deal.id}
+                customerId={deal.customer_id}
+                merchantFirstName={deal.customer?.first_name}
+                merchantEmail={deal.customer?.email}
+                businessName={deal.customer?.business_name}
+                doNotContact={deal.customer?.do_not_contact}
+              />
+            </div>
+          )}
 
         {/* Manual doc checklist — closer ticks what they've collected; this is the
             SOURCE OF TRUTH for funder availability. Shown on the doc-collection
