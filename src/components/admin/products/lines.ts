@@ -30,6 +30,8 @@ export type PortalRef = {
   label: string;
   note?: string;
   unverified?: boolean;
+  /** A sign-up/onboarding form, not a login — shown as such in the quick links. */
+  signup?: boolean;
 };
 
 export type SubmitRoute = {
@@ -239,6 +241,7 @@ const MICRO: ProductLine = {
         label: "ISO / partner application",
         note: "Four-step onboarding form, not a login.",
         unverified: true,
+        signup: true,
       },
     ],
     box: [
