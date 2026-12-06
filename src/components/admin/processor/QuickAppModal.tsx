@@ -9,6 +9,8 @@ import { REQUIRED_APPLICATION_FIELDS, SECTION_LABEL, type AppSection } from "@/l
 import { applyAppAutofill } from "@/lib/appAutofill";
 import { dealFieldOf } from "@/lib/maskedDeal";
 import { PLAYBOOKS } from "@/data/playbooks";
+import DocLanePicker from "@/components/admin/application/DocLanePicker";
+import { LaneRequiredError, throwIfLaneRequired, type DocLane } from "@/lib/docLane";
 
 /**
  * QuickAppModal — the fastest path to a complete application for a processor on a
@@ -71,6 +73,8 @@ export default function QuickAppModal({
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  // Set when the server needs the user to choose MCA V2 vs Loan V1 (nothing sent yet).
+  const [laneAsk, setLaneAsk] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [showScript, setShowScript] = useState(false);
   const [signed, setSigned] = useState(false);
@@ -271,14 +275,18 @@ export default function QuickAppModal({
     }
   }
 
-  async function saveAndSend() {
+  async function saveAndSend(lane?: DocLane) {
+    setLaneAsk(null);
     const ok = await save();
     if (!ok) return;
     setBusy(true);
     setErr(null);
     try {
-      const { data, error } = await supabase.functions.invoke("push-application-to-ghl", { body: { dealId } });
+      const { data, error } = await supabase.functions.invoke("push-application-to-ghl", {
+        body: { dealId, ...(lane ? { doc_lane: lane } : {}) },
+      });
       if (error) throw new Error(error.message);
+      throwIfLaneRequired(data);
       const r = (data ?? {}) as { error?: string };
       if (r.error) throw new Error(r.error);
       // A sent application = Application Sent (forward-only, same as the full modal).
@@ -288,6 +296,10 @@ export default function QuickAppModal({
       setToast("Sent to the merchant to e-sign.");
       setTimeout(() => { setToast(null); onClose(); }, 2500);
     } catch (e) {
+      if (e instanceof LaneRequiredError) {
+        setLaneAsk(e.reason || "this deal carries both an advance and a loan product");
+        return;
+      }
       setErr(e instanceof Error ? e.message : "Saved, but the send failed.");
     } finally {
       setBusy(false);
@@ -384,6 +396,14 @@ export default function QuickAppModal({
           )}
 
           {err && <p className="text-sm text-red-600 dark:text-red-400">{err}</p>}
+          {laneAsk !== null && (
+            <DocLanePicker
+              reason={laneAsk}
+              busy={busy}
+              onPick={(lane) => void saveAndSend(lane)}
+              onCancel={() => setLaneAsk(null)}
+            />
+          )}
           {loading ? (
             <p className="text-sm text-gray-500 dark:text-gray-400">Loading…</p>
           ) : (

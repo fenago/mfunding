@@ -29,9 +29,13 @@ const APPLICATION_NAMES = [
   "04B MCA PREFILL",
   "04C MCA PARTIAL",
   "MCA_Merchant_Funding_Application",
+  // 2026-12-06: the prefill send moved to these two (migration 20261206e).
+  "MCA V2",
+  "Loan V1",
 ];
 // Defensive: a renamed or newly added application template still reads as one.
-const APPLICATION_RE = /funding[ _-]*application|mca[ _]*(prefill|partial)/i;
+// The second alternative is the versioned templates (MCA V2, Loan V1, MCA V3 …).
+const APPLICATION_RE = /funding[ _-]*application|mca[ _]*(prefill|partial)|^\s*(mca|loan)\s*v[0-9]+\b/i;
 // A disclosure is never the application, whatever else its name contains.
 const DISCLOSURE_RE = /disclosure/i;
 

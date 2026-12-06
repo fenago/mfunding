@@ -26,6 +26,66 @@ import { requireBankLinkOnContact, bankLinkTrailNote } from "./bankLink.ts";
 export const MCA_04_WORKFLOW_ID = "076bee21-5667-4cdf-83ae-caf50bea44e2";  // SELF-FILL (fillable app)
 export const MCA_04B_WORKFLOW_ID = "afc21762-6879-4de1-89a2-82cc77479bfa"; // PREFILL (04B MCA PREFILL)
 export const MCA_04C_WORKFLOW_ID = "cdc8dbfa-aa89-4cc3-8d8b-7f1968ecf155"; // PARTIAL (04C)
+// 2026-12-06 (owner-approved): the two new prefill templates, each sent by its own
+// enrollment-only clone of MCA 04B (same disclosure + upload-link steps, no trigger).
+//   · MCA V2  (template 6b15a3e953552ef295973387) — advance language; replaces 04B as
+//     the default prefill for advance deals.
+//   · Loan V1 (template 6b15a76a5356805ceb4a366b) — lending language; term, line of
+//     credit, equipment, SBA, asset-backed.
+// 04B and its workflow stay in place (not deleted) — the setter one-press path
+// (sendPrefilledApplication below) still sends it.
+export const MCA_V2_WORKFLOW_ID = "d95c0cd1-06e3-4977-ad52-40512f38c788";  // MCA V2 PREFILL
+export const LOAN_V1_WORKFLOW_ID = "1958a48a-fa6a-4b17-bded-b471b2c6127f"; // LOAN V1 PREFILL
+export const MCA_V2_TEMPLATE = "MCA V2";
+export const LOAN_V1_TEMPLATE = "Loan V1";
+/** Every enrollment-only document workflow. A send on one path un-enrolls the rest. */
+export const ALL_DOC_WORKFLOW_IDS = [
+  "076bee21-5667-4cdf-83ae-caf50bea44e2", // MCA 04
+  "afc21762-6879-4de1-89a2-82cc77479bfa", // MCA 04B
+  "cdc8dbfa-aa89-4cc3-8d8b-7f1968ecf155", // MCA 04C
+  MCA_V2_WORKFLOW_ID,
+  LOAN_V1_WORKFLOW_ID,
+] as const;
+
+// ── Which prefill document a deal gets ───────────────────────────────────────
+export type DocLane = "advance" | "loan";
+/** mca_applications.product_requested / deals.products_interested values that are LOANS. */
+export const LOAN_PRODUCTS = new Set(["term_loan", "line_of_credit", "equipment_financing", "sba_loan", "asset_backed"]);
+export const LANE_TEMPLATE: Record<DocLane, { name: string; workflowId: string; re: RegExp }> = {
+  advance: { name: MCA_V2_TEMPLATE, workflowId: MCA_V2_WORKFLOW_ID, re: /^\s*MCA\s*V2\b/i },
+  loan: { name: LOAN_V1_TEMPLATE, workflowId: LOAN_V1_WORKFLOW_ID, re: /^\s*Loan\s*V1\b/i },
+};
+
+/**
+ * Pick the prefill document from the PRODUCT — never a silent guess.
+ *  · an explicit lane from the send UI wins;
+ *  · an application whose product_requested is a loan product → loan (that value is
+ *    only ever set by a human choosing it; the column defaults to 'mca');
+ *  · product_requested = 'mca' is ALSO the column default, so it cannot tell "chose
+ *    an advance" from "never chose". If the deal carries any loan product, the send
+ *    is ambiguous → the caller must ask the user (lane_required).
+ *  · otherwise → advance.
+ * VCF / debt relief never reaches this function (it has its own intake).
+ */
+export function resolveDocLane(
+  explicit: unknown,
+  productRequested: unknown,
+  productsInterested: unknown,
+): { lane: DocLane; reason: string } | { lane: null; reason: string } {
+  if (explicit === "advance" || explicit === "loan") return { lane: explicit, reason: "chosen in the send UI" };
+  const pr = String(productRequested ?? "mca").trim() || "mca";
+  if (LOAN_PRODUCTS.has(pr)) return { lane: "loan", reason: `application product: ${pr}` };
+  const interested = Array.isArray(productsInterested) ? productsInterested.map(String) : [];
+  const loanOnDeal = interested.filter((p) => LOAN_PRODUCTS.has(p));
+  if (loanOnDeal.length > 0) {
+    return {
+      lane: null,
+      reason: `the application says MCA (the default) but the deal also carries ${loanOnDeal.join(", ")}`,
+    };
+  }
+  return { lane: "advance", reason: `application product: ${pr}` };
+}
+
 export const PREFILL_TAG = "app-prefilled";
 export const PARTIAL_TAG = "app-partial";
 
@@ -90,8 +150,10 @@ export async function verifyDocumentSent(
    * have it, which is almost always.
    */
   recipientName?: string | null,
+  /** Overrides EXPECTED_DOC[mode] — the prefill path now sends MCA V2 or Loan V1. */
+  expectedOverride?: RegExp,
 ): Promise<{ verification: Verification; template: string | null; signingUrl: string | null }> {
-  const expected = EXPECTED_DOC[mode];
+  const expected = expectedOverride ?? EXPECTED_DOC[mode];
   const wantEmail = email.trim().toLowerCase();
 
   // ── WHY `query=` AND NOT `limit=20` ──────────────────────────────────────
@@ -239,7 +301,133 @@ export const F = {
   bankruptcy_details: "IxvevRxrPbgboHA5AMJo",       // Bankruptcy Details (TEXT)
   tax_liens_radio: "BZATgeXZTImXxCm2yPyb",          // Tax Liens or Judgments (RADIO: No | Yes)
   tax_lien_details: "aGs110pozxr3o8ICU2In",         // Tax Lien Details (TEXT)
+
+  // 04B also merges these TYPED fields (not their Doc twins). years_with_bank is
+  // SINGLE_OPTIONS but GHL stores "N/A" there verbatim (probed 2026-12-06). The two
+  // MONETORY ones COERCE "N/A" to 0 (probed same day), so they are never N/A-filled:
+  // a "$0 revenue" line on a signed application is a false statement.
+  years_with_bank: "RbA3gnNzXlUSiX519L2b",          // Years With Bank (SINGLE_OPTIONS)
+
+  // ── MCA V2 / Loan V1 (2026-12-06). All TEXT / LARGE_TEXT, so "N/A" is safe. ──
+  additional_owner_name: "yxFdAg1stMAC9da3Fc1b",
+  additional_owner_title: "ChnR5UAZLwgnWFMbap6J",
+  additional_owner_ownership_pct_doc: "ZfLwlKJ7SowTcphhwONs",
+  additional_owner_dob: "auEwfz5D4HXmyswb8KZB",
+  additional_owner_cell_phone: "tZSLiehZkKX9yBWQXVzy",
+  additional_owner_email: "94lyZlpN6LeTp3v3GTsF",
+  additional_owner_home_address: "BL7cXywfstn2LFiytUc4",
+  business_debt_schedule_doc: "Py5MQ546EenckqVJKesc", // LARGE_TEXT
+  product_requested_doc: "3lX3dmTTI5bKWsYRSKbm",
+  net_income_annual_doc: "tYkAOZDmFHbFV5ZkK8eQ",
+  premises_doc: "ibes87bvnBVOnoDOQLXH",
+  credit_score_doc: "nHQWBz1eUpf4SzRHUYsl",
+  prior_defaults_doc: "JDqP1RumSGBBRTInJfFE",
+  real_estate_owned_doc: "8utXzSDuzkZI0RdmeioM",
+  collateral_description_doc: "psglQLopuqkEV9tnce4s", // LARGE_TEXT
+  equipment_doc: "jcZU57aBjR2aT4pcz1KX",               // LARGE_TEXT
+  sba_eligibility_doc: "aGQGonaDonBoyCJVeiFo",
 } as const;
+
+const PRODUCT_LABEL: Record<string, string> = {
+  mca: "Merchant cash advance",
+  term_loan: "Term loan",
+  line_of_credit: "Line of credit",
+  equipment_financing: "Equipment financing",
+  sba_loan: "SBA loan",
+  asset_backed: "Asset-backed loan",
+};
+
+/**
+ * The MCA V2 / Loan V1 merge fields that come from the credit half of the ONE
+ * application (mca_applications credit columns, migration 20261206b-d). Every one
+ * is N/A-proofed: an empty custom field prints its raw {{tag}} on the document.
+ * The ADDITIONAL OWNER'S SSN is never pushed — the signer types it on the document.
+ */
+/**
+ * Fields the application does NOT own canonically — GHL-side flows (setters, the
+ * dialer, older imports) may already hold a real value there. An "N/A" placeholder
+ * must never overwrite that; it only fills a BLANK so no raw {{tag}} prints.
+ */
+export const NA_GAP_FILL_ONLY = new Set<string>([
+  F.years_with_bank, F.bank_account_type,
+  F.additional_owner_name, F.additional_owner_title, F.additional_owner_ownership_pct_doc,
+  F.additional_owner_dob, F.additional_owner_cell_phone, F.additional_owner_email,
+  F.additional_owner_home_address,
+]);
+
+/** Drop N/A placeholders for NA_GAP_FILL_ONLY fields the contact already holds a value in. */
+export async function dropNaOverRealValues<T extends { id: string; value: unknown }>(
+  cfg: GhlConfig, contactId: string, fields: T[],
+): Promise<T[]> {
+  const risky = fields.filter((f) => NA_GAP_FILL_ONLY.has(f.id) && f.value === "N/A");
+  if (risky.length === 0) return fields;
+  const got = await ghlFetch<{ contact: Record<string, unknown> }>(cfg, "GET", `/contacts/${contactId}`);
+  // Unreadable contact → we cannot tell blank from filled. Keep the placeholders out
+  // (a raw tag beats clobbering a real value we could not see).
+  if (!got.ok || !got.data?.contact) return fields.filter((f) => !risky.includes(f));
+  const cf = contactFieldMap(got.data.contact.customFields);
+  return fields.filter((f) => {
+    if (!risky.includes(f)) return true;
+    const cur = (cf.get(f.id) ?? "").trim();
+    return cur === "" || cur === "N/A";
+  });
+}
+
+export function buildCreditDocFields(app: Record<string, unknown>, lane: DocLane): Array<{ id: string; value: string }> {
+  const out: Array<{ id: string; value: string }> = [];
+  const put = (id: string, v: string) => out.push({ id, value: v.trim() === "" ? "N/A" : v.trim() });
+  const money2 = (v: unknown) => money(v);
+  const obj = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : null);
+  const arr = (v: unknown) => (Array.isArray(v) ? v.map(obj).filter(Boolean) as Record<string, unknown>[] : []);
+  const yn = (v: unknown) => (v === true ? "Yes" : v === false ? "No" : "");
+
+  const pr = s(app.product_requested) || "mca";
+  put(F.product_requested_doc, lane === "advance" ? "Merchant cash advance" : (PRODUCT_LABEL[pr] ?? pr));
+
+  // Additional owner — the FIRST one listed (the documents carry one block).
+  const o = arr(app.additional_owners)[0] ?? {};
+  put(F.additional_owner_name, [s(o.first), s(o.last)].filter(Boolean).join(" "));
+  put(F.additional_owner_title, s(o.title));
+  put(F.additional_owner_ownership_pct_doc, s(o.ownership_pct) ? `${s(o.ownership_pct)}%` : "");
+  put(F.additional_owner_dob, s(o.dob));
+  put(F.additional_owner_cell_phone, s(o.cell));
+  put(F.additional_owner_email, s(o.email));
+  put(F.additional_owner_home_address, [s(o.home_address), joinCsz(o.home_city, o.home_state, o.home_zip)].filter(Boolean).join(", "));
+
+  // Debt schedule — one line per creditor.
+  const debts = arr(app.debt_schedule).map((d) => {
+    const bits = [
+      s(d.creditor) || "Unnamed creditor",
+      s(d.type),
+      money2(d.balance) ? `balance $${money2(d.balance)}` : "",
+      money2(d.payment) ? `payment $${money2(d.payment)}${s(d.frequency) ? ` ${s(d.frequency)}` : ""}` : "",
+    ].filter(Boolean);
+    return bits.join(", ");
+  });
+  put(F.business_debt_schedule_doc, debts.join("; "));
+
+  put(F.net_income_annual_doc, money2(app.net_income_annual));
+  const prem = s(app.premises_ownership);
+  const premBits = [
+    prem === "own" ? "Own" : prem === "rent" ? "Lease" : prem,
+    money2(app.monthly_rent_or_mortgage) ? `$${money2(app.monthly_rent_or_mortgage)}/month` : "",
+    s(app.landlord_name) ? `landlord: ${s(app.landlord_name)}` : "",
+  ].filter(Boolean);
+  put(F.premises_doc, premBits.join("; "));
+  put(F.credit_score_doc, s(app.credit_score_self_reported));
+  const pd = yn(app.prior_defaults);
+  put(F.prior_defaults_doc, pd === "Yes" && s(app.prior_defaults_details) ? `Yes: ${s(app.prior_defaults_details)}` : pd);
+  const reo: Record<string, string> = { none: "None", residential: "Residential", commercial: "Commercial", both: "Residential and commercial" };
+  put(F.real_estate_owned_doc, reo[s(app.real_estate_owned)] ?? s(app.real_estate_owned));
+  put(F.collateral_description_doc, pr === "asset_backed" ? s(app.collateral_description) : "");
+  const eq = obj(app.equipment);
+  put(F.equipment_doc, pr === "equipment_financing" && eq
+    ? [s(eq.description), s(eq.vendor) ? `vendor: ${s(eq.vendor)}` : "", money2(eq.cost) ? `cost $${money2(eq.cost)}` : "", s(eq.new_or_used)].filter(Boolean).join(", ")
+    : "");
+  const cit = yn(app.owner_us_citizen);
+  put(F.sba_eligibility_doc, pr === "sba_loan" && cit ? `Owner U.S. citizen: ${cit}` : "");
+  return out;
+}
 
 // ── Shared value helpers ──────────────────────────────────────────────────────
 export const s = (v: unknown): string => (v === null || v === undefined ? "" : String(v).trim());
@@ -454,6 +642,9 @@ export function buildFieldsFromContact(
   orNA(F.tax_lien_details, "None");
   orNA(F.active_mca_positions, 0);          // NUMERICAL — number, not "N/A"
   orNA(F.total_outstanding_mca_balance, 0); // MONETORY — same
+  // 04B prints {{contact.years_with_bank}}; nothing ever filled it (raw tag on every
+  // 04B). SINGLE_OPTIONS, but GHL stores "N/A" verbatim (probed 2026-12-06).
+  if (!get(F.years_with_bank)) orNA(F.years_with_bank);
 
   return { fields: out, missing };
 }
@@ -531,6 +722,8 @@ export interface SendPrefillResult {
   bank_link_url: string | null;
   bank_link_expires_at: string | null;
   email_undeliverable?: boolean;
+  /** Refused because the merchant is on a loan product (send from the app instead). */
+  lane_required?: boolean;
   error?: string;
 }
 
@@ -603,6 +796,45 @@ export async function sendPrefillApplication(
     };
   }
 
+  // ── DO NOT CONTACT + PRODUCT LANE (2026-12-06). This path only knows a contact
+  // id, so resolve the app-side merchant by it. A DND merchant gets nothing. A
+  // merchant whose open deal / application is a LOAN product must not receive the
+  // advance document (04B): refuse and point at the app send, which picks Loan V1.
+  {
+    const { data: custs } = await db
+      .from("customers").select("id, do_not_contact")
+      .or(`ghl_contact_id.eq.${contactId},ghl_contact_ids.cs.{${contactId}}`)
+      .limit(5);
+    const custRows = (custs ?? []) as Array<{ id: string; do_not_contact: boolean | null }>;
+    if (contact.dnd === true || custRows.some((c) => c.do_not_contact === true)) {
+      return {
+        ...base, business, ok: false, status: 409, verification: "unconfirmed", missing_fields: missing,
+        error: "This merchant is marked DO NOT CONTACT — no application was sent.",
+      };
+    }
+    if (custRows.length > 0) {
+      const ids = custRows.map((c) => c.id);
+      const [{ data: deals }, { data: apps }] = await Promise.all([
+        db.from("deals").select("id, products_interested, status").in("customer_id", ids),
+        db.from("mca_applications").select("product_requested, updated_at").in("customer_id", ids)
+          .order("updated_at", { ascending: false }).limit(1),
+      ]);
+      const closed = new Set(["funded", "declined", "lost", "dead", "closed_lost"]);
+      const openDeals = ((deals ?? []) as Array<{ products_interested: string[] | null; status: string | null }>)
+        .filter((d) => !closed.has(String(d.status ?? "")));
+      const appProduct = (apps?.[0] as { product_requested?: string } | undefined)?.product_requested ?? "mca";
+      const loanOnDeal = openDeals.flatMap((d) => d.products_interested ?? []).filter((p) => LOAN_PRODUCTS.has(p));
+      if (LOAN_PRODUCTS.has(appProduct) || loanOnDeal.length > 0) {
+        return {
+          ...base, business, ok: false, status: 422, verification: "unconfirmed", missing_fields: missing,
+          error: `This merchant is on a LOAN product (${LOAN_PRODUCTS.has(appProduct) ? appProduct : [...new Set(loanOnDeal)].join(", ")}), ` +
+            `so the advance application (04B) was NOT sent. Send it from the app's deal page — it picks the Loan V1 application.`,
+          lane_required: true,
+        };
+      }
+    }
+  }
+
   // ── COMPLETENESS GATE: a blank required field prints a raw {{tag}}. Refuse first. ──
   if (missing.length > 0) {
     return {
@@ -669,6 +901,9 @@ export async function sendPrefillApplication(
   await ghlFetch(cfg, "DELETE", `/contacts/${contactId}/workflow/${MCA_04C_WORKFLOW_ID}`, {});
   await ghlFetch(cfg, "DELETE", `/contacts/${contactId}/workflow/${MCA_04_WORKFLOW_ID}`, {});
   await ghlFetch(cfg, "DELETE", `/contacts/${contactId}/workflow/${MCA_04B_WORKFLOW_ID}`, {});
+  // The MCA V2 / Loan V1 prefill paths (push-application-to-ghl) — crossing.
+  await ghlFetch(cfg, "DELETE", `/contacts/${contactId}/workflow/${MCA_V2_WORKFLOW_ID}`, {});
+  await ghlFetch(cfg, "DELETE", `/contacts/${contactId}/workflow/${LOAN_V1_WORKFLOW_ID}`, {});
   const wf = await enrollWithRetry(cfg, contactId, MCA_04B_WORKFLOW_ID);
   if (!wf.ok) {
     return {

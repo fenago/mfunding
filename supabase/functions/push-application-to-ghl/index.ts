@@ -29,6 +29,8 @@ import {
   F, s, joinCsz, REQUIRED_FOR_PREFILL,
   MCA_04_WORKFLOW_ID, MCA_04B_WORKFLOW_ID, MCA_04C_WORKFLOW_ID, PREFILL_TAG, PARTIAL_TAG,
   DOC_PREFILL, type SendMode, enrollWithRetry, verifyDocumentSent,
+  MCA_V2_WORKFLOW_ID, LOAN_V1_WORKFLOW_ID, LANE_TEMPLATE, resolveDocLane, buildCreditDocFields,
+  type DocLane, dropNaOverRealValues,
 } from "../_shared/application-fields.ts";
 import { applyAppAutofillRow } from "../_shared/appAutofill.ts";
 // The merchant's no-login bank link (/connect-bank/<token>) + the GHL contact
@@ -212,7 +214,7 @@ function buildPartialFields(
 
 /** Build the [{id, value}] custom-field array from the application row. Only
  * non-empty values are included, so a partial (draft) doesn't blank GHL fields. */
-function buildFields(app: App): Array<{ id: string; value: string | number }> {
+function buildFields(app: App, lane?: DocLane): Array<{ id: string; value: string | number }> {
   const out: Array<{ id: string; value: string | number }> = [];
   const push = (id: string, value: string | number | "") => {
     if (value === "" || value === null || value === undefined) return;
@@ -313,6 +315,17 @@ function buildFields(app: App): Array<{ id: string; value: string | number }> {
   orNA(F.tax_lien_details, "None");
   orNA(F.active_mca_positions, 0);          // NUMERICAL — must be a number, not "N/A"
   orNA(F.total_outstanding_mca_balance, 0); // MONETORY — same
+  // 04B merges {{contact.years_with_bank}}, which nothing ever filled. SINGLE_OPTIONS,
+  // but GHL stores "N/A" verbatim (probed 2026-12-06). 04B's other two never-filled
+  // tags (average_monthly_deposits, annual_gross_revenue) are MONETORY: GHL coerces
+  // "N/A" to 0 there, so they are filled only from real values above — never a fake 0.
+  orNA(F.years_with_bank);
+  // Bank account type (SINGLE_OPTIONS, merged by MCA V2 / Loan V1) is optional on
+  // the form; unset it printed a raw tag. "N/A" is stored verbatim like years_with_bank.
+  if (!(s(app.bank_account_type) === "Checking" || s(app.bank_account_type) === "Savings")) orNA(F.bank_account_type);
+
+  // MCA V2 / Loan V1 (2026-12-06): the credit half of the application, N/A-proofed.
+  if (lane) for (const f of buildCreditDocFields(app, lane)) orNA(f.id, f.value);
 
   return out;
 }
@@ -321,7 +334,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
-  let payload: { dealId?: string; blank?: boolean; partial?: boolean; resend?: boolean; mintAnyway?: boolean; fields_only?: boolean; sync_only?: boolean };
+  let payload: { dealId?: string; blank?: boolean; partial?: boolean; resend?: boolean; mintAnyway?: boolean; fields_only?: boolean; sync_only?: boolean; doc_lane?: string };
   try { payload = await req.json(); } catch { return json({ error: "invalid JSON" }, 400); }
   const dealId = payload.dealId;
   if (!dealId) return json({ error: "dealId is required" }, 400);
@@ -367,7 +380,7 @@ Deno.serve(async (req) => {
   // stage move can be trusted to fire MCA 04, or whether we must enroll directly.
   const { data: deal, error: dErr } = await db
     .from("deals")
-    .select("id, customer_id, ghl_contact_id, ghl_opportunity_id, lead_qual, amount_requested, use_of_funds, existing_positions, existing_funders, mca_score")
+    .select("id, customer_id, ghl_contact_id, ghl_opportunity_id, lead_qual, amount_requested, use_of_funds, existing_positions, existing_funders, mca_score, products_interested")
     .eq("id", dealId).maybeSingle();
   if (dErr || !deal) return json({ error: `deal not found: ${dErr?.message ?? dealId}` }, 404);
 
@@ -429,11 +442,44 @@ Deno.serve(async (req) => {
     }
   }
 
+  // ── WHICH PREFILL DOCUMENT: MCA V2 (advance) or Loan V1 (loan). ──
+  // Decided from the PRODUCT, before any GHL write. When the deal carries both
+  // lanes and the application doesn't say which, we do NOT guess: the response
+  // carries lane_required and the send UI makes the user pick (then re-calls with
+  // doc_lane). Returned with HTTP 200 + `error` so any caller that does not know
+  // about lanes still fails loudly instead of reporting a send.
+  let docLane: DocLane | null = null;
+  let docLaneReason = "";
+  if (mode === "prefill") {
+    const r = resolveDocLane(payload.doc_lane, (app as App | null)?.product_requested, deal.products_interested);
+    if (!r.lane) {
+      return json({
+        error: `Pick which application to send — ${r.reason}. Nothing was sent.`,
+        lane_required: true,
+        lane_reason: r.reason,
+        lane_options: [
+          { lane: "advance", template: LANE_TEMPLATE.advance.name, label: "Advance application (MCA V2)" },
+          { lane: "loan", template: LANE_TEMPLATE.loan.name, label: "Loan application (Loan V1)" },
+        ],
+      });
+    }
+    docLane = r.lane;
+    docLaneReason = r.reason;
+  }
+
   const { data: customer } = await db
     .from("customers")
-    .select("id, first_name, last_name, business_name, email, phone, ghl_contact_id, industry, monthly_revenue, address_street, address_city, address_state, address_zip")
+    .select("id, first_name, last_name, business_name, email, phone, ghl_contact_id, industry, monthly_revenue, address_street, address_city, address_state, address_zip, do_not_contact")
     .eq("id", deal.customer_id).maybeSingle();
   if (!customer) return json({ error: "This deal has no merchant on file." }, 404);
+  // DO NOT CONTACT: no send path checked this before 2026-12-06. A field sync (no
+  // document, no message) is still allowed — it only mirrors data we already hold.
+  if (!fieldsOnly && customer.do_not_contact === true) {
+    return json({
+      error: "This merchant is marked DO NOT CONTACT — no application was sent. Clear the flag only if the merchant asked to be contacted again.",
+      do_not_contact: true,
+    }, 409);
+  }
 
   // GHL config from the vault.
   let cfg: Awaited<ReturnType<typeof getGhlConfig>> | null = null;
@@ -476,7 +522,10 @@ Deno.serve(async (req) => {
     if (!contactId) {
       return json({ ok: true, synced: false, reason: "no VibeReach contact yet (an email is needed to create one)" });
     }
-    const syncFields = buildFields(appRow);
+    // Mirror the credit fields too, in the lane the application itself names
+    // (sync never asks — a save must never be blocked).
+    const syncLane = resolveDocLane(undefined, appRow.product_requested, []).lane ?? "advance";
+    const syncFields = await dropNaOverRealValues(cfg, contactId, buildFields(appRow, syncLane));
     if (syncFields.length > 0) {
       const res = await updateContactCustomFields(cfg, contactId, syncFields);
       if (!res.ok) return json({ ok: false, synced: false, error: `VibeReach field sync failed: ${res.error}` }, 502);
@@ -661,7 +710,7 @@ Deno.serve(async (req) => {
   // the whole document themselves).
   const leadQual = (deal.lead_qual ?? {}) as Record<string, unknown>;
   const fields =
-    mode === "prefill" ? buildFields(appRow)
+    mode === "prefill" ? buildFields(appRow, docLane ?? "advance")
     : mode === "partial" ? buildPartialFields(leadQual, customer as Record<string, unknown>, deal as Record<string, unknown>)
     : [];
   if (mode === "prefill" && fields.length === 0) return json({ error: "Nothing to push — the application is empty." }, 422);
@@ -702,7 +751,8 @@ Deno.serve(async (req) => {
   }
 
   if (fields.length > 0) {
-    const res = await updateContactCustomFields(cfg, contactId, fields);
+    const toWrite = await dropNaOverRealValues(cfg, contactId, fields);
+    const res = await updateContactCustomFields(cfg, contactId, toWrite);
     if (!res.ok) return json({ error: `GHL custom-field update failed: ${res.error}` }, 502);
   }
 
@@ -767,6 +817,8 @@ Deno.serve(async (req) => {
     // Clear the other paths' routing first (crossing): stop 04B/04C, drop the tags.
     await ghlFetch(cfg, "DELETE", `/contacts/${contactId}/workflow/${MCA_04B_WORKFLOW_ID}`, {}); // best-effort
     await ghlFetch(cfg, "DELETE", `/contacts/${contactId}/workflow/${MCA_04C_WORKFLOW_ID}`, {}); // best-effort
+    await ghlFetch(cfg, "DELETE", `/contacts/${contactId}/workflow/${MCA_V2_WORKFLOW_ID}`, {}); // best-effort
+    await ghlFetch(cfg, "DELETE", `/contacts/${contactId}/workflow/${LOAN_V1_WORKFLOW_ID}`, {}); // best-effort
     await ghlFetch(cfg, "DELETE", `/contacts/${contactId}/tags`, { tags: [PREFILL_TAG, PARTIAL_TAG] }); // best-effort
 
     // ALWAYS ENROLL DIRECTLY. Delivery must never depend on a pipeline-stage trigger.
@@ -808,6 +860,8 @@ Deno.serve(async (req) => {
     // Crossing from another path mid-flight: stop the other doc workflows + tag.
     await ghlFetch(cfg, "DELETE", `/contacts/${contactId}/workflow/${MCA_04_WORKFLOW_ID}`, {}); // best-effort
     await ghlFetch(cfg, "DELETE", `/contacts/${contactId}/workflow/${MCA_04B_WORKFLOW_ID}`, {}); // best-effort
+    await ghlFetch(cfg, "DELETE", `/contacts/${contactId}/workflow/${MCA_V2_WORKFLOW_ID}`, {}); // best-effort
+    await ghlFetch(cfg, "DELETE", `/contacts/${contactId}/workflow/${LOAN_V1_WORKFLOW_ID}`, {}); // best-effort
     await ghlFetch(cfg, "DELETE", `/contacts/${contactId}/tags`, { tags: [PREFILL_TAG] }); // best-effort
     if (resend) await ghlFetch(cfg, "DELETE", `/contacts/${contactId}/workflow/${MCA_04C_WORKFLOW_ID}`, {});
     const wf = await enrollWithRetry(cfg, contactId, MCA_04C_WORKFLOW_ID);
@@ -819,20 +873,23 @@ Deno.serve(async (req) => {
       }, 502);
     }
   } else {
-    // ── PATH 2 (PREFILL): the merged doc, sent by MCA 04B. The doc send ALWAYS
-    // comes from a direct 04B enrollment (04B has no stage trigger); the caller's
-    // stage move only syncs the pipeline, and MCA 04's tag gate exits.
+    // ── PATH 2 (PREFILL): the merged doc — MCA V2 (advance) or Loan V1 (loan),
+    // each sent by its own enrollment-only workflow (clones of MCA 04B: no stage
+    // trigger). MCA V2 replaced 04B as the advance default on 2026-12-06; 04B's
+    // workflow is left in place for the setter one-press path.
     enrollDirect = true;
+    const target = LANE_TEMPLATE[docLane ?? "advance"];
     await addContactTags(cfg, contactId, [PREFILL_TAG]); // gate MCA 04 out
     await ghlFetch(cfg, "DELETE", `/contacts/${contactId}/tags`, { tags: [PARTIAL_TAG] }); // best-effort
-    await ghlFetch(cfg, "DELETE", `/contacts/${contactId}/workflow/${MCA_04C_WORKFLOW_ID}`, {}); // best-effort
-    // Path 1 → path 2 crossing: stop the fillable-app chase mid-flight.
-    await ghlFetch(cfg, "DELETE", `/contacts/${contactId}/workflow/${MCA_04_WORKFLOW_ID}`, {}); // best-effort
-    // Re-sends must re-fire: remove from 04B first so re-enrollment isn't a no-op.
-    if (resend) await ghlFetch(cfg, "DELETE", `/contacts/${contactId}/workflow/${MCA_04B_WORKFLOW_ID}`, {});
-    const wf = await enrollWithRetry(cfg, contactId, MCA_04B_WORKFLOW_ID);
+    // Crossing: stop every OTHER doc workflow mid-flight (fillable, partial, 04B, the other lane).
+    for (const wid of [MCA_04C_WORKFLOW_ID, MCA_04_WORKFLOW_ID, MCA_04B_WORKFLOW_ID, MCA_V2_WORKFLOW_ID, LOAN_V1_WORKFLOW_ID]) {
+      if (wid === target.workflowId && !resend) continue;
+      // Re-sends must re-fire: the target is removed too so re-enrollment isn't a no-op.
+      await ghlFetch(cfg, "DELETE", `/contacts/${contactId}/workflow/${wid}`, {}); // best-effort
+    }
+    const wf = await enrollWithRetry(cfg, contactId, target.workflowId);
     reenrolled = wf.ok;
-    if (!wf.ok) return json({ error: `Could not enroll the merchant into the prefill doc workflow (MCA 04B): ${wf.error ?? "enrollment failed"} — the document was NOT sent.` }, 502);
+    if (!wf.ok) return json({ error: `Could not enroll the merchant into the ${target.name} prefill workflow: ${wf.error ?? "enrollment failed"} — the document was NOT sent.` }, 502);
   }
 
   // ── VERIFY WHAT GHL ACTUALLY SENT. ──
@@ -841,12 +898,13 @@ Deno.serve(async (req) => {
   const expectedName =
     mode === "blank" ? "MCA_Merchant_Funding_Application"
     : mode === "partial" ? "04C MCA PARTIAL"
-    : "04B MCA PREFILL";
+    : LANE_TEMPLATE[docLane ?? "advance"].name;
   const { verification, template, signingUrl } = await verifyDocumentSent(
     cfg, contactId, merchantEmail, mode, sendStartedMs,
     // The merchant's name — makes the verify a targeted read instead of a
     // 20-document window resting on an ordering GHL will not let us request.
     [customer.first_name, customer.last_name].filter(Boolean).join(" ").trim() || null,
+    mode === "prefill" ? LANE_TEMPLATE[docLane ?? "advance"].re : undefined,
   );
 
   // ── WRONG TEMPLATE → FAIL LOUDLY. ──
@@ -860,7 +918,8 @@ Deno.serve(async (req) => {
     // did NOT prefill. Every merge tag renders as literal "{{contact.*}}" text.
     // Raw-tag hazard: the FULL-prefill template landing on a send that did not push
     // the full application (blank pushed nothing; partial pushed only the lead's 14).
-    const rawTags = mode !== "prefill" && DOC_PREFILL.test(template ?? "");
+    const rawTags = mode !== "prefill" &&
+      [DOC_PREFILL, LANE_TEMPLATE.advance.re, LANE_TEMPLATE.loan.re].some((re) => re.test(template ?? ""));
     const MODE_LABEL: Record<SendMode, string> = {
       blank: "fillable self-fill application",
       partial: "partial application (lead fields prefilled, merchant completes the rest)",
@@ -911,8 +970,10 @@ Deno.serve(async (req) => {
         : mode === "partial"
           ? `Sent the PARTIAL application (04C): pushed ${fields.length} lead-derived fields; the merchant completes the rest on the document.`
           : `Pushed ${fields.length} application fields to the merchant's GHL contact for e-signature.`)
+        + ` [template: ${expectedName}]`
+        + (mode === "prefill" ? ` (${docLane === "loan" ? "loan" : "advance"} application — ${docLaneReason})` : ``)
         + (enrollDirect
-          ? ` ${resend ? "Re-enrolled" : "Enrolled"} in ${mode === "blank" ? "MCA 04" : mode === "partial" ? "MCA 04C" : "MCA 04B"} directly (${reenrolled ? "ok" : "failed"}).`
+          ? ` ${resend ? "Re-enrolled" : "Enrolled"} in ${mode === "blank" ? "MCA 04" : mode === "partial" ? "MCA 04C" : `${expectedName} PREFILL`} workflow directly (${reenrolled ? "ok" : "failed"}).`
           : ` Delivery left to the Application Sent stage trigger to fire MCA 04 (deal already has an opportunity).`)
         + (verification === "confirmed"
           ? ` VERIFIED: GHL created "${template}" for ${merchantEmail}.`
@@ -937,6 +998,7 @@ Deno.serve(async (req) => {
     verification,
     verified_template: template,
     expected_template: expectedName,
+    doc_lane: docLane,
     // Per-recipient signing link (null if not extractable within the verify window),
     // so the closer can text it — the free win, and the payoff of mintAnyway.
     signing_url: signingUrl,

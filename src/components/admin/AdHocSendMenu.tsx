@@ -19,6 +19,7 @@ import { readDocsStatus, duplicateContactNote, type GhlDocsStatus } from "../../
 // two copies of "how do you build the prefilled upload link" is exactly how this
 // codebase has drifted before.
 import { uploadLinkFor, copyText, copyFailureMessage } from "../../lib/merchantLinks";
+import { DOC_LANE_LABEL, throwIfLaneRequired, LaneRequiredError, type DocLane } from "../../lib/docLane";
 
 interface AdhocDocDef {
   key: string;
@@ -72,6 +73,8 @@ interface NoteState {
    *  copied by hand — a copy that silently does nothing leaves someone pasting
    *  whatever was on the clipboard before. */
   fallbackUrl?: string;
+  /** The server needs the user to pick MCA V2 vs Loan V1 (nothing was sent). */
+  onPickLane?: ((lane: DocLane) => void) | null;
 }
 
 export default function AdHocSendMenu({ dealId, merchantEmail, ghlContactId }: Props) {
@@ -172,7 +175,7 @@ export default function AdHocSendMenu({ dealId, merchantEmail, ghlContactId }: P
     setBusy(null);
     setNote(n);
     if (noteTimer.current) clearTimeout(noteTimer.current);
-    const ttl = n.fallbackUrl ? 45000 : n.signingUrl || n.onMintAnyway ? 30000 : 8000;
+    const ttl = n.fallbackUrl ? 45000 : n.signingUrl || n.onMintAnyway || n.onPickLane ? 30000 : 8000;
     noteTimer.current = setTimeout(() => setNote(null), ttl);
   };
   /** Copy, and say what happened either way. The menu closes first: the note is
@@ -184,11 +187,12 @@ export default function AdHocSendMenu({ dealId, merchantEmail, ghlContactId }: P
     else finish({ ok: false, text: copyFailureMessage(r.reason), fallbackUrl: url });
   };
 
-  const sendApp = async (kind: "partial" | "blank" | "prefill", mintAnyway = false) => {
+  const sendApp = async (kind: "partial" | "blank" | "prefill", mintAnyway = false, lane?: DocLane) => {
     const label =
       kind === "partial" ? "partial application (04C)"
       : kind === "blank" ? "blank application"
-      : "prefilled application (04B)";
+      : lane ? `prefilled ${DOC_LANE_LABEL[lane].toLowerCase()}`
+      : "prefilled application (MCA V2 / Loan V1 by product)";
     setBusy(kind);
     try {
       // prefill = the function's default mode (no flag); it refuses with a clear
@@ -196,18 +200,28 @@ export default function AdHocSendMenu({ dealId, merchantEmail, ghlContactId }: P
       const body: Record<string, unknown> = { dealId, resend: true };
       if (kind !== "prefill") body[kind] = true;
       if (mintAnyway) body.mintAnyway = true;
+      if (lane) body.doc_lane = lane;
       const { data, error } = await supabase.functions.invoke("push-application-to-ghl", {
         body,
       });
       if (error) throw error;
-      const d = data as { error?: string; signing_url?: string | null } | null;
+      throwIfLaneRequired(data);
+      const d = data as { error?: string; signing_url?: string | null; expected_template?: string } | null;
       if (d?.error) throw new Error(d.error);
       finish({
         ok: true,
-        text: `✓ ${label} sent${mintAnyway ? " — email is dead, text them the link" : ""}`,
+        text: `✓ ${kind === "prefill" && d?.expected_template ? `prefilled application (${d.expected_template})` : label} sent${mintAnyway ? " — email is dead, text them the link" : ""}`,
         signingUrl: d?.signing_url ?? null,
       });
     } catch (e) {
+      if (e instanceof LaneRequiredError) {
+        finish({
+          ok: false,
+          text: `Nothing sent — pick the application: ${e.reason || "this deal carries both an advance and a loan product"}.`,
+          onPickLane: (l) => void sendApp(kind, mintAnyway, l),
+        });
+        return;
+      }
       const { message, undeliverable } = await errorInfo(e, `Could not send the ${label}.`);
       finish({
         ok: false,
@@ -285,7 +299,7 @@ export default function AdHocSendMenu({ dealId, merchantEmail, ghlContactId }: P
           {([
             ["partial", "⚡ Partial application (04C) — we prefill, they finish"],
             ["blank", "📨 Blank application — they fill everything"],
-            ["prefill", "📄 Prefilled application (04B) — needs the form completed"],
+            ["prefill", "📄 Prefilled application (MCA V2 / Loan V1 by product) — needs the form completed"],
           ] as const).map(([kind, label]) => (
             <button
               key={kind}
@@ -457,6 +471,17 @@ export default function AdHocSendMenu({ dealId, merchantEmail, ghlContactId }: P
           {/* Email-undeliverable failure → don't dead-end. Two-step inline confirm
               (armed pattern, no popups): first tap arms, second mints anyway and
               the resulting success note carries the copy-link affordance above. */}
+          {!note.ok && note.onPickLane && (["advance", "loan"] as DocLane[]).map((l) => (
+            <button
+              key={l}
+              type="button"
+              disabled={!!busy}
+              onClick={() => { if (armOrFire(`lane-${l}`)) note.onPickLane!(l); }}
+              className={`mt-1 w-full text-left font-semibold text-ocean-blue hover:underline ${armed === `lane-${l}` ? "underline" : ""}`}
+            >
+              {armed === `lane-${l}` ? `Tap again — send the ${DOC_LANE_LABEL[l]} →` : `Send the ${DOC_LANE_LABEL[l]}`}
+            </button>
+          ))}
           {!note.ok && note.onMintAnyway && (
             <button
               type="button"

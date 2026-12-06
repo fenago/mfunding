@@ -31,6 +31,8 @@ import { applyAppAutofill } from "@/lib/appAutofill";
 import { dealFieldOf } from "@/lib/maskedDeal";
 import { updateDealStatus, updateCustomerAdditionalEmails } from "../../services/dealService";
 import EnrichmentCard, { type EnrichmentUseField } from "./EnrichmentCard";
+import DocLanePicker from "./application/DocLanePicker";
+import { LaneRequiredError, throwIfLaneRequired, type DocLane } from "../../lib/docLane";
 import type { DealWithCustomer } from "../../types/deals";
 import CreditProductSections, {
   ProductRequestedSelect, EMPTY_CREDIT, creditFromRow, creditPayload, creditProblems,
@@ -308,6 +310,8 @@ export default function MerchantApplicationModal({
   const [sentAt, setSentAt] = useState<string | null>(null);
   const [busy, setBusy] = useState<"save" | "send" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Set when the server needs the user to choose MCA V2 vs Loan V1 (nothing sent yet).
+  const [laneAsk, setLaneAsk] = useState<string | null>(null);
   // TRUE when the money wall withheld the vendor intake from THIS reader, so
   // the blank prefill is "hidden from you", not "he never answered".
   const [leadQualWithheld, setLeadQualWithheld] = useState(false);
@@ -946,7 +950,8 @@ export default function MerchantApplicationModal({
   // Send: save the app, email the merchant a cover note via the merchant-email
   // transport, then advance the deal to Application Sent (which fires the GHL
   // MCA 04 automation — the merchant's app + disclosure + upload link to e-sign).
-  async function sendToMerchant() {
+  async function sendToMerchant(lane?: DocLane) {
+    setLaneAsk(null);
     if (!merchantEmail) {
       setError("This merchant has no email yet — add one via 'Edit lead info' first.");
       setTab("business");
@@ -988,9 +993,10 @@ export default function MerchantApplicationModal({
       // and without this push the merchant would e-sign a BLANK application.
       // On a re-send we also re-enroll the contact into MCA 04 (see isResend).
       const { data: pushData, error: pushErr } = await supabase.functions.invoke("push-application-to-ghl", {
-        body: { dealId: deal.id, resend: isResend },
+        body: { dealId: deal.id, resend: isResend, ...(lane ? { doc_lane: lane } : {}) },
       });
       if (pushErr) await invokeThrow(pushErr);
+      throwIfLaneRequired(pushData);
       if ((pushData as { error?: string })?.error) throw new Error((pushData as { error?: string }).error);
 
       // ── STAMP IT NOW. The document is OUT. ──
@@ -1101,6 +1107,12 @@ export default function MerchantApplicationModal({
    * WRONG template. That document is already with the merchant, so the useful thing
    * is not "try again" — it's "stop, and go tell them not to sign it". */
   function handleSendError(e: unknown) {
+    if (e instanceof LaneRequiredError) {
+      setLaneAsk(e.reason || "this deal carries both an advance and a loan product");
+      setError(null);
+      setBusy(null);
+      return;
+    }
     const d = e instanceof SendError ? e.details : undefined;
     if (d?.verification === "wrong_template") {
       setWrongTemplate({
@@ -1788,6 +1800,14 @@ export default function MerchantApplicationModal({
             </p>
           )}
           {error && <p className="text-sm text-red-600 mb-3 whitespace-pre-line">{error}</p>}
+          {laneAsk !== null && (
+            <DocLanePicker
+              reason={laneAsk}
+              busy={busy !== null}
+              onPick={(lane) => { void sendToMerchant(lane); }}
+              onCancel={() => setLaneAsk(null)}
+            />
+          )}
           {syncWarning && (
             <p className="text-sm mb-3 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 px-3 py-2 text-amber-800 dark:text-amber-300">
               ⚠ {syncWarning}
@@ -1860,7 +1880,7 @@ export default function MerchantApplicationModal({
               </button>
               <button
                 type="button"
-                onClick={sendToMerchant}
+                onClick={() => { void sendToMerchant(); }}
                 disabled={busy !== null || loading || !canSend || sendLocked}
                 title={
                   sendLocked
