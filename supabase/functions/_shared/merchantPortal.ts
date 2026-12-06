@@ -26,7 +26,9 @@
 // Compliance: MCA = purchase of future receivables, NOT a loan. Copy below uses
 // neutral "funding" / "application" / "account" language only — never "loan".
 
-import type { SupabaseClient } from "jsr:@supabase/supabase-js@2";
+// Same module specifier as _shared/ghl.ts (serviceClient) — a jsr: vs esm.sh
+// mismatch made every caller fail deno check with TS2345 (type-only).
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { renderMerchantEmail } from "./merchantEmail.ts";
 
 /** Where a magic link lands. The portal reads the session and routes from there. */

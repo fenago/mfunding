@@ -10,20 +10,48 @@ import { DocumentTextIcon } from "@heroicons/react/24/outline";
 // without a circular import — PlaybooksPage already imports EnrichmentCard.
 //
 // `size="sm"` is a tighter variant for chip-dense rows.
+//
+// `doNotContact` — the merchant's customers.do_not_contact. When true every send
+// is disabled with the reason shown (same flag AddToDndChip reads). Tri-state:
+// undefined/null = not projected by the host → buttons stay enabled and the
+// server-side checks are the guard.
 export default function AppSendButtons({
   onSendPartial,
   onSendDocs,
   onFillApplication,
   size = "md",
   className = "",
+  doNotContact,
 }: {
   onSendPartial: () => void;
   onSendDocs: () => void;
   onFillApplication: () => void;
   size?: "sm" | "md";
   className?: string;
+  doNotContact?: boolean | null;
 }) {
   const pad = size === "sm" ? "px-2.5 py-1 text-[11px]" : "px-3 py-1.5";
+  if (doNotContact === true) {
+    return (
+      <div className={`flex flex-wrap items-center gap-2 ${className}`}>
+        {(["⚡ Send partial", "📨 Send blank", "Fill it in for them first"] as const).map((label) => (
+          <button
+            key={label}
+            type="button"
+            disabled
+            title="This merchant is marked Do Not Contact — nothing can be sent."
+            className={`inline-flex items-center gap-1.5 rounded-lg bg-gray-200 dark:bg-gray-700 ${pad} text-gray-500 dark:text-gray-400 font-semibold cursor-not-allowed`}
+          >
+            {label}
+          </button>
+        ))}
+        <span className="text-[11px] font-semibold text-red-700 dark:text-red-300">
+          Do Not Contact — the merchant asked not to be contacted, so the application can't be sent.
+          If the flag is wrong, clear Do Not Contact first.
+        </span>
+      </div>
+    );
+  }
   return (
     <div className={`flex flex-wrap items-center gap-2 ${className}`}>
       {/* Path 3 — 04C PARTIAL, the DEFAULT: we prefill the lead's info, the

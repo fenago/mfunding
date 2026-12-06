@@ -45,10 +45,13 @@ export default function PortalInviteButton({ customerId, className = "", compact
 
   const FALLBACK = "Couldn't send the invite. Try again.";
   const invoke = async () => {
-    const { error } = await supabase.functions.invoke("merchant-invite", {
+    const { data, error } = await supabase.functions.invoke("merchant-invite", {
       body: { customer_id: customerId },
     });
     if (error) throw error;
+    // A refusal (e.g. the merchant is Do Not Contact) arrives as 200 + { ok:false, error }.
+    const refusal = (data as { ok?: boolean; error?: string } | null);
+    if (refusal?.ok === false) throw new Error(refusal.error ?? "The invite was not sent.");
   };
   const succeed = () => {
     setInvitedAt(new Date().toISOString());

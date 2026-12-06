@@ -20,6 +20,7 @@ import {
 } from "../_shared/ghl.ts";
 import { renderMerchantEmail } from "../_shared/merchantEmail.ts";
 import { recordMerchantContacts } from "../_shared/merchantIdentity.ts";
+import { dndRefusal } from "../_shared/merchantDnd.ts";
 
 /** "We didn't look" — used when the failure clearly isn't about the address. */
 const NO_OUTCOME: LastEmailOutcome = {
@@ -90,6 +91,10 @@ Deno.serve(async (req) => {
     .select("id, user_id, first_name, last_name, business_name, email, phone, ghl_contact_id")
     .eq("id", deal.customer_id).maybeSingle();
   if (!customer) return json({ error: "This deal has no merchant on file." }, 404);
+
+  // Do-Not-Contact: refuse before anything reaches the merchant (_shared/merchantDnd.ts).
+  const dnd = await dndRefusal(db, customer.id as string);
+  if (dnd) return json(dnd, 200);
 
   const merchantEmail = (customer.email as string | null) ?? "";
   if (!merchantEmail) return json({ error: "This merchant has no email address on file." }, 422);

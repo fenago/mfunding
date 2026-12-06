@@ -33,6 +33,7 @@ import {
   corsHeaders, serviceClient, getGhlConfig, ghlFetch, addContactTags,
   lastEmailFailure, bounceMessage, type GhlConfig,
 } from "../_shared/ghl.ts";
+import { dndRefusal } from "../_shared/merchantDnd.ts";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -172,6 +173,10 @@ Deno.serve(async (req) => {
     .from("deals").select("id, deal_number, customer_id, ghl_contact_id")
     .eq("id", dealId).maybeSingle();
   if (dErr || !deal) return json({ error: `deal not found: ${dErr?.message ?? dealId}` }, 404);
+
+  // Do-Not-Contact: refuse before anything reaches the merchant (_shared/merchantDnd.ts).
+  const dnd = await dndRefusal(db, deal.customer_id as string | null);
+  if (dnd) return json(dnd, 200);
   const contactId = deal.ghl_contact_id as string | null;
   if (!contactId) return json({ error: "This deal has no GHL contact yet — push it to GHL first (opening the deal in the playbook does this)." }, 422);
   const { data: cust } = await db.from("customers").select("email, first_name, last_name, business_name").eq("id", deal.customer_id).maybeSingle();

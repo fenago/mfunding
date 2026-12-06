@@ -105,6 +105,7 @@ export default function EnrichmentCard({
   onSendPartial,
   onSendDocs,
   onFillApplication,
+  doNotContact,
 }: {
   dealId: string;
   customerId: string;
@@ -123,6 +124,8 @@ export default function EnrichmentCard({
   onSendPartial?: () => void;
   onSendDocs?: () => void;
   onFillApplication?: () => void;
+  /** customers.do_not_contact — disables the send buttons with the reason. */
+  doNotContact?: boolean | null;
 }) {
   const [row, setRow] = useState<EnrichmentRow | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -291,6 +294,7 @@ export default function EnrichmentCard({
               onSendPartial={onSendPartial}
               onSendDocs={onSendDocs}
               onFillApplication={onFillApplication}
+              doNotContact={doNotContact}
             />
           )}
         </div>

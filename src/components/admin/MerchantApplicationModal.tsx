@@ -751,6 +751,11 @@ export default function MerchantApplicationModal({
   // GHL put the wrong document in front of this merchant. Sending again would only
   // put a second one there — the fix is in GHL, not in another click.
   const sendLocked = wrongTemplate !== null;
+  // The merchant asked not to be contacted (customers.do_not_contact). Every send
+  // path is disabled with the reason; Save draft still works. The server-side
+  // send functions refuse too — this is so the closer learns it BEFORE clicking.
+  const dndBlocked = deal.customer?.do_not_contact === true;
+  const DND_TITLE = "This merchant is marked Do Not Contact — nothing can be sent. Clear Do Not Contact first if the flag is wrong.";
 
   // Build the DB payload from the form: trim, drop empties to null, coerce types.
   function payload(): Record<string, unknown> {
@@ -1858,6 +1863,12 @@ export default function MerchantApplicationModal({
                   blank — will print as a raw tag on the prefilled (04B) document. Fine on a partial send.
                 </p>
               )}
+              {dndBlocked && (
+                <p className="text-xs font-semibold text-red-700 dark:text-red-300 mt-1">
+                  Do Not Contact — the merchant asked not to be contacted, so the application can't be sent.
+                  You can still save the draft.
+                </p>
+              )}
             </div>
             <div className="flex items-center gap-2">
               {/* A send happened — let the closer leave having SEEN the verdict. */}
@@ -1881,9 +1892,11 @@ export default function MerchantApplicationModal({
               <button
                 type="button"
                 onClick={() => { void sendToMerchant(); }}
-                disabled={busy !== null || loading || !canSend || sendLocked}
+                disabled={busy !== null || loading || !canSend || sendLocked || dndBlocked}
                 title={
-                  sendLocked
+                  dndBlocked
+                    ? DND_TITLE
+                    : sendLocked
                     ? "Locked — GHL sent the wrong document. Fix the GHL workflow before sending again."
                     : canSend ? "Send the application to the merchant to e-sign" : "Fill all required (*) fields first"
                 }
@@ -1923,8 +1936,8 @@ export default function MerchantApplicationModal({
             <button
               type="button"
               onClick={sendPartial}
-              disabled={busy !== null || loading}
-              title="Send the 04C partial application — lead fields prefilled, merchant completes the rest"
+              disabled={busy !== null || loading || dndBlocked}
+              title={dndBlocked ? DND_TITLE : "Send the 04C partial application — lead fields prefilled, merchant completes the rest"}
               className="text-sm font-semibold px-4 py-2 rounded-lg disabled:opacity-50 inline-flex items-center gap-1.5 bg-mint-green text-white hover:opacity-90"
             >
               <PaperAirplaneIcon className="w-4 h-4" />
@@ -1939,8 +1952,8 @@ export default function MerchantApplicationModal({
             <button
               type="button"
               onClick={sendBlank}
-              disabled={busy !== null || loading || sendLocked}
-              title={sendLocked
+              disabled={busy !== null || loading || sendLocked || dndBlocked}
+              title={dndBlocked ? DND_TITLE : sendLocked
                 ? "Locked — GHL sent the wrong document. Fix the GHL workflow before sending again."
                 : "Send the ORIGINAL fillable application — the merchant completes and e-signs it themselves"}
               className={`text-sm font-semibold px-4 py-2 rounded-lg border disabled:opacity-50 inline-flex items-center gap-1.5 ${

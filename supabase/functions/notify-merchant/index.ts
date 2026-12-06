@@ -26,6 +26,7 @@ import {
   addContactTags, latestEmailMessageId, sendMarker,
 } from "../_shared/ghl.ts";
 import { renderMerchantEmail } from "../_shared/merchantEmail.ts";
+import { dndRefusal } from "../_shared/merchantDnd.ts";
 
 const APP_URL = (Deno.env.get("APP_PUBLIC_URL") ?? "https://mfunding.net").replace(/\/$/, "");
 
@@ -39,25 +40,42 @@ const esc = (s: string) =>
 
 type Copy = { subject: string; body: string; path: string };
 
-// Milestone-specific renewal copy — matches the locked language in
-// merchant_notice_copy() (SQL). Falls back to the 40% copy.
-function renewalCopy(milestone?: number): Copy {
+// Which vocabulary this deal's merchant copy may use — mirrors
+// public.merchant_copy_line() (migration 20261206i). MCA = purchase of future
+// receivables, so MCA-only deals keep "advance"/"working capital"; loan-only
+// lines get "financing"; mixed / unknown get neutral "funding". Never "loan".
+type CopyLine = "advance" | "loan" | "neutral";
+const LOAN_LINES = ["term_loan", "sba_loan", "line_of_credit", "equipment_financing", "asset_backed", "cre"];
+function copyLine(dealType: string | null, products: string[] | null): CopyLine {
+  if (!products || products.length === 0) return (dealType ?? "mca") === "mca" ? "advance" : "neutral";
+  const hasMca = products.includes("mca");
+  const hasLoan = products.some((p) => LOAN_LINES.includes(p));
+  if (hasMca && !hasLoan && !products.includes("debt_relief")) return "advance";
+  if (products.every((p) => LOAN_LINES.includes(p))) return "loan";
+  return "neutral";
+}
+
+// Milestone-specific renewal copy — matches merchant_notice_copy() (SQL) word
+// for word for each line. Falls back to the 40% copy.
+function renewalCopy(milestone?: number, line: CopyLine = "advance"): Copy {
+  const held = line === "advance" ? "advance" : line === "loan" ? "financing" : "funding";
+  const more = line === "advance" ? "working capital" : line === "loan" ? "financing" : "funding";
   switch (milestone) {
     case 60:
       return { subject: "Renewal options typically improve from here",
-        body: "You are well into paying down your advance. Around this point, renewal options typically improve. If more working capital would help your business, your advisor can walk you through what may be available.",
+        body: `You are well into paying down your ${held}. Around this point, renewal options typically improve. If more ${more} would help your business, your advisor can walk you through what may be available.`,
         path: "/portal" };
     case 75:
       return { subject: "Often the best time to renew",
-        body: "You have paid down most of your advance — for many businesses this is the most favorable point to consider additional capital. Reply here or ask your advisor to review your options.",
+        body: `You have paid down most of your ${held} — for many businesses this is the most favorable point to consider additional capital. Reply here or ask your advisor to review your options.`,
         path: "/portal" };
     case 100:
       return { subject: "You're paid in full — congratulations",
-        body: "You have fully paid off your advance. Thank you for your business. When you are planning your next move, you may qualify for fresh working capital — your advisor is ready whenever you are.",
+        body: `You have fully paid off your ${held}. Thank you for your business. When you are planning your next move, you may qualify for fresh ${more} — your advisor is ready whenever you are.`,
         path: "/portal" };
     default:
       return { subject: "You may qualify for additional capital",
-        body: "You have paid down a good portion of your current advance. You may qualify for additional working capital, often on more favorable terms. Reply here or ask your advisor to explore your options.",
+        body: `You have paid down a good portion of your current ${held}. You may qualify for additional ${more}, often on more favorable terms. Reply here or ask your advisor to explore your options.`,
         path: "/portal" };
   }
 }
@@ -65,8 +83,8 @@ function renewalCopy(milestone?: number): Copy {
 // Centralized merchant-facing EMAIL copy — mirrors merchant_notice_copy() in
 // supabase/migrations/20260712_merchant_notifications_*.sql. Canonical producer
 // kinds and their aliases are normalized before this switch.
-function copyFor(kind: string, isVcf: boolean, arg1?: string | null, milestone?: number): Copy {
-  if (kind === "renewal" || kind === "renewal_milestone") return renewalCopy(milestone);
+function copyFor(kind: string, isVcf: boolean, arg1?: string | null, milestone?: number, line: CopyLine = "advance"): Copy {
+  if (kind === "renewal" || kind === "renewal_milestone") return renewalCopy(milestone, line);
   switch (kind) {
     case "doc_requested":
       return { subject: "A document was requested",
@@ -97,10 +115,6 @@ function copyFor(kind: string, isVcf: boolean, arg1?: string | null, milestone?:
     case "submission":
       return { subject: "Your file is with our funding partners",
         body: "Good news — your file has been sent to our funding partners for review. We will let you know as soon as we hear back.",
-        path: "/portal" };
-    case "renewal":
-      return { subject: "You may qualify for additional capital",
-        body: "You have paid down a good portion of your current advance. You may qualify for additional working capital, often on more favorable terms. Reply here or ask your advisor to explore your options.",
         path: "/portal" };
     case "stage":
     default:
@@ -155,7 +169,7 @@ Deno.serve(async (req) => {
 
   const { data: deal, error: dErr } = await db
     .from("deals")
-    .select("id, deal_type, customer_id, ghl_contact_id, assigned_closer_id")
+    .select("id, deal_type, customer_id, ghl_contact_id, assigned_closer_id, products_interested")
     .eq("id", dealId).maybeSingle();
   if (dErr || !deal) return json({ error: "deal not found" }, 404);
 
@@ -176,9 +190,14 @@ Deno.serve(async (req) => {
     .eq("id", deal.customer_id as string).maybeSingle();
   if (!customer) return json({ error: "This deal has no merchant on file." }, 404);
 
+  // Do-Not-Contact: refuse before anything reaches the merchant (_shared/merchantDnd.ts).
+  const dnd = await dndRefusal(db, customer.id as string);
+  if (dnd) return json(dnd, 200);
+
   const email = (customer.email as string | null) ?? "";
   const isVcf = (deal.deal_type as string) === "vcf";
-  const copy = copyFor(kind, isVcf, payload.arg1 ?? null, payload.milestone);
+  const line = copyLine(deal.deal_type as string | null, (deal.products_interested as string[] | null) ?? null);
+  const copy = copyFor(kind, isVcf, payload.arg1 ?? null, payload.milestone, line);
 
   // Resolve/ensure the GHL contact (email transport + system of record).
   let cfg: Awaited<ReturnType<typeof getGhlConfig>>;

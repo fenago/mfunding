@@ -27,6 +27,7 @@ import {
 import { renderMerchantEmail } from "../_shared/merchantEmail.ts";
 import { mergeMerchantDoc, sha256Hex } from "../_shared/merchantDocMerge.ts";
 import { recordMerchantContacts } from "../_shared/merchantIdentity.ts";
+import { dndRefusal } from "../_shared/merchantDnd.ts";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -93,8 +94,15 @@ Deno.serve(async (req) => {
       "amount_requested, use_of_funds",
     )
     .eq("id", deal.customer_id as string)
-    .maybeSingle();
+    // A concatenated select string defeats supabase-js's column inference
+    // (GenericStringError); name the row shape instead.
+    // deno-lint-ignore no-explicit-any
+    .maybeSingle<Record<string, any>>();
   if (cErr || !customer) return json({ error: "customer not found" }, 404);
+
+  // Do-Not-Contact: refuse before anything reaches the merchant (_shared/merchantDnd.ts).
+  const dnd = await dndRefusal(db, customer.id as string);
+  if (dnd) return json(dnd, 200);
 
   // --- Load the template. ---
   const { data: tmpl, error: tErr } = await db

@@ -709,7 +709,7 @@ export default function PlaybooksPage() {
     const prevIdx = currentIdx;
     setConfirmState({
       title: `${verb} to ${dealName(deal)}?`,
-      body: "MCA 04 emails the merchant the application to e-sign plus the secure upload link.",
+      body: "Sending enrolls the merchant in MCA 04 right now, which emails the application to e-sign plus the secure upload link.",
       confirmLabel: resend ? "Resend the docs" : "Send the docs",
       onConfirm: async () => {
         try {
@@ -719,8 +719,9 @@ export default function PlaybooksPage() {
           if (error) await invokeThrow(error);
           const res = data as { error?: string; reenrolled?: boolean };
           if (res?.error) throw new Error(res.error);
-          // First send: advancing to Application Sent fires MCA 04 via the stage move.
-          // Resend: the server already re-enrolled the contact, so don't move the stage.
+          // The server's direct enrollment in MCA 04 IS the send (first send and resend
+          // alike). The stage move below only records Application Sent — stage moves
+          // never send documents. Resend: already at the stage, so don't move it.
           if (!resend) await updateDealStatus(deal.id, "application_sent");
           await refreshDeal(deal.id);
           if (resend && res?.reenrolled === false) {
@@ -4057,6 +4058,7 @@ function DealContextBar({ deal, pipeline, campaign, onClear, onAdvance, onRefres
               onSendPartial={onSendPartial}
               onSendDocs={onSendDocs}
               onFillApplication={onFillApplication}
+              doNotContact={deal.customer?.do_not_contact}
             />
 
             {/* The merchant said "call me Thursday at 3" — book it HERE, on the
@@ -4203,6 +4205,7 @@ function DealContextBar({ deal, pipeline, campaign, onClear, onAdvance, onRefres
           onSendPartial={onSendPartial}
           onSendDocs={onSendDocs}
           onFillApplication={onFillApplication}
+          doNotContact={deal.customer?.do_not_contact}
         />
       </div>
     </div>
@@ -5357,6 +5360,7 @@ function StepCard({
               onSendPartial={() => onSendPartial(false)}
               onSendDocs={() => onSendDocs(false)}
               onFillApplication={onFillApplication}
+              doNotContact={deal?.customer?.do_not_contact}
             />
             <p className="mt-1.5 text-[11px] text-gray-500 dark:text-gray-400">
               Three ways to send: <b>Send partial</b> prefills what the lead told us and the merchant completes the

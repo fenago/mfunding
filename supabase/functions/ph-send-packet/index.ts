@@ -35,6 +35,7 @@ import {
 // Minting, reuse, expiry and the write+read-back verify are ONE definition in
 // _shared/bankLink.ts — this function used to carry its own copy of all four.
 import { ensureBankLink, writeBankLinkToContact } from "../_shared/bankLink.ts";
+import { dndRefusal } from "../_shared/merchantDnd.ts";
 // Fallbacks if ph_settings is missing a value (the settings row is the source of truth).
 const DEFAULT_CONNECT_FIELD_ID = "OUlkd6rcVZ4ZrYTuPob4"; // contact.ph_connect_bank_url
 
@@ -119,6 +120,10 @@ Deno.serve(async (req) => {
     return json({ error: "Could not resolve a customer from customerId / dealId / ghlContactId." }, 400);
   }
   customerId = customer.id;
+
+  // Do-Not-Contact: refuse before anything reaches the merchant (_shared/merchantDnd.ts).
+  const dnd = await dndRefusal(db, customerId);
+  if (dnd) return json(dnd, 200);
 
   // GHL config from the vault.
   let cfg: GhlConfig | null = null;

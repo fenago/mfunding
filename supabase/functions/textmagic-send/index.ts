@@ -26,6 +26,7 @@
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { corsHeaders, serviceClient } from "../_shared/ghl.ts";
+import { dndRefusal } from "../_shared/merchantDnd.ts";
 
 const TM_BASE = "https://rest.textmagic.com/api/v2";
 const MAX_CHARS = 1600;
@@ -154,6 +155,10 @@ Deno.serve(async (req) => {
   if (role === "closer" && deal.assigned_closer_id && deal.assigned_closer_id !== caller.id) {
     return json({ ok: false, error: "This deal belongs to another closer." }, 403);
   }
+
+  // Do-Not-Contact: refuse before anything reaches the merchant (_shared/merchantDnd.ts).
+  const dnd = await dndRefusal(db, deal.customer_id as string | null);
+  if (dnd) return json(dnd, 200);
 
   // ── Credentials ──
   const { data: creds, error: credErr } = await db.rpc("get_textmagic_creds");

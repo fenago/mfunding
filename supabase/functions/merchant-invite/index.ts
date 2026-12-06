@@ -25,6 +25,7 @@ import {
 import {
   ensureMerchantPortalUser, generatePortalMagicLink, buildPortalEmail,
 } from "../_shared/merchantPortal.ts";
+import { dndRefusal } from "../_shared/merchantDnd.ts";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -74,6 +75,10 @@ Deno.serve(async (req) => {
     .select("id, first_name, last_name, business_name, email, phone, ghl_contact_id, user_id")
     .eq("id", customerId).maybeSingle();
   if (cErr || !customer) return json({ error: `customer not found: ${cErr?.message ?? customerId}` }, 404);
+
+  // Do-Not-Contact: refuse before anything reaches the merchant (_shared/merchantDnd.ts).
+  const dnd = await dndRefusal(db, customerId);
+  if (dnd) return json(dnd, 200);
 
   const email = ((customer.email as string | null) ?? "").trim();
   if (!email) return json({ error: "This merchant has no email address on file." }, 422);
