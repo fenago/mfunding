@@ -43,6 +43,11 @@ export type Poster =
       builtTo: string;
       /** Why it is not downloadable. Printed, not hidden. */
       why: string;
+    }
+  | {
+      /** No sheet has been written for this line. Printed, not hidden. */
+      state: "none";
+      why: string;
     };
 
 const published = (slug: string): Poster => ({
@@ -58,6 +63,11 @@ export const POSTERS: Record<string, Poster> = {
   wc: published("momentum-working-capital"),
   bridge: published("momentum-bridge"),
   term: published("momentum-term-and-line-of-credit"),
+  asset: {
+    state: "none",
+    why:
+      "No merchant sheet exists for Asset-Backed Lending yet (line added 2026-12-06). Do not paraphrase one on a call — the collateral types, documents and pricing behind this line are unpublished by 1 West.",
+  },
   gig: published("momentum-gig"),
   relief: {
     state: "withheld",

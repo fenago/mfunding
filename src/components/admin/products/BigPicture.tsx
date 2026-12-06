@@ -46,6 +46,16 @@ const ROWS: Row[] = [
     speed: "1–3 days to decide",
   },
   {
+    id: "asset",
+    name: "Asset-Backed",
+    color: "#3c6e71",
+    when: "$100K+ · asset-backed (collateral types unpublished; never the owner's home) · can wait 2–4 weeks · $100K+/yr · 550+",
+    funders: ["1 West"],
+    app: { label: "1 West Package form (or a Lead)" },
+    docs: "No list published — ask 1 West",
+    speed: "2–4 weeks to fund",
+  },
+  {
     id: "wc",
     name: "Working Capital",
     color: "#1f8a5b",
@@ -152,7 +162,7 @@ export function BigPicture({ onPick }: { onPick: (lineId: string) => void }) {
               <div className="fp-bp-arrow">➜</div>
             </div>
 
-            {/* 2 — the six lines */}
+            {/* 2 — the lines */}
             <div className="fp-bp-lines">
               {ROWS.map((r) => (
                 <button
@@ -204,6 +214,10 @@ export function BigPicture({ onPick }: { onPick: (lineId: string) => void }) {
               Asking more than ~2× monthly revenue as an advance → redirect to
               Term or a smaller amount
             </span>
+          </div>
+          <div className="fp-bp-stops">
+            <b>Fits nowhere, or not ready?</b>
+            <span>Send it to 1 West as a Lead — business + one contact, up to 25%. Never consumer credit, never a hard stop above</span>
           </div>
           <div className="fp-bp-foot">
             Click a line to open its tab — section 2 has the step-by-step

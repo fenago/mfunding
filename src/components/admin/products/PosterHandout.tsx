@@ -39,6 +39,15 @@ export function PosterHandout({ lineId, lineName }: { lineId: string; lineName: 
     );
   }
 
+  if (poster.state === "none") {
+    return (
+      <div className="fp-post held">
+        <span className="fp-postlab">Merchant handout · none yet</span>
+        <div className="fp-postwhy">{poster.why}</div>
+      </div>
+    );
+  }
+
   if (poster.state === "withheld") {
     return (
       <div className="fp-post held">

@@ -25,7 +25,7 @@ import { LendiniSpreadCalc } from "@/components/admin/funder/LendiniSpreadCalc";
 import { WorkingCapitalCalc } from "@/components/admin/funder/WorkingCapitalCalc";
 import { TermLocCalc } from "@/components/admin/funder/TermLocCalc";
 import { SosLookup } from "@/components/admin/products/SosLookup";
-import { LINES, type FunderSlot, type ProductLine } from "@/components/admin/products/lines";
+import { LINES, ONE_WEST_CATCH_ALL, ONE_WEST_NOTES_RULE, type FunderSlot, type ProductLine } from "@/components/admin/products/lines";
 import { PortalLogin, type CredState, type PortalCredRow } from "@/components/admin/products/PortalLogin";
 import { PosterHandout } from "@/components/admin/products/PosterHandout";
 import { LineFlowView } from "@/components/admin/products/LineFlowView";
@@ -84,6 +84,37 @@ function Slot({
             {slot.tutorial.note ? <span className="fp-tutorial-note">{slot.tutorial.note}</span> : null}
           </span>
         </a>
+      ) : null}
+
+      {/* The product map also sits outside the collapse — "can 1 West take
+          this?" is a question asked before anybody opens the detail. */}
+      {slot.productMap?.length ? (
+        <details className="fp-pmap">
+          <summary className="fp-pmap-sum">What {slot.shortName ?? slot.name} can take — product map</summary>
+          <div className="fp-pmap-scroll">
+            <table className="fp-pmap-tab">
+              <thead>
+                <tr>
+                  <th>{slot.shortName ?? slot.name} product</th>
+                  <th>Their range</th>
+                  <th>Momentum line</th>
+                  <th>Where {slot.shortName ?? slot.name} sits</th>
+                </tr>
+              </thead>
+              <tbody>
+                {slot.productMap.map((r) => (
+                  <tr key={r.product} className={r.primary ? "fp-pmap-pri" : r.stop ? "fp-pmap-stop" : undefined}>
+                    <td><b>{r.product}</b>{r.inferred ? <span className="fp-unver">inferred</span> : null}</td>
+                    <td>{r.range}</td>
+                    <td>{r.line}</td>
+                    <td><b>{r.position}</b></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {slot.productMapNote ? <div className="fp-pmap-note">{slot.productMapNote}</div> : null}
+        </details>
       ) : null}
 
       {open ? null : (
@@ -547,6 +578,14 @@ export default function ProductLinesPage() {
           </p>
         </header>
 
+        {/* The catch-all routing rule sits above every tab: it is the answer
+            when a file fits none of them, so it cannot live inside one. */}
+        <div className="fp-nofit">
+          <b>{ONE_WEST_CATCH_ALL.title}</b>
+          <p>{ONE_WEST_CATCH_ALL.body}</p>
+          <p>{ONE_WEST_NOTES_RULE}</p>
+        </div>
+
         <BigPicture onPick={setTab} />
 
         <div className="tabs" role="tablist" aria-label="Product line">
@@ -605,6 +644,19 @@ const EXTRA_CSS = `
 .fcs .fp-ptoggle:hover .fp-pmore{color:var(--accent-ink)}
 .fcs .fp-pshut{padding:12px 18px 14px;font-size:12.5px;color:var(--ink-soft);line-height:1.5}
 .fcs .fp-pshut b{color:var(--ink)}
+.fcs .fp-pmap{margin:10px 18px 0;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+.fcs .fp-pmap-sum{cursor:pointer;padding:8px 12px;font-size:13px;font-weight:800;color:var(--accent-ink)}
+.fcs .fp-pmap[open] .fp-pmap-sum{border-bottom:1px solid var(--line-soft)}
+.fcs .fp-pmap-scroll{overflow-x:auto}
+.fcs .fp-pmap-tab{width:100%;border-collapse:collapse;font-size:12.5px;line-height:1.45}
+.fcs .fp-pmap-tab th{text-align:left;padding:6px 10px;font-size:10.5px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--ink-faint);border-bottom:1px solid var(--line)}
+.fcs .fp-pmap-tab td{padding:6px 10px;border-bottom:1px solid var(--line-soft);vertical-align:top;color:var(--ink)}
+.fcs .fp-pmap-tab tr.fp-pmap-pri td{background:color-mix(in srgb,var(--accent) 10%,var(--panel))}
+.fcs .fp-pmap-tab tr.fp-pmap-stop td{background:var(--d-bg);color:var(--d)}
+.fcs .fp-pmap-note{padding:8px 12px 10px;font-size:11.5px;color:var(--ink-soft);line-height:1.5}
+.fcs .fp-nofit{margin:16px 0 0;padding:12px 16px;border:2px solid var(--accent);border-radius:var(--radius);background:color-mix(in srgb,var(--accent) 7%,var(--panel))}
+.fcs .fp-nofit b{display:block;font-size:14.5px;color:var(--accent-ink)}
+.fcs .fp-nofit p{margin:6px 0 0;font-size:13px;line-height:1.55;color:var(--ink)}
 .fcs .fp-cklist{display:block;margin-top:6px}
 .fcs .fp-cktag{display:inline-block;margin:0 4px 4px 0;padding:1px 7px;border-radius:5px;background:var(--d-bg);color:var(--d);border:1px solid color-mix(in srgb,var(--d) 25%,transparent);font-size:11.5px;font-weight:700;line-height:1.7}
 .fcs .fp-lastbar{margin:14px 0 0;padding:9px 14px;border:1px dashed var(--line);border-bottom:none;

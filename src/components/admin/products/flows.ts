@@ -665,11 +665,88 @@ const RELIEF: LineFlow = {
   ],
 };
 
+// ── 7 ── ASSET-BACKED ────────────────────────────────────────────────────────
+// Built 2026-12-06 from the 1 West Partner Guide (filed 2026-10-30) and a
+// read-only look at partners.1west.com's New Deal forms. 1 West publishes no
+// document list for asset-backed, so the documents below are what their reps
+// told us for the brokered route on other products — marked as such.
+const ASSET: LineFlow = {
+  blockers: [
+    "Collateral types, 1 West's compensation and the required documents are all unpublished for asset-backed. Ask Mike Bernier (mike@1west.com, (516) 272-2110) before promising a borrower anything.",
+  ],
+  steps: [
+    {
+      title: "Qualify on the call",
+      who: "Setter",
+      detail:
+        "Needs $100,000 – $10,000,000 and can wait 2–4 weeks. 1 West's minimum: $100K/yr annual gross revenue, 6+ months in business, 550+ FICO, $1,000 average daily balance. Ask what asset they would put up — and promise nothing about it.",
+      stops: ["Under $100,000", "The asset is the owner's home — that is 1 West's home equity line, consumer credit, which we do not place"],
+      fallback: "Under $100K or not asset-backed → check the other lines first. Fits none (and is not consumer credit or a hard stop) → a 1 West Lead, the catch-all rule",
+    },
+    {
+      title: "Decide Lead or Package",
+      who: "Closer",
+      detail:
+        "Package (full file, 50% of 1 West's compensation) whenever the borrower will give documents. Lead (business + one contact, up to 25%) when they won't. Check 1 West's Deals list first so a Package does not duplicate an earlier Lead.",
+    },
+    {
+      title: "Collect the file",
+      who: "Processor",
+      detail:
+        "Signed application with the owner's SSN and 4 months of statements — the brokered-route baseline from 1 West's reps. Then ask 1 West what an asset-backed lender needs on top; they publish no list.",
+    },
+    {
+      title: "Submit on partners.1west.com",
+      who: "Processor",
+      detail:
+        "New Deal → Lead or Package. Under \u201CYour notes\u201D: salesperson = Dr. Ernesto Lee, tracking ID = our MF- deal number. Say \u201Casset-backed\u201D and describe the asset in \u201CNotes for 1West\u201D — the forms have no product field. Tick the consent box only if the owner actually agreed.",
+    },
+    {
+      title: "1 West matches a lender",
+      who: "Funder",
+      detail: "A marketplace: the file goes across their lender pool and the matched lender's own terms govern. Published envelope 8–14% APR, 1–30 years, monthly payments — a range across their network, not a rate to quote.",
+    },
+    {
+      title: "Borrower reviews offers and signs",
+      who: "Merchant",
+      detail: "Per 1 West's guide: review offers, order the contract, sign, get funded. 2–4 weeks to fund for asset-backed.",
+    },
+    {
+      title: "We are paid",
+      who: "Funder",
+      detail: "50% (Package) or up to 25% (Lead) of 1 West's compensation, within 30 calendar days of 1 West receiving it. The compensation figure itself is unknown. The MF- tracking ID is how the payout is matched to our deal.",
+    },
+  ],
+  collect: [
+    { label: "Everything on our application", why: "The base for a Package." },
+    { label: "SSN — required, not optional", gap: true, why: "1 West's reps require the owner's SSN on brokered files. Optional on our form." },
+    { label: "What the asset is, and who owns it", gap: true, why: "Our application has no collateral field. Which assets 1 West's lenders accept is unpublished." },
+    { label: "Owner's consent to contact by 1 West and its lenders", gap: true, why: "The 1 West Lead form makes us attest to it. Note it on the deal." },
+  ],
+  funders: [
+    {
+      funder: "1 West — primary",
+      product: "Asset-backed financing",
+      route: "partners.1west.com → New Deal → Package (full file) or Lead (business + one contact)",
+      docs: [
+        { doc: "Completed application — with the owner's SSN", when: "submit", file: "type", src: "1 West reps on the brokered route (Ria Khan 7/7 · Pankaj Pandey 9/10) — not asset-backed specific" },
+        { doc: "4 months of statements", when: "submit", file: "type", src: "Ria Khan 7/7 — not asset-backed specific" },
+        { doc: "Evidence of the asset", when: "submit", condition: "inferred — 1 West publishes no list", file: "other", src: "Our inference; ask 1 West" },
+      ],
+      notes: [
+        "1 West Partner Guide (2026-10-30): $100K–$10M, 2–4 weeks, 1–30 years, monthly, 8–14% APR.",
+        "Collateral types not published — ask 1 West (Mike Bernier, mike@1west.com, (516) 272-2110).",
+      ],
+    },
+  ],
+};
+
 export const FLOWS: Record<string, LineFlow> = {
   micro: MICRO,
   wc: WC,
   bridge: BRIDGE,
   term: TERM,
+  asset: ASSET,
   gig: GIG,
   relief: RELIEF,
 };

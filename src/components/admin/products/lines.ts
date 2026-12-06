@@ -68,6 +68,26 @@ export type FunderSlot = {
   /** What we do NOT know. Never leave empty when something is unknown. */
   gaps: string[];
   contacts: { name: string; title?: string; email?: string; phone?: string }[];
+  /**
+   * A marketplace's own product list mapped onto OUR lines. Rendered as a
+   * collapsible table outside the card's "Show detail" collapse.
+   */
+  productMap?: ProductMapRow[];
+  /** One-line footnote under the product map — sources and inferences. */
+  productMapNote?: string;
+};
+
+export type ProductMapRow = {
+  product: string;
+  range: string;
+  line: string;
+  position: string;
+  /** The mapping is our inference, not the funder's words. */
+  inferred?: boolean;
+  /** This funder is the primary on the mapped line. */
+  primary?: boolean;
+  /** Do not place. */
+  stop?: boolean;
 };
 
 export type LineCheck = {
@@ -337,27 +357,58 @@ const MICRO: ProductLine = {
   ],
 };
 
-// 1 West sits at the END of both MCA lines, and the same card is used on each
-// so they cannot drift apart. It is a function rather than a shared object
-// because each line renders its own copy and nothing should be able to mutate
-// a slot another line is showing.
-function LAST_RESORT_1WEST(lane: "advance" | "credit" = "advance"): FunderSlot {
-  // 1 West sits last on three lines now, and the reason is the same on all
-  // three: it is a marketplace, so a decline can mean 45-50 lenders declined
-  // at once and the direct funders above are burned. What changes between the
-  // lanes is WHICH of their products is in play and therefore which of their
-  // numbers matter — so the box and the pricing speak to the lane, and the
-  // rest of the card is identical wherever it appears.
+// 1 West appears on four lines, and the same card is used on each so they
+// cannot drift apart. It is a function rather than a shared object because
+// each line renders its own copy and nothing should be able to mutate a slot
+// another line is showing.
+//
+// On Working Capital, Bridge and Term & LOC it is the LAST RESORT, and that is
+// a rule. On Asset-Backed it is the PRIMARY — the only funder we have for that
+// product (owner's decision 2026-12-06) — so on that lane nothing on the card
+// may say "last resort".
+
+/** The 1 West Partner Guide (filed 2026-10-30) mapped onto our lines. Rendered once, on every 1 West card. */
+const ONE_WEST_PRODUCT_MAP: ProductMapRow[] = [
+  { product: "Short-term financing", range: "$500 – $2M · funds in 2–24 hours · 3–24 months · 12–99% APR", line: "Working Capital and Bridge", position: "Last resort", inferred: true },
+  { product: "Long-term financing (term loan)", range: "$25K – $1M · 3–7 days · 2–7 years · 8–19% APR", line: "Term & Line of Credit", position: "Last — after UCS and GoKapital" },
+  { product: "Line of credit", range: "$2.5K – $250K · 2–24 hours · 6–24 months · 12–72% APR", line: "Term & Line of Credit", position: "Last resort" },
+  { product: "Equipment financing", range: "$5K – $2M · 1–5 days · 2–7 years · 7–15% APR", line: "Term & Line of Credit", position: "Last resort" },
+  { product: "SBA loan", range: "$50K – $10M · 1–2 months · 5–10 years · 8–12% APR", line: "Term & Line of Credit", position: "Last resort" },
+  { product: "Asset-backed financing", range: "$100K – $10M · 2–4 weeks · 1–30 years · 8–14% APR", line: "Asset-Backed Lending", position: "PRIMARY", primary: true },
+  { product: "Personal loan · Home equity line", range: "$5K – $50K at 9–36% APR · $50K – $10M at 8–14% APR", line: "Consumer credit — no Momentum line", position: "DO NOT PLACE", stop: true },
+];
+
+const ONE_WEST_PRODUCT_MAP_NOTE =
+  "Short-term → our advance lines is INFERRED: the guide never uses the word “advance”. You do not pick the product on 1 West's forms — neither the Lead nor the Package form has a product field, so their lenders decide what to offer. Say what the merchant wants in “Notes for 1West”. Source: 1 West Partner Guide, filed 2026-10-30.";
+
+/** The catch-all — the owner's rule of 2026-12-06. Printed on the page header and on every 1 West card. */
+export const ONE_WEST_CATCH_ALL = {
+  title: "Doesn't fit anywhere, or not ready? It goes to 1 West as a LEAD.",
+  body:
+    "A merchant who won't give documents, a file under every direct funder's box, an odd product, anything that fits no Momentum line: submit it as a 1 West Lead — the business plus one contact; 1 West does the rest and we get up to 25% of their compensation. A file that DOES fit a line still follows that line's order. NEVER send consumer credit this way — a personal loan, a home equity line, or anything for an individual's personal use — and never a merchant our hard stops exclude (in a debt-settlement program, or Do Not Contact). The tradeoff: a Lead still puts the merchant in front of 1 West's 45–50 lender pool, after which we have less control, and a later Package of the same merchant may land as a duplicate — check 1 West's Deals list before you send a Package for a merchant already sent as a Lead.",
+};
+
+/** How to fill 1 West's "Your notes" fields — the owner's rule of 2026-12-06. Same text everywhere it appears. */
+export const ONE_WEST_NOTES_RULE =
+  "On EVERY 1 West submission, Lead or Package, fill both “Your notes” fields. “Your salesperson on this deal” = Dr. Ernesto Lee. “Your tracking ID” = our deal number, MF-YYYY-NNNN (e.g. MF-2026-0013). Why: the tracking ID is OUR reference, not theirs — it ties 1 West's deal list and payout reports back to our deal so commission can be reconciled. Every deal row in our app is numbered automatically when it is created (495 of 495 carry one, 2026-12-06), so a raw lead with no number has no deal yet: create the deal in our app first and use the number it gets.";
+
+function ONE_WEST_SLOT(lane: "advance" | "credit" | "asset" = "advance"): FunderSlot {
+  // What changes between the lanes is WHICH of their products is in play and
+  // therefore which of their numbers matter — and, on the asset lane, where
+  // 1 West sits. The rest of the card is identical wherever it appears.
   const credit = lane === "credit";
+  const asset = lane === "asset";
   return {
-    role: "Secondary",
-    name: "1 West — last resort, and that is a rule",
+    role: asset ? "Primary" : "Secondary",
+    name: asset ? "1 West — the only funder on this line" : "1 West — last resort, and that is a rule",
     shortName: "1 West",
     lenderId: "e5e606c8-55dd-4490-9030-69214179a88b",
     liveToday: true,
-    liveNote: credit
-      ? "Live vendor, recipe ACTIVE, delivery proven — 5 sends, 5 replies. Their VP of Business Development confirmed on a call 2026-10-23 that they broker TERM LOANS, LINES OF CREDIT, SBA and EQUIPMENT, so everything this line sells can go here. It goes here LAST. UCS and GoKapital are direct relationships that pay a published rate; 1 West pays a share of a number we never see, and one submission can exhaust a 45-50 lender pool. Our agreement with them carries no clawback and no non-circumvention clause, which is a real advantage once the file is here."
-      : "Live vendor, recipe ACTIVE, delivery proven — 5 sends, 5 replies. Our agreement with them carries NO clawback and NO non-circumvention clause, which is a genuine advantage over every other funder on this shelf. Go here AFTER the direct funders, never before.",
+    liveNote: asset
+      ? "Live vendor, recipe ACTIVE, delivery proven on other products — 5 sends, 5 replies. Asset-backed financing is one of the eight products in their Partner Guide (filed 2026-10-30), and 1 West is the only route we have to it, so on this line it is the PRIMARY. We have never sent them an asset-backed file. Our agreement with them carries no clawback and no non-circumvention clause."
+      : credit
+        ? "Live vendor, recipe ACTIVE, delivery proven — 5 sends, 5 replies. Their VP of Business Development confirmed on a call 2026-10-23 that they broker TERM LOANS, LINES OF CREDIT, SBA and EQUIPMENT, so everything this line sells can go here. It goes here LAST. UCS and GoKapital are direct relationships that pay a published rate; 1 West pays a share of a number we never see, and one submission can exhaust a 45-50 lender pool. Our agreement with them carries no clawback and no non-circumvention clause, which is a real advantage once the file is here."
+        : "Live vendor, recipe ACTIVE, delivery proven — 5 sends, 5 replies. Our agreement with them carries NO clawback and NO non-circumvention clause, which is a genuine advantage over every other funder on this shelf. Go here AFTER the direct funders, never before.",
     routes: [
       { kind: "email", value: "partnersubs@1west.com", note: "Brokered route — application + 4 months of statements. Yasemin's team works ISO files" },
       { kind: "selfserve", value: "https://apply.1west.com/?iso=a10PZ00000socCfYAI", note: "Referral route. Our ISO code is inside the link — a retyped or shortened link pays us nothing" },
@@ -372,10 +423,27 @@ function LAST_RESORT_1WEST(lane: "advance" | "credit" = "advance"): FunderSlot {
     tutorial: {
       url: "https://claude.ai/artifact/VbRvdSuNSRge4ooqgUQqAq",
       label: "Step-by-step tutorial: signing in to 1 West and submitting a Package",
-      note: "A product map of everything 1 West can take and how each one maps to our lines, plus 6 marked-up screenshots: the emailed sign-in link, Lead vs Package (up to 25% referred vs 50% brokered) and how to choose, the Package form, and the stop before \"Continue to document upload\". 1 West is still LAST RESORT, and it wants 4 months of statements.",
+      note: asset
+        ? "A product map of everything 1 West can take and how each one maps to our lines, plus 6 marked-up screenshots: the emailed sign-in link, Lead vs Package (up to 25% referred vs 50% brokered) and how to choose, the Package form, and the stop before \"Continue to document upload\". On this line 1 West is the PRIMARY."
+        : "A product map of everything 1 West can take and how each one maps to our lines, plus 6 marked-up screenshots: the emailed sign-in link, Lead vs Package (up to 25% referred vs 50% brokered) and how to choose, the Package form, and the stop before \"Continue to document upload\". On this line 1 West is still LAST RESORT, and it wants 4 months of statements.",
     },
+    productMap: ONE_WEST_PRODUCT_MAP,
+    productMapNote: ONE_WEST_PRODUCT_MAP_NOTE,
     box: [
-      ...(credit
+      ...(asset
+      ? [
+          { k: "Funding", v: "$100,000 – $10,000,000 — 1 West Partner Guide, asset-backed column" },
+          { k: "Time to fund", v: "2 – 4 weeks — same source" },
+          { k: "Term", v: "1 – 30 years, monthly payments — same source" },
+          { k: "Minimum qualification", v: "$100K/yr annual gross revenue · 6+ months in business · 550+ FICO · $1,000 average daily balance" },
+          { k: "Ideal", v: "$250K+/yr · 2+ years · 600+ FICO · $2,500 average daily balance" },
+          { k: "Premium", v: "$500K+/yr · 5+ years · 650+ FICO · $5,000 average daily balance" },
+          { k: "⚠ One band for all eight products", v: "The guide prints ONE qualification band beneath all eight products, not one per product. It is the door into 1 West, not an asset-backed credit box — the lender that picks the file up will have its own" },
+          { k: "Collateral types", v: "not published — ask 1 West (Mike Bernier, mike@1west.com, (516) 272-2110)", missing: true },
+          { k: "Documents required", v: "not published — 1 West prints no document list for asset-backed", missing: true },
+          { k: "Excluded states / industries", v: "not published for asset-backed", missing: true },
+        ]
+      : credit
       ? [
           { k: "What they broker on this line", v: "TERM LOAN, LINE OF CREDIT, SBA and EQUIPMENT — all four confirmed by their VP of Business Development on a call 2026-10-23. NOT invoice factoring, which our record wrongly claimed" },
           { k: "Funding", v: "$5,000 – $1,000,000 — same call" },
@@ -398,15 +466,26 @@ function LAST_RESORT_1WEST(lane: "advance" | "credit" = "advance"): FunderSlot {
           { k: "Max positions", v: "not recorded", missing: true },
         ]),
       {
-        k: "What 1 West can take",
-        v: "Eight products per their Partner Guide (filed 2026-10-30), and you do NOT choose between them: neither the Package nor the Lead form has a product field, so their lenders decide what to offer. Put what the merchant wants in \"Notes for 1West\". SHORT-TERM ($500–$2M, 12–99% APR) → Working Capital and Bridge, last resort on both. LONG-TERM ($25K–$1M, 8–19%), LINE OF CREDIT ($2.5K–$250K, 12–72%), EQUIPMENT ($5K–$2M, 7–15%) and SBA ($50K–$10M, 8–12%) → Term & Line of Credit, last resort. ASSET-BACKED ($100K–$10M, 8–14%) → no Momentum line names it; ask the owner first. PERSONAL LOAN and HOME EQUITY LINE → DO NOT PLACE (consumer credit). Not on Micro or Gig. Full map in the tutorial",
-      },
-      {
         k: "Lead or Package?",
-        v: "PACKAGE = the full file, 50% of 1 West's compensation. Send one whenever we already hold a signed application + 4 months of statements: it doubles our share for little extra work, and we then own the stip-chasing. LEAD = contact information only, UP TO 25% at most. Use it only when the merchant won't give us documents or we can't work the file and 1 West would otherwise get nothing. The self-serve link pays the same as a Lead. Either way 1 West is last resort, and either way one submission reaches 45–50 lenders. The portal FAQ says nothing on this; the split is the owner's ruling of 2026-10-30",
+        v: asset
+          ? "PACKAGE = the full file, 50% of 1 West's compensation; we then own the stip-chasing. LEAD = the business plus one contact, UP TO 25% at most, and 1 West does the rest. On this line, Package whenever the merchant will give documents. A Lead is right when they won't. The self-serve link pays the same as a Lead. The split is the owner's ruling of 2026-10-30; the portal FAQ says nothing on it"
+          : "PACKAGE = the full file, 50% of 1 West's compensation. Send one whenever we already hold a signed application + 4 months of statements: it doubles our share for little extra work, and we then own the stip-chasing. LEAD = contact information only, UP TO 25% at most. Use it only when the merchant won't give us documents or we can't work the file and 1 West would otherwise get nothing. The self-serve link pays the same as a Lead. Either way 1 West is last resort on this line, and either way one submission reaches 45–50 lenders. The portal FAQ says nothing on this; the split is the owner's ruling of 2026-10-30",
+      },
+      { k: "Doesn't fit anywhere?", v: ONE_WEST_CATCH_ALL.body },
+      { k: "“Your notes” — every submission", v: ONE_WEST_NOTES_RULE },
+      {
+        k: "Lead consent",
+        v: "The Lead form ends with a checkbox where WE confirm the business owner agreed to calls, texts and email from 1 West and its lending partners and to their information being shared with lenders, and that we can prove that consent on request (read from the form 2026-12-06). Do not tick it unless the owner actually agreed — on the call, and noted on the deal",
       },
     ],
-    pricing: credit
+    pricing: asset
+      ? [
+          { k: "Shape", v: "A marketplace, not a lender. 1 West runs the file across its partner lenders (“50+ lenders” in the guide; 45–50 per their reps) and the matched lender's own pricing governs" },
+          { k: "Published envelope", v: "8–14% APR for asset-backed, across their lender network — 1 West Partner Guide. A range they publish, not a rate to quote a borrower" },
+          { k: "Decision", v: "The guide's process says “Get Approved in 24 Hours or Less” for 1 West generally; for asset-backed specifically it gives 2–4 weeks to fund" },
+          { k: "Fees to the borrower", v: "not published", missing: true },
+        ]
+      : credit
       ? [
           { k: "Shape", v: "A marketplace, not a funder. They run the file across 45–50 partner lenders on the ABLE engine; the matched lender's own pricing governs, and 1 West never quotes a rate of its own" },
           { k: "Decision", v: "24 hours or less" },
@@ -420,19 +499,30 @@ function LAST_RESORT_1WEST(lane: "advance" | "credit" = "advance"): FunderSlot {
         ],
     pay: {
       headline: "50% brokered (Package) · up to 25% referred (Lead)",
-      basis:
-        "A share of 1 WEST'S compensation, not points on the funded amount. Broker it ourselves — take the application, chase the stips, work the file — and we get 50%. Send a Lead (contact details only) or hand the merchant the self-serve link and let 1 West do the work, and we get up to 25% at most. Owner's ruling, settled. Either way it is a share of a number we never see, so a 1 West file cannot be forecast the way a direct one can.",
+      basis: asset
+        ? "A share of 1 WEST'S compensation, not points on the funded amount — and we do not know what 1 West's compensation is on an asset-backed deal. Nobody has asked. So no dollar figure is printed for this line, and none should be quoted or forecast until Mike Bernier answers."
+        : "A share of 1 WEST'S compensation, not points on the funded amount. Broker it ourselves — take the application, chase the stips, work the file — and we get 50%. Send a Lead (contact details only) or hand the merchant the self-serve link and let 1 West do the work, and we get up to 25% at most. Owner's ruling, settled. Either way it is a share of a number we never see, so a 1 West file cannot be forecast the way a direct one can.",
       timing: "Within 30 calendar days of 1 West receiving its own compensation.",
     },
-    track:
-      "5 submissions, 5 declines, zero funded. Three came back on a single day, and one of them read “Declined from Ondeck.” — a partner's answer printed as their own.",
+    track: asset
+      ? "Zero asset-backed submissions. Across all products: 5 submissions, 5 declines, zero funded."
+      : "5 submissions, 5 declines, zero funded. Three came back on a single day, and one of them read “Declined from Ondeck.” — a partner's answer printed as their own.",
     evidence: [
       "Processor worksheet 2026-10-27 — confirmed on a call with Michael Bernier, VP of Business Development, 2026-10-23",
       "1 West Partner Guide (filed 2026-10-30) — 8 products with APR ranges and a qualification band",
       "ISO Application With W9_ACH.pdf, 07/24/2026 — the referral-rate language",
       "funder_replies — the five declines, verbatim",
+      "partners.1west.com New Deal → Lead form, read 2026-12-06 (nothing submitted) — the “Your notes” fields and the consent checkbox",
     ],
-    gaps: credit
+    gaps: asset
+      ? [
+          "WHICH ASSETS. The guide names no collateral type. Do not tell a borrower that equipment, receivables, inventory, real estate or anything else qualifies until 1 West says so",
+          "What 1 West's compensation is on asset-backed — we take 50% or up to 25% of a number nobody has asked for",
+          "What documents an asset-backed file needs — 1 West publishes no list. The “application + 4 months of statements” on our brokered route came from their reps about MCA files",
+          "The qualification band is marketplace-wide, not asset-backed-specific, so the floor the actual lender applies is unknown",
+          "Their partner guide also lists a PERSONAL LOAN and a HOME EQUITY LINE with no consumer-lending caveat of any kind. We are a commercial broker and place neither",
+        ]
+      : credit
       ? [
           "🚨 THE LOCKOUT. A decline here can mean their whole 45–50 lender pool declined, not one funder. Ask the borrower who already has their file, and go to UCS and GoKapital first — this is why 1 West is last on this line",
           "🚨 Their partner guide lists a PERSONAL LOAN and a HOME EQUITY LINE among its eight products, with no consumer-lending caveat, disclaimer, licence or NMLS reference of any kind. This line sells CREDIT, so the temptation is here and nowhere else on the shelf. We are a commercial broker. Do not place either, do not mention either, until somebody establishes whether the partner channel is even permitted to",
@@ -588,7 +678,7 @@ const WORKING_CAPITAL: ProductLine = {
       { name: "Dean Simms — direct line", phone: "(312) 819-4083" },
     ],
   },
-  lastResort: LAST_RESORT_1WEST(),
+  lastResort: ONE_WEST_SLOT(),
   calculator: "wc",
   checklist: [
     { id: "c-shopped", group: "Ask FIRST", label: "You have asked who else already has this merchant's file", hard: true, why: "The highest-value question on any MCA call. If a marketplace has shopped them, dozens of funders have already seen the file and a fresh submission comes back as “ineligible due to recent decline”." },
@@ -781,7 +871,7 @@ const BRIDGE: ProductLine = {
       { name: "Partner desk", email: "prm@thelcfgroup.com" },
     ],
   },
-  lastResort: LAST_RESORT_1WEST(),
+  lastResort: ONE_WEST_SLOT(),
   calculator: "lendini",
   checklist: [
     { id: "b-shopped", group: "Ask FIRST", label: "You have asked who else already has this merchant's file", hard: true, why: "A merchant on this line has usually been shopped already. If a marketplace has had it, dozens of funders have seen it and a fresh submission comes back as “ineligible due to recent decline”." },
@@ -965,7 +1055,7 @@ const TERM: ProductLine = {
       { name: "Toll-free", phone: "866-257-2973" },
     ],
   },
-  lastResort: LAST_RESORT_1WEST("credit"),
+  lastResort: ONE_WEST_SLOT("credit"),
   calculator: "term",
   checklist: [
     { id: "t-order", group: "Qualify", label: "You are going UCS first, GoKapital second, 1 West last", hard: true, why: "The ordering is a rule, not a preference. UCS and GoKapital are direct relationships that publish what they pay us per product. 1 West is a marketplace: one submission puts the file in front of 45–50 lenders at once, so a decline there can burn the direct funders you have not tried yet, and it pays us a share of a number we have never seen. Everything above it first." },
@@ -1280,4 +1370,51 @@ const RELIEF: ProductLine = {
   ],
 };
 
-export const LINES: ProductLine[] = [MICRO, WORKING_CAPITAL, BRIDGE, TERM, GIG, RELIEF];
+// ── 7 ── ASSET-BACKED LENDING ────────────────────────────────────────────────
+// Owner's decision 2026-12-06. A credit product, so lending language is
+// correct. 1 West is the ONLY funder we have for it, so it is the PRIMARY here
+// and nowhere else. Every figure comes from the 1 West Partner Guide (filed
+// 2026-10-30, lender_documents 6626a9c3), which is one page and says nothing
+// about collateral types, documents or what 1 West earns — so those are
+// printed as unknown rather than filled in.
+const ASSET: ProductLine = {
+  id: "asset",
+  tab: "Asset-Backed",
+  name: "Momentum Asset-Backed Lending",
+  vocab: "credit",
+  range: "$100,000 – $10,000,000",
+  tagline: "Larger, longer asset-backed credit, placed through 1 West. Which assets count is not published.",
+  whoFor:
+    "An established business that needs $100,000 or more, can wait 2–4 weeks, and wants a term of up to 30 years with monthly payments. At 1 West's minimum: $100K/yr annual gross revenue, 6+ months trading, 550+ FICO and a $1,000 average daily balance. Which assets count as collateral is NOT published, so the asset question goes to 1 West before anything is promised.",
+  warning: {
+    tone: "warn",
+    title: "One funder, never used for this product, and we do not know what it pays",
+    body:
+      "1 West is the only route we have to asset-backed financing, and we have never sent them an asset-backed file. Three things are unknown and are printed below as unknown: which collateral types they accept, what 1 West earns on the deal (we get 50% of it brokered, up to 25% referred), and which documents the file needs. Do not quote a rate, a timeline beyond their published 2–4 weeks, or a dollar commission.",
+  },
+  primary: ONE_WEST_SLOT("asset"),
+  noSecondary:
+    "1 West is the only funder in our network with an asset-backed product, per the owner's decision of 2026-12-06. No second funder is listed rather than padding the slot with one that cannot take the file.",
+  checklist: [
+    { id: "a-amt", group: "Qualify on the call", label: "They need $100,000 or more", hard: true, why: "The bottom of 1 West's asset-backed range ($100K – $10M, Partner Guide). Under $100K, it is not this line." },
+    { id: "a-band", group: "Qualify on the call", label: "$100K+/yr revenue, 6+ months trading, 550+ FICO, $1,000+ average daily balance", hard: true, why: "1 West's MINIMUM band. Ideal is $250K / 2+ years / 600 / $2,500; Premium is $500K / 5+ years / 650 / $5,000. The guide prints one band for all eight products, so the lender that takes an asset-backed file may want more." },
+    { id: "a-asset", group: "Qualify on the call", label: "You know what asset they would put up — and you have promised NOTHING about whether it qualifies", hard: true, why: "1 West publishes no list of accepted collateral. Write down what the borrower has and ask 1 West (Mike Bernier, mike@1west.com, (516) 272-2110). If the asset is the owner's HOME, stop — 1 West sells a separate home equity line, which is consumer credit and we do not place it." },
+    { id: "a-time", group: "Qualify on the call", label: "The borrower understands this takes 2–4 weeks", hard: true, why: "1 West's published time to fund for asset-backed. It is not same-day money." },
+    { id: "a-lang", group: "Qualify on the call", label: "You are using LENDING language", why: "This is credit. Loan, borrower, term, collateral, APR are all correct here — never on the advance lines." },
+    { id: "a-lop", group: "Decide", label: "Package if they will give documents; Lead if they won't", hard: true, why: "Package = the full file and 50% of 1 West's compensation. Lead = business plus one contact, up to 25%, and 1 West does the rest. A Lead still reaches 1 West's whole lender pool, and a later Package for the same merchant may be a duplicate — check 1 West's Deals list first." },
+    { id: "a-docs", group: "Collect", label: "Signed application and 4 months of business bank statements — then ask 1 West what else", hard: true, why: "1 West publishes NO document list for asset-backed. Application + 4 months is what their reps told us for the brokered route on MCA files; an asset-backed lender will almost certainly want evidence of the asset too (inferred) — ask before you tell the borrower the file is complete." },
+    { id: "a-ssn", group: "Collect", label: "Owner's SSN", why: "1 West's reps required it on brokered files. It is optional on our own form." },
+    { id: "a-consent", group: "Before you submit", label: "The owner agreed to be contacted by 1 West and its lenders, and the deal records how, when and on which number", hard: true, why: "The Lead form makes US confirm that consent — calls, texts and email from 1 West and its lending partners — and say we can prove it. Record the date, the channel (signed application or the call), the mobile number and who took it. Never tick that box on an assumption." },
+    { id: "a-notes", group: "Before you submit", label: "\u201CYour salesperson\u201D = Dr. Ernesto Lee · \u201CYour tracking ID\u201D = our MF- deal number", hard: true, why: ONE_WEST_NOTES_RULE },
+    { id: "a-nofig", group: "Before you submit", label: "You have quoted NOBODY a commission figure on this line", hard: true, why: "We take a share of 1 West's compensation, and we do not know what that is on an asset-backed deal. Record it as unknown." },
+  ],
+  openQuestions: [
+    "Which collateral types does 1 West accept on asset-backed financing? The Partner Guide names none. Ask Mike Bernier (mike@1west.com, (516) 272-2110).",
+    "What is 1 West's own compensation on an asset-backed deal? We get 50% of it brokered and up to 25% referred, and nobody has asked what it is — so nothing on this line can be forecast.",
+    "Which documents does an asset-backed file need? 1 West publishes no list.",
+    "Does the marketplace-wide qualification band apply to asset-backed as printed, or does the lender that takes the file set its own floor?",
+    "The Product Fit card (src/lib/productFit.ts) does not score this line yet, and there is no merchant one-pager for it.",
+  ],
+};
+
+export const LINES: ProductLine[] = [MICRO, WORKING_CAPITAL, BRIDGE, TERM, ASSET, GIG, RELIEF];
