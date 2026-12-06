@@ -32,6 +32,10 @@ import { dealFieldOf } from "@/lib/maskedDeal";
 import { updateDealStatus, updateCustomerAdditionalEmails } from "../../services/dealService";
 import EnrichmentCard, { type EnrichmentUseField } from "./EnrichmentCard";
 import type { DealWithCustomer } from "../../types/deals";
+import CreditProductSections, {
+  ProductRequestedSelect, EMPTY_CREDIT, creditFromRow, creditPayload, creditProblems,
+  isCreditProduct, productFromRecommendedLine, type CreditForm,
+} from "./application/CreditProductSections";
 
 // supabase.functions.invoke stashes a non-2xx response's JSON body in
 // error.context (a Response) — which no caller reads, so the closer sees the
@@ -148,7 +152,9 @@ const DATE_KEYS: (keyof AppForm)[] = ["business_start_date", "owner_dob"];
 // Boolean columns — the form holds "yes"/"no", coerced to true/false (or null).
 const BOOLEAN_KEYS: (keyof AppForm)[] = ["has_bankruptcy", "has_tax_liens"];
 
-type Tab = "business" | "owner" | "banking" | "funding";
+// "credit" exists only when a credit product (term / LOC / equipment / SBA) is
+// selected — an MCA application never shows it and never requires anything on it.
+type Tab = "business" | "owner" | "banking" | "funding" | "credit";
 
 // REQUIRED fields, mirroring the real "Merchant Funding Application" the merchant
 // e-signs. The application can't be SENT until every one of these is filled (a Save
@@ -263,6 +269,7 @@ const FIELD_LABEL: Record<keyof AppForm, string> = {
 
 const TAB_LABEL: Record<Tab, string> = {
   business: "Business", owner: "Owner", banking: "Banking", funding: "Funding request",
+  credit: "Credit details",
 };
 
 export default function MerchantApplicationModal({
@@ -279,6 +286,12 @@ export default function MerchantApplicationModal({
   onSaved?: () => void;
 }) {
   const [form, setForm] = useState<AppForm>(EMPTY);
+  // Product requested + the credit-product sections. Separate from AppForm (see
+  // CreditProductSections) so MCA hydrate/payload/required logic is untouched.
+  const [credit, setCredit] = useState<CreditForm>(EMPTY_CREDIT);
+  // Where a fresh application's product came from, so a preselected credit
+  // product is never presented as something the closer chose.
+  const [productFrom, setProductFrom] = useState<string | null>(null);
   // A saved draft freezes contact info at save time. If the LEAD's email/phone
   // was edited afterwards (Edit lead info), the draft is stale — surface it.
   // PHONE drift is still a one-click replace. EMAIL drift is NOT a replace: an
@@ -425,6 +438,7 @@ export default function MerchantApplicationModal({
       if (data) {
         setExistingId(data.id as string);
         setSentAt((data.sent_to_merchant_at as string | null) ?? null);
+        setCredit(creditFromRow(data as Record<string, unknown>));
         // Hydrate the form from the saved row, coercing nulls to "".
         const next = { ...EMPTY };
         for (const k of Object.keys(EMPTY) as (keyof AppForm)[]) {
@@ -549,6 +563,22 @@ export default function MerchantApplicationModal({
         // Only claim the date is an estimate if we actually estimated one.
         setStartDateFrom(startEst && tenure ? tenure : null);
         setPrefilled(REQUIRED_KEYS.filter((k) => txt(filled[k]) !== "").length);
+
+        // Product Fit preselect (fresh applications only — a saved row's choice
+        // stands). deals.recommended_line = 'term' → Term loan; every other line
+        // is an advance, so MCA stays. An unreadable recommendation is not a
+        // recommendation: we keep the MCA default and say nothing.
+        const { data: rec, error: recErr } = await supabase
+          .from("deals").select("recommended_line").eq("id", deal.id).maybeSingle();
+        if (!alive) return;
+        if (!recErr && rec) {
+          const line = (rec as { recommended_line: string | null }).recommended_line;
+          const product = productFromRecommendedLine(line);
+          if (product !== "mca") {
+            setCredit((c) => ({ ...c, product_requested: product }));
+            setProductFrom(`Product Fit recommended the ${line} line`);
+          }
+        }
       }
       setLoading(false);
     })();
@@ -706,7 +736,7 @@ export default function MerchantApplicationModal({
     [form],
   );
   const missingByTab = useMemo(() => {
-    const counts: Record<Tab, number> = { business: 0, owner: 0, banking: 0, funding: 0 };
+    const counts: Record<Tab, number> = { business: 0, owner: 0, banking: 0, funding: 0, credit: 0 };
     for (const k of missingRequired) {
       const t = TAB_OF[k];
       if (t) counts[t] += 1;
@@ -730,6 +760,9 @@ export default function MerchantApplicationModal({
       else if (DATE_KEYS.includes(k)) out[k] = raw; // yyyy-mm-dd
       else out[k] = raw;
     }
+    // Product requested + credit columns. On MCA with nothing entered this is
+    // product_requested='mca' and NULLs — exactly what the row already holds.
+    Object.assign(out, creditPayload(credit));
     return out;
   }
 
@@ -855,6 +888,11 @@ export default function MerchantApplicationModal({
 
   // Upsert the application row (by deal_id). Returns the row id.
   async function persist(status: "draft" | "sent"): Promise<string> {
+    const problems = creditProblems(credit);
+    if (problems.length > 0) {
+      setTab("credit");
+      throw new Error(problems.join(" "));
+    }
     const body = { ...payload(), status };
     if (existingId) {
       await mustWrite(
@@ -1261,6 +1299,7 @@ export default function MerchantApplicationModal({
     { id: "owner", label: "Owner" },
     { id: "banking", label: "Banking" },
     { id: "funding", label: "Funding request" },
+    ...(isCreditProduct(credit.product_requested) ? [{ id: "credit" as Tab, label: "Credit details" }] : []),
   ];
 
   const inputCls =
@@ -1314,6 +1353,30 @@ export default function MerchantApplicationModal({
             <XMarkIcon className="w-5 h-5" />
           </button>
         </div>
+
+        {/* Product requested — MCA by default. A credit product adds the "Credit
+            details" tab; nothing on the MCA path changes. */}
+        {!loading && (
+          <div className="px-5 pt-3">
+            <ProductRequestedSelect
+              value={credit.product_requested}
+              onChange={(v) => {
+                setCredit((c) => ({ ...c, product_requested: v }));
+                setProductFrom(null);
+                if (!isCreditProduct(v) && tab === "credit") setTab("business");
+              }}
+            />
+            {productFrom && isCreditProduct(credit.product_requested) && (
+              <p className="mt-1 text-[11px] text-ocean-blue">Preselected — {productFrom}. Confirm with the merchant.</p>
+            )}
+            {isCreditProduct(credit.product_requested) && (
+              <p className="mt-1 text-[11px] text-amber-600 dark:text-amber-400">
+                Saved with this application. The e-sign document is still the standard application — a
+                credit-application document isn't built yet, so the Credit details tab is not on what the merchant signs.
+              </p>
+            )}
+          </div>
+        )}
 
         {/* Tabs — each shows how many REQUIRED fields are still empty on it, so
             the closer can see at a glance where the gaps are. */}
@@ -1546,6 +1609,10 @@ export default function MerchantApplicationModal({
                       <input className={inputCls} value={form.bank_account_number} onChange={(e) => set("bank_account_number", e.target.value)} /></div>
                   </div>
                 </div>
+              )}
+
+              {tab === "credit" && (
+                <CreditProductSections value={credit} onChange={setCredit} inputCls={inputCls} />
               )}
 
               {tab === "funding" && (

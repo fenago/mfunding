@@ -1,4 +1,5 @@
 // Document-request vocabulary shared by the closer's "Request documents" UI and
+import { CREDIT_DOC_TYPES } from "@/lib/documentTypes";
 // the merchant's docs hub.
 //
 // COMPLIANCE: every merchant-facing string here gets a compliance review. MCA
@@ -36,6 +37,7 @@ export const DOCUMENT_TYPES: { value: string; label: string }[] = [
   { value: "id", label: "ID / Driver's License" },
   { value: "business_license", label: "Business License" },
   { value: "voided_check", label: "Voided Check" },
+  ...CREDIT_DOC_TYPES,
   { value: "other", label: "Something else" },
 ];
 
@@ -52,6 +54,16 @@ export const DOC_TYPE_HELP: Record<string, string> = {
   tax_return: "Your most recent business tax return.",
   business_license:
     "Any official document showing you own the business — your business license, articles of incorporation or organization, or your EIN letter. A photo or PDF works.",
+  pnl: "Your business profit & loss statement — year-to-date and/or last full year. An export from your accounting software is perfect.",
+  balance_sheet: "Your business balance sheet — an export from your accounting software or from your accountant.",
+  debt_schedule: "A list of every open business obligation: who it's with, the balance, the payment, and when it ends.",
+  personal_financial_statement: "A personal financial statement listing your assets and liabilities.",
+  personal_tax_return: "Your most recent personal tax return (all pages and schedules).",
+  equipment_invoice: "The quote or invoice for the equipment, showing the seller and the price.",
+  credit_report: "A recent copy of your credit report.",
+  mca_contract: "The contract for any funding you currently have open.",
+  ar_aging: "Your accounts receivable aging report — who owes the business, and how long it's been outstanding.",
+  processing_statement: "Your most recent credit-card processing statements.",
   other: "Upload the requested item as a clear photo or a PDF.",
 };
 

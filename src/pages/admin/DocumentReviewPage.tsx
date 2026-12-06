@@ -13,6 +13,7 @@ import { readResult, type Readable } from "@/lib/readable";
 import { PARKED_STATUSES } from "@/types/deals";
 import UnderwritingLauncher from "@/components/shared/UnderwritingLauncher";
 import useUnderwritingSummaries from "@/hooks/useUnderwritingSummaries";
+import { CREDIT_DOC_LABELS } from "@/lib/documentTypes";
 
 /**
  * A bank statement is the underwriter's whole input, so the control belongs on
@@ -72,7 +73,9 @@ function useDealForCustomers(customerIds: string[]) {
 
 const DOC_LABELS: Record<string, string> = {
   bank_statement: "Bank Statement", application: "Application", id: "ID / License",
-  voided_check: "Voided Check", credit_authorization: "Credit Authorization", other: "Other",
+  voided_check: "Voided Check", credit_authorization: "Credit Authorization",
+  tax_return: "Tax Return", business_license: "Business License", personal_guarantee: "Personal Guarantee",
+  ...CREDIT_DOC_LABELS, other: "Other",
 };
 
 const STATUS_STYLE: Record<string, string> = {

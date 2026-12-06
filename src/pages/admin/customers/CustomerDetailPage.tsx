@@ -21,6 +21,7 @@ import StatusBadge from "../../../components/shared/StatusBadge";
 import SyncToGHLButton from "../../../components/shared/SyncToGHLButton";
 import PortalInviteButton from "../../../components/admin/PortalInviteButton";
 import { useActivityLog } from "../../../hooks/useActivityLog";
+import { CREDIT_DOC_TYPES } from "@/lib/documentTypes";
 
 interface Customer {
   id: string;
@@ -417,6 +418,7 @@ export default function CustomerDetailPage() {
                 <option value="voided_check">Voided Check</option>
                 <option value="credit_authorization">Credit Authorization</option>
                 <option value="personal_guarantee">Personal Guarantee</option>
+                {CREDIT_DOC_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
                 <option value="other">Other</option>
               </select>
             </div>

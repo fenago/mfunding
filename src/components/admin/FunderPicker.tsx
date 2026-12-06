@@ -38,6 +38,7 @@ import { readDocsStatus, type GhlDocsStatus } from "@/lib/ghlDocs";
 import { dealFieldOf } from "@/lib/maskedDeal";
 import { invokeThrow } from "@/utils/invokeError";
 import type { DealWithCustomer } from "../../types/deals";
+import { CREDIT_DOC_LABELS } from "@/lib/documentTypes";
 
 // GHL Documents & Contracts (Completed e-sign) for the MFunding sub-account —
 // where the closer downloads the signed application PDF once to re-upload here.
@@ -295,6 +296,7 @@ const DOC_LABELS: Record<string, string> = {
   business_license: "Business license",
   personal_guarantee: "Personal guarantee",
   tax_return: "Tax return",
+  ...CREDIT_DOC_LABELS,
   other: "Other",
 };
 const docLabel = (s: string) => DOC_LABELS[s] ?? s.replace(/_/g, " ");

@@ -11,6 +11,7 @@ import {
 } from "@heroicons/react/24/outline";
 import supabase from "../../supabase";
 import { mustWrite } from "@/supabase/writes";
+import { CREDIT_DOC_TYPES } from "@/lib/documentTypes";
 
 type Method = "email" | "portal" | "email_and_portal";
 type AttachmentMode = "links" | "attachments" | "both";
@@ -25,6 +26,7 @@ const DOC_SLUGS: { value: string; label: string }[] = [
   { value: "business_license", label: "Business license" },
   { value: "personal_guarantee", label: "Personal guarantee" },
   { value: "tax_return", label: "Tax return" },
+  ...CREDIT_DOC_TYPES,
   { value: "other", label: "Other" },
 ];
 

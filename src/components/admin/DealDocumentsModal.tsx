@@ -12,6 +12,7 @@ import {
 import supabase from "../../supabase";
 import DocumentUploader from "../shared/DocumentUploader";
 import { setDocumentStatus } from "../../services/documentService";
+import { CREDIT_DOC_LABELS } from "@/lib/documentTypes";
 
 /**
  * Deal Documents manager — every piece of paperwork on a merchant's file, in one
@@ -39,6 +40,7 @@ const DOC_TYPE_LABELS: Record<string, string> = {
   voided_check: "Voided Check",
   credit_authorization: "Credit Authorization",
   personal_guarantee: "Personal Guarantee",
+  ...CREDIT_DOC_LABELS,
   other: "Other / Unsorted",
 };
 

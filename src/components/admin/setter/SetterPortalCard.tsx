@@ -11,6 +11,7 @@ import { groupDocs, type GhlDoc } from "../../../lib/ghlDocs";
 import PortalInviteButton from "../PortalInviteButton";
 import PortalAccessChip from "../PortalAccessChip";
 import { DealDocumentsButton } from "../DealDocumentsModal";
+import { CREDIT_DOC_LABELS } from "@/lib/documentTypes";
 
 // Compact human labels for the doc-type chip (mirrors DealDocumentsModal; falls
 // back to the raw type for anything not listed).
@@ -23,6 +24,7 @@ const DOC_TYPE_LABELS: Record<string, string> = {
   voided_check: "Voided Check",
   credit_authorization: "Credit Authorization",
   personal_guarantee: "Personal Guarantee",
+  ...CREDIT_DOC_LABELS,
   other: "Other / Unsorted",
 };
 

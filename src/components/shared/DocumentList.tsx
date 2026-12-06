@@ -8,6 +8,7 @@ import {
 import supabase from "../../supabase";
 import StatusBadge from "./StatusBadge";
 import ConfirmModal from "./ConfirmModal";
+import { CREDIT_DOC_LABELS } from "@/lib/documentTypes";
 
 interface Document {
   id: string;
@@ -42,6 +43,7 @@ const DOCUMENT_TYPE_LABELS: Record<string, string> = {
   voided_check: "Voided Check",
   credit_authorization: "Credit Authorization",
   personal_guarantee: "Personal Guarantee",
+  ...CREDIT_DOC_LABELS,
   other: "Other",
 };
 
