@@ -94,3 +94,9 @@ Deno.test("credit parsing and no-loan vocabulary on advance lines", () => {
   for (const l of r.ranked.filter((x) => x.vocab === "advance")) ok(!/\bloan\b/i.test(l.product), `${l.id} product says loan`);
   if (r.best?.vocab === "advance") ok(!/\bloan\b/i.test(r.sayToMerchant), "advance script says loan");
 });
+
+Deno.test("Stated $120K/mo asking $200K, credit unknown → Term (covers the ask), credit becomes a question — NOT a half-amount advance", () => {
+  const r = evaluateProductFit({ monthlyRevenue: 120_000, revenueSource: "stated", ask: 200_000, monthsInBusiness: 36, state: "FL" });
+  eq(r.best?.id, "term", "best line");
+  ok(r.askTheMerchant.length > 0, "credit should become a question");
+});

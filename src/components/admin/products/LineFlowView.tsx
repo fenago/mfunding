@@ -8,6 +8,7 @@
 import { useState } from "react";
 import { Alert } from "@/components/admin/funder/playbook";
 import { FLOWS, OUR_APP_COLLECTS, type DocItem } from "@/components/admin/products/flows";
+import { Swimlane } from "@/components/admin/products/Swimlane";
 
 const WHEN_LABEL: Record<DocItem["when"], string> = {
   submit: "With the submission",
@@ -26,6 +27,7 @@ const FILE_LABEL: Record<DocItem["file"], string> = {
 export function LineFlowView({ lineId }: { lineId: string }) {
   const flow = FLOWS[lineId];
   const [showApp, setShowApp] = useState(false);
+  const [showSteps, setShowSteps] = useState(false);
   if (!flow) {
     return (
       <Alert tone="warn" title="No workflow written for this line yet">
@@ -50,8 +52,13 @@ export function LineFlowView({ lineId }: { lineId: string }) {
       ) : null}
 
       {/* ── A. The process ─────────────────────────────────────────────── */}
-      <div className="fp-wf-h">A · The process, start to finish</div>
-      <ol className="fp-wf-steps">
+      <div className="fp-wf-h">A · The picture — who does what, in order</div>
+      <Swimlane lineId={lineId} />
+      <button type="button" className="fp-wf-link" onClick={() => setShowSteps((v) => !v)}>
+        {showSteps ? "Hide" : "Show"} the same steps as text
+      </button>
+      {showSteps ? (
+      <ol className="fp-wf-steps" style={{ marginTop: 10 }}>
         {flow.steps.map((s, i) => (
           <li className="fp-wf-step" key={s.title}>
             <div className="fp-wf-node">{i + 1}</div>
@@ -75,6 +82,7 @@ export function LineFlowView({ lineId }: { lineId: string }) {
           </li>
         ))}
       </ol>
+      ) : null}
 
       {/* ── B. What to collect on the application ──────────────────────── */}
       <div className="fp-wf-h">

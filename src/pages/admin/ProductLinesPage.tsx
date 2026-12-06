@@ -29,6 +29,7 @@ import { LINES, type FunderSlot, type ProductLine } from "@/components/admin/pro
 import { PortalLogin, type CredState, type PortalCredRow } from "@/components/admin/products/PortalLogin";
 import { PosterHandout } from "@/components/admin/products/PosterHandout";
 import { LineFlowView } from "@/components/admin/products/LineFlowView";
+import { BigPicture } from "@/components/admin/products/BigPicture";
 
 function Slot({
   slot,
@@ -336,7 +337,7 @@ function LineView({ line, creds }: { line: ProductLine; creds: CredState }) {
 
       <Sec
         n={2}
-        title="Start to finish — process, application, documents"
+        title="Start to finish — the picture, the application, the documents"
         sub="who does what, what the application must capture, what each funder needs"
         open={open.flow}
         onToggle={() => toggle("flow")}
@@ -499,6 +500,8 @@ export default function ProductLinesPage() {
             printed rather than hidden.
           </p>
         </header>
+
+        <BigPicture onPick={setTab} />
 
         <div className="tabs" role="tablist" aria-label="Product line">
           {LINES.map((l) => (

@@ -771,12 +771,22 @@ export function evaluateProductFit(input: FitInput): FitResult {
   // Ask beyond what an advance can carry → advances can only cover part of it.
   const multiple = ctx.rev && ctx.ask ? ctx.ask / ctx.rev : null;
 
+  // Owner's rule: best fit = the cheapest product the merchant can qualify for
+  // AT THE AMOUNT THEY NEED. So among viable lines (fits, or fits pending
+  // answers we don't have yet) the one that covers the ask wins — a certain
+  // line that can only place half the money must NOT outrank a credit line
+  // whose only open items are questions the setter can ask on the call
+  // (the unknowns surface as "ask the merchant"). Certainty is a tiebreak.
+  const viableV = (l: LineFit) => (l.verdict === "fits" || l.verdict === "fits_if" ? 0 : 1);
   const ranked = [...lines].sort((a, b) => {
-    const v = VERDICT_RANK[a.verdict] - VERDICT_RANK[b.verdict];
-    if (v) return v;
+    const g = viableV(a) - viableV(b);
+    if (g) return g;
+    if (viableV(a) === 1) return VERDICT_RANK[a.verdict] - VERDICT_RANK[b.verdict];
     const c = COVER_RANK[a.coversAsk] - COVER_RANK[b.coversAsk];
     if (c) return c;
-    return preference(a, ctx, needsRelief) - preference(b, ctx, needsRelief);
+    const pr = preference(a, ctx, needsRelief) - preference(b, ctx, needsRelief);
+    if (pr) return pr;
+    return VERDICT_RANK[a.verdict] - VERDICT_RANK[b.verdict];
   });
   ranked.forEach((l, idx) => (l.rank = idx + 1));
   const viable = ranked.filter((l) => l.verdict === "fits" || l.verdict === "fits_if");
