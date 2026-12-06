@@ -372,9 +372,10 @@ function LAST_RESORT_1WEST(lane: "advance" | "credit" = "advance"): FunderSlot {
     tutorial: {
       url: "https://claude.ai/artifact/VbRvdSuNSRge4ooqgUQqAq",
       label: "Step-by-step tutorial: signing in to 1 West and submitting a Package",
-      note: "6 marked-up screenshots: the emailed sign-in link, Lead vs Package (25% referral vs 50% brokered), the Package form, and the stop before \"Continue to document upload\". 1 West is still LAST RESORT, and it wants 4 months of statements.",
+      note: "A product map of everything 1 West can take and how each one maps to our lines, plus 6 marked-up screenshots: the emailed sign-in link, Lead vs Package (up to 25% referred vs 50% brokered) and how to choose, the Package form, and the stop before \"Continue to document upload\". 1 West is still LAST RESORT, and it wants 4 months of statements.",
     },
-    box: credit
+    box: [
+      ...(credit
       ? [
           { k: "What they broker on this line", v: "TERM LOAN, LINE OF CREDIT, SBA and EQUIPMENT — all four confirmed by their VP of Business Development on a call 2026-10-23. NOT invoice factoring, which our record wrongly claimed" },
           { k: "Funding", v: "$5,000 – $1,000,000 — same call" },
@@ -395,13 +396,22 @@ function LAST_RESORT_1WEST(lane: "advance" | "credit" = "advance"): FunderSlot {
           { k: "Statements", v: "4 months on the brokered route" },
           { k: "What they also broker", v: "Term loan, line of credit, SBA and equipment — all confirmed on the same call. NOT invoice factoring, which our record wrongly claimed" },
           { k: "Max positions", v: "not recorded", missing: true },
-        ],
+        ]),
+      {
+        k: "What 1 West can take",
+        v: "Eight products per their Partner Guide (filed 2026-10-30), and you do NOT choose between them: neither the Package nor the Lead form has a product field, so their lenders decide what to offer. Put what the merchant wants in \"Notes for 1West\". SHORT-TERM ($500–$2M, 12–99% APR) → Working Capital and Bridge, last resort on both. LONG-TERM ($25K–$1M, 8–19%), LINE OF CREDIT ($2.5K–$250K, 12–72%), EQUIPMENT ($5K–$2M, 7–15%) and SBA ($50K–$10M, 8–12%) → Term & Line of Credit, last resort. ASSET-BACKED ($100K–$10M, 8–14%) → no Momentum line names it; ask the owner first. PERSONAL LOAN and HOME EQUITY LINE → DO NOT PLACE (consumer credit). Not on Micro or Gig. Full map in the tutorial",
+      },
+      {
+        k: "Lead or Package?",
+        v: "PACKAGE = the full file, 50% of 1 West's compensation. Send one whenever we already hold a signed application + 4 months of statements: it doubles our share for little extra work, and we then own the stip-chasing. LEAD = contact information only, UP TO 25% at most. Use it only when the merchant won't give us documents or we can't work the file and 1 West would otherwise get nothing. The self-serve link pays the same as a Lead. Either way 1 West is last resort, and either way one submission reaches 45–50 lenders. The portal FAQ says nothing on this; the split is the owner's ruling of 2026-10-30",
+      },
+    ],
     pricing: credit
       ? [
           { k: "Shape", v: "A marketplace, not a funder. They run the file across 45–50 partner lenders on the ABLE engine; the matched lender's own pricing governs, and 1 West never quotes a rate of its own" },
           { k: "Decision", v: "24 hours or less" },
           { k: "Published envelope — credit products", v: "Their partner guide prices long-term at 8–19% APR, line of credit 12–72%, equipment 7–15%, SBA 8–12% and asset-backed 8–14%. Those are the ranges ACROSS their lender network, not a box 1 West underwrites to. The 12–72% LOC band is wide enough that quoting its bottom end to a borrower would be a guess" },
-          { k: "What we cannot price", v: "A 1 West file, at all. We take 50% of their compensation when we broker it and 25% when we refer it, and nobody has ever asked what that compensation is. The calculator on this tab refuses to print a figure rather than borrow one" },
+          { k: "What we cannot price", v: "A 1 West file, at all. We take 50% of their compensation when we broker it and up to 25% when we refer it, and nobody has ever asked what that compensation is. The calculator on this tab refuses to print a figure rather than borrow one" },
         ]
       : [
           { k: "Shape", v: "A marketplace, not a funder. They run the file across 45–50 partner lenders on the ABLE engine; the matched lender's own pricing governs" },
@@ -409,9 +419,9 @@ function LAST_RESORT_1WEST(lane: "advance" | "credit" = "advance"): FunderSlot {
           { k: "Published envelope", v: "Their partner guide prices short-term at 12–99% APR, long-term 8–19%, LOC 12–72%, equipment 7–15%, SBA 8–12%. Those are the ranges ACROSS their lender network, not a box 1 West underwrites to" },
         ],
     pay: {
-      headline: "50% brokered · 25% referred",
+      headline: "50% brokered (Package) · up to 25% referred (Lead)",
       basis:
-        "A share of 1 WEST'S compensation, not points on the funded amount. Broker it ourselves — take the application, chase the stips, work the file — and we get 50%. Hand the merchant the self-serve link and let 1 West do the work, and we get 25%. Owner's ruling, settled. Either way it is a share of a number we never see, so a 1 West file cannot be forecast the way a direct one can.",
+        "A share of 1 WEST'S compensation, not points on the funded amount. Broker it ourselves — take the application, chase the stips, work the file — and we get 50%. Send a Lead (contact details only) or hand the merchant the self-serve link and let 1 West do the work, and we get up to 25% at most. Owner's ruling, settled. Either way it is a share of a number we never see, so a 1 West file cannot be forecast the way a direct one can.",
       timing: "Within 30 calendar days of 1 West receiving its own compensation.",
     },
     track:
@@ -975,10 +985,10 @@ const TERM: ProductLine = {
     { id: "t-lang", group: "Before you submit", label: "You are using LENDING language, not advance language", hard: true, why: "These are real credit products. Loan, borrower, term, draw, origination fee are all correct here — and must never be used on the Micro or MCA lines." },
     { id: "t-consumer", group: "Before you submit", label: "You are NOT placing a personal loan or a home equity line", hard: true, why: "Two of the products on offer through this line are consumer credit, not commercial: 1 West's partner guide carries a PERSONAL LOAN and a HOME EQUITY LINE among its eight products with no licensing caveat of any kind, and GoKapital's grid prices “personal and start-up” at 3%. Momentum is a commercial broker and nobody here has established that we are permitted to place consumer paper. Do not place it, and do not offer it, until somebody has." },
     { id: "t-price", group: "Before you submit", label: "You have priced it in the calculator above", hard: true, why: "This is the only line where both funders publish a per-product grid, and where the same borrower can be worth four times as much at one of them. A term loan pays up to 10% at UCS and 2.5% at GoKapital. SBA pays 50 basis points — $750 on a $150,000 file against $15,000 for a term loan of the same size. A line of credit flips the whole rule because of the basis. Run it before you route it; none of this is holdable in your head." },
-    { id: "t-west", group: "Before you submit", funder: "last", label: "You have told whoever forecasts that this file cannot be forecast", hard: true, why: "We are paid 50% of 1 West's own compensation when we broker the file and 25% when we refer it — and we have never seen that compensation figure on any deal. A 1 West file has real value and an unknown one. Record it as unknown rather than letting a pipeline figure be invented for it." },
+    { id: "t-west", group: "Before you submit", funder: "last", label: "You have told whoever forecasts that this file cannot be forecast", hard: true, why: "We are paid 50% of 1 West's own compensation when we broker the file and up to 25% when we refer it — and we have never seen that compensation figure on any deal. A 1 West file has real value and an unknown one. Record it as unknown rather than letting a pipeline figure be invented for it." },
   ],
   openQuestions: [
-    "🚨 Ask Michael Bernier what 1 West's own compensation is on a term loan, a line of credit, SBA and equipment. We take 50% of it brokered and 25% referred, and we have never seen the number — so every file routed to the last resort on this line is unpriceable, and the calculator says so rather than guessing.",
+    "🚨 Ask Michael Bernier what 1 West's own compensation is on a term loan, a line of credit, SBA and equipment. We take 50% of it brokered and up to 25% referred, and we have never seen the number — so every file routed to the last resort on this line is unpriceable, and the calculator says so rather than guessing.",
     "NEXT ACTION, UCS: call Donald Romano at 646-448-1709 and ask about Active-status counting, the 30-day clock on term files, and 5 vs 30 business days.",
     "Ask UCS whether term-loan volume counts toward ACTIVE status, or only cash advances. Their agreement says a month without two merchants who “receive cash advances” forfeits upfront AND residual compensation across the whole portfolio — on its face a term-only relationship here could earn nothing.",
     "Ask UCS whether the 30-day referral fuse applies to term files. It bites this line hardest: P&L and balance-sheet stips routinely push referral-to-signature past 30 days, and past 30 days the commission is gone however the deal funds.",
