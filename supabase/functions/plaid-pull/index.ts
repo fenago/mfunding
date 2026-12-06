@@ -128,13 +128,19 @@ Deno.serve(async (req) => {
   }
 
   // ── 3) Statements (opportunistic — the underwriter-ready path) ──
-  let statementsCount = 0;
+  let statementsSaved = 0;
+  let statementsFailed = 0;
   let statementsAvailable = false;
   let bankStatementDocMade = false;
+  let statementsStatus: StatementsStatus | "disabled" = "disabled";
+  let statementsNote: string | null = "statements pull disabled in platform_settings.plaid";
   if (settings.statements_enabled) {
-    const st = await tryStatements(db, cfg, accessToken, customerId, item.institution_name as string | null);
+    const st = await tryStatements(db, cfg, accessToken, customerId, item.institution_name as string | null, accounts as PlaidAccountMeta[]);
     statementsAvailable = st.available;
-    statementsCount = st.saved;
+    statementsSaved = st.saved;
+    statementsFailed = st.failed;
+    statementsStatus = st.status;
+    statementsNote = st.note;
     bankStatementDocMade = st.saved > 0;
     notes.push(st.note);
 
@@ -162,14 +168,26 @@ Deno.serve(async (req) => {
   }
 
   // ── 5) Update the item row ──
-  await db.from("plaid_items").update({
+  // statements_count = Plaid statement PDFs ON FILE for this customer (not "saved this
+  // run" — a re-pull dedupes to 0 and would otherwise read as "we have none").
+  const { count: stOnFile, error: stCountErr } = await db.from("customer_documents")
+    .select("id", { count: "exact", head: true })
+    .eq("customer_id", customerId).eq("document_type", "bank_statement").like("description", "%plaid_stmt:%");
+  if (stCountErr) notes.push(`statements on-file count failed: ${stCountErr.message}`);
+  const { error: itemUpdErr } = await db.from("plaid_items").update({
     accounts,
     status: productNotReady ? "pending" : "active",
     last_pull_at: new Date().toISOString(),
     transactions_count: txCount,
-    statements_count: statementsCount,
+    ...(stCountErr ? {} : { statements_count: stOnFile ?? 0 }),
+    statements_status: statementsStatus,
+    statements_note: statementsNote,
     updated_at: new Date().toISOString(),
   }).eq("id", item.id);
+  if (itemUpdErr) {
+    console.error("[plaid-pull] plaid_items update failed", itemUpdErr.message);
+    notes.push(`plaid_items update FAILED: ${itemUpdErr.message}`);
+  }
 
   // ── 6) Run the underwriter. Statement PDFs are the preferred trigger (same path as
   //       merchant/GHL uploads), but a transactions-only connection that produced a
@@ -187,14 +205,17 @@ Deno.serve(async (req) => {
     interaction_type: "note",
     subject: "plaid:pull",
     content: `Plaid pull (${env}) — ${notes.join("; ")}.` + (underwriteTriggered ? " Underwriter re-run." : ""),
-  }).then(() => {}, () => {});
+  }).then(({ error }) => { if (error) console.error("[plaid-pull] activity_log insert failed", error.message); }, () => {});
 
   return json({
     ok: true,
     item_id: itemId,
     accounts: accounts.length,
     transactions: txCount,
-    statements: statementsCount,
+    statements: statementsSaved,
+    statements_failed: statementsFailed,
+    statements_on_file: stCountErr ? null : (stOnFile ?? 0),
+    statements_status: statementsStatus,
     statements_available: statementsAvailable,
     bank_analysis_built: bankAnalysisBuilt,
     underwrite_triggered: underwriteTriggered,
@@ -245,67 +266,136 @@ async function syncTransactions(
   return total;
 }
 
-interface StatementsResult { available: boolean; saved: number; note: string }
+/** Where a pull landed on statements. Persisted on plaid_items.statements_status so
+ * staff can tell "the bank gave us no statements — ask for PDFs" apart from "the
+ * statements call FAILED" apart from "filed". Never collapse these into one another
+ * (readers-must-distinguish-unreadable). */
+type StatementsStatus = "filed" | "none_returned" | "unsupported" | "error";
+interface StatementsResult { available: boolean; saved: number; failed: number; status: StatementsStatus; note: string }
 
-/** Try to list + download statement PDFs and file them as bank_statement docs. On
- * any not-authorized/unsupported error, report unavailable and let the transactions
- * fallback stand. Never throws. */
+// /statements/list error codes that mean "this Item has no statements to give" (the
+// bank doesn't support Statements, or the merchant's Item was never consented for it)
+// — a FACT about the bank/consent, not a failure of ours. Anything else is an error.
+const STATEMENTS_UNSUPPORTED_CODES = new Set([
+  "PRODUCTS_NOT_SUPPORTED", "INVALID_PRODUCT", "PRODUCT_NOT_ENABLED",
+  "ADDITIONAL_CONSENT_REQUIRED", "NO_ACCOUNTS", "INSTITUTION_NOT_SUPPORTED",
+]);
+// Bound the work (and the underwriter's document count — big doc sets 504 it): the
+// most recent N statements PER account, depository accounts only, and a hard cap.
+const STATEMENTS_PER_ACCOUNT = 4;
+const STATEMENTS_TOTAL_CAP = 8;
+
+interface PlaidAccountMeta { account_id: string; type?: string; subtype?: string | null; name?: string }
+
+/** List + download statement PDFs and file them as bank_statement docs. Every
+ * failure is COUNTED and NAMED in the note (never a silent `continue`). Never throws. */
 async function tryStatements(
   db: SupabaseClient,
   cfg: PlaidConfig,
   accessToken: string,
   customerId: string,
   institutionName: string | null,
+  accounts: PlaidAccountMeta[],
 ): Promise<StatementsResult> {
-  const list = await plaidFetch<{ accounts: Array<{ account_id: string; statements: Array<{ statement_id: string; month: string; year: string }> }> }>(
+  const list = await plaidFetch<{ accounts: Array<{ account_id: string; account_name?: string; account_mask?: string; statements: Array<{ statement_id: string; month: number | string; year: number | string; date_posted?: string | null }> }> }>(
     cfg, "/statements/list", { access_token: accessToken },
   );
   if (!list.ok) {
-    // Expected on plans without the Statements product — this is a finding, not a bug.
-    return { available: false, saved: 0, note: `statements unavailable (${list.errorCode ?? list.error ?? "not enabled"}) — using transactions fallback` };
+    const code = list.errorCode ?? "";
+    if (STATEMENTS_UNSUPPORTED_CODES.has(code)) {
+      return { available: false, saved: 0, failed: 0, status: "unsupported",
+        note: `no statements from this bank (${code}) — ask the merchant for PDF statements; transactions still feed underwriting` };
+    }
+    return { available: false, saved: 0, failed: 0, status: "error",
+      note: `statements/list FAILED (${code || list.status || "network"}: ${(list.error ?? "").slice(0, 120)}) — unreadable, NOT the same as "no statements"` };
   }
-  const stAccounts = list.data?.accounts ?? [];
-  const allStatements = stAccounts.flatMap((a) => (a.statements ?? []).map((s) => ({ ...s, account_id: a.account_id })));
-  if (!allStatements.length) return { available: true, saved: 0, note: "statements API available but no statements returned yet" };
 
-  let saved = 0;
-  // Cap at the 4 most recent to bound work.
-  const recent = allStatements.slice().sort((a, b) => `${b.year}${b.month}`.localeCompare(`${a.year}${a.month}`)).slice(0, 4);
+  // Depository accounts only (a credit card statement is not a bank statement). If
+  // /accounts/get failed we have no types — then keep every account rather than none.
+  const typeById = new Map(accounts.map((a) => [a.account_id, a]));
+  const isDepository = (id: string) => !typeById.size || (typeById.get(id)?.type ?? "depository") === "depository";
+
+  const picked: Array<{ statement_id: string; month: number; year: number; account_id: string; mask: string | null }> = [];
+  for (const a of list.data?.accounts ?? []) {
+    if (!isDepository(a.account_id)) continue;
+    // month/year arrive as NUMBERS (sandbox: month 12, year 2026). Sort numerically —
+    // a string concat sorts "20269" above "202612" and drops the newest month.
+    const sts = (a.statements ?? []).map((s) => ({
+      statement_id: s.statement_id, month: Number(s.month), year: Number(s.year),
+      account_id: a.account_id, mask: a.account_mask ?? null,
+    })).filter((s) => Number.isFinite(s.month) && Number.isFinite(s.year))
+      .sort((x, y) => (y.year * 100 + y.month) - (x.year * 100 + x.month))
+      .slice(0, STATEMENTS_PER_ACCOUNT);
+    picked.push(...sts);
+  }
+  if (!picked.length) {
+    return { available: true, saved: 0, failed: 0, status: "none_returned",
+      note: "statements API answered but listed NO statements for the depository accounts — ask the merchant for PDF statements" };
+  }
+  const recent = picked.sort((x, y) => (y.year * 100 + y.month) - (x.year * 100 + x.month)).slice(0, STATEMENTS_TOTAL_CAP);
+
+  let saved = 0, skipped = 0;
+  const failures: string[] = [];
   for (const s of recent) {
-    // Dedupe by statement_id marker in the description.
     const marker = `plaid_stmt:${s.statement_id}`;
-    const { data: dupe } = await db.from("customer_documents").select("id").eq("customer_id", customerId).like("description", `%${marker}%`).limit(1);
-    if (dupe?.length) continue;
+    const { data: dupe, error: dupeErr } = await db.from("customer_documents").select("id").eq("customer_id", customerId).like("description", `%${marker}%`).limit(1);
+    if (dupeErr) { failures.push(`dedupe check: ${dupeErr.message}`); continue; }
+    if (dupe?.length) { skipped++; continue; }
 
-    const pdf = await downloadStatement(cfg, accessToken, s.statement_id);
-    if (!pdf) continue;
-    const label = `Bank statement ${s.year}-${String(s.month).padStart(2, "0")}${institutionName ? ` — ${institutionName}` : ""} (Plaid)`.slice(0, 120);
+    const dl = await downloadStatement(cfg, accessToken, s.statement_id);
+    if (!dl.ok) { failures.push(`download ${s.year}-${s.month}: ${dl.error}`); continue; }
+    const pdf = dl.bytes;
+    const mm = String(s.month).padStart(2, "0");
+    const label = `Bank statement ${s.year}-${mm}${s.mask ? ` ••${s.mask}` : ""}${institutionName ? ` — ${institutionName}` : ""} (Plaid)`.slice(0, 120);
+    // Staff/edge-function convention: customer/<uuid>/<file> (storage_path_customer_id resolves it).
     const path = `customer/${customerId}/${Date.now()}-plaid-stmt-${s.statement_id.slice(-8)}.pdf`;
     const { error: upErr } = await db.storage.from(DOC_BUCKET).upload(path, pdf, { contentType: "application/pdf" });
-    if (upErr) continue;
+    if (upErr) { failures.push(`storage upload ${s.year}-${mm}: ${upErr.message}`); continue; }
     const { error: insErr } = await db.from("customer_documents").insert({
       customer_id: customerId, document_type: "bank_statement", filename: label,
       storage_path: path, file_size: pdf.length, mime_type: "application/pdf", status: "approved",
-      description: `Pulled from the merchant's connected bank via Plaid. ${marker}`,
+      description: `Pulled from the merchant's connected bank via Plaid (${s.year}-${mm}). ${marker}`,
     });
-    if (!insErr) saved++;
+    if (insErr) {
+      failures.push(`customer_documents insert ${s.year}-${mm}: ${insErr.message}`);
+      await db.storage.from(DOC_BUCKET).remove([path]).catch(() => {}); // don't orphan the object
+      continue;
+    }
+    saved++;
   }
-  return { available: true, saved, note: `${saved} statement PDF(s) filed as bank_statement` };
+  const parts = [`${saved} statement PDF(s) filed as bank_statement`];
+  if (skipped) parts.push(`${skipped} already on file`);
+  if (failures.length) parts.push(`${failures.length} FAILED: ${failures.join(" | ").slice(0, 400)}`);
+  const status: StatementsStatus = failures.length && !saved && !skipped ? "error" : "filed";
+  return { available: true, saved, failed: failures.length, status, note: parts.join("; ") };
 }
 
-/** /statements/download returns raw PDF bytes (not JSON) — dedicated fetch. */
-async function downloadStatement(cfg: PlaidConfig, accessToken: string, statementId: string): Promise<Uint8Array | null> {
+/** /statements/download returns raw PDF bytes (not JSON) — dedicated fetch. It
+ * REQUIRES access_token alongside statement_id (without it Plaid answers 400
+ * MISSING_FIELDS — verified 2026-12-06; the old body omitted it, so every download
+ * failed silently). Returns the failure reason instead of a bare null. */
+async function downloadStatement(
+  cfg: PlaidConfig, accessToken: string, statementId: string,
+): Promise<{ ok: true; bytes: Uint8Array } | { ok: false; error: string }> {
   try {
     const res = await fetch(`${cfg.baseUrl}/statements/download`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Plaid-Version": "2020-09-14" },
-      body: JSON.stringify({ client_id: cfg.clientId, secret: cfg.secret, statement_id: statementId }),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ client_id: cfg.clientId, secret: cfg.secret, access_token: accessToken, statement_id: statementId }),
       signal: AbortSignal.timeout(30000),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      let code = `HTTP ${res.status}`;
+      try { const j = await res.json(); code = `${j.error_code ?? code}: ${(j.error_message ?? "").slice(0, 100)}`; } catch { /* non-JSON */ }
+      console.error("[plaid-pull] statements/download failed", code);
+      return { ok: false, error: code };
+    }
     const buf = new Uint8Array(await res.arrayBuffer());
-    return buf.length ? buf : null;
-  } catch { return null; }
+    if (!buf.length) return { ok: false, error: "empty body" };
+    // A PDF starts with %PDF — anything else is not a statement we should file.
+    if (!(buf[0] === 0x25 && buf[1] === 0x50 && buf[2] === 0x44 && buf[3] === 0x46)) return { ok: false, error: "response is not a PDF" };
+    return { ok: true, bytes: buf };
+  } catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e) }; }
 }
 
 const OWNER_EMAIL = "socrates73@gmail.com";
@@ -530,11 +620,12 @@ async function triggerUnderwriting(db: SupabaseClient, customerId: string, dealI
       did = (deal?.id as string | null) ?? null;
     }
     if (!did) return false;
-    await fetch(`${url}/functions/v1/underwrite-deal`, {
+    const res = await fetch(`${url}/functions/v1/underwrite-deal`, {
       method: "POST",
       headers: { "content-type": "application/json", Authorization: `Bearer ${serviceKey}` },
       body: JSON.stringify({ dealId: did, mode: "auto" }),
     });
-    return true;
-  } catch { return false; }
+    if (!res.ok) console.error("[plaid-pull] underwrite-deal returned", res.status);
+    return res.ok;
+  } catch (e) { console.error("[plaid-pull] underwrite-deal call failed", e instanceof Error ? e.message : e); return false; }
 }

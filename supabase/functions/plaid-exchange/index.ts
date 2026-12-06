@@ -20,6 +20,12 @@ import { corsHeaders, serviceClient } from "../_shared/ghl.ts";
 import { getPlaidConfig, plaidFetch, resolveEnv } from "../_shared/plaid.ts";
 import { resolvePlaidCaller } from "../_shared/plaidAuth.ts";
 
+/** Keep a background promise alive past the response (Supabase EdgeRuntime). A bare
+ * fire-and-forget fetch can be torn down with the isolate once the response returns. */
+function background(p: Promise<unknown>) {
+  try { (globalThis as { EdgeRuntime?: { waitUntil: (p: Promise<unknown>) => void } }).EdgeRuntime?.waitUntil(p); } catch { /* dev */ }
+}
+
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 }
@@ -88,8 +94,8 @@ Deno.serve(async (req) => {
     entity_id: ctx.customerId,
     interaction_type: "note",
     subject: "plaid:bank-connected",
-    content: `Merchant connected their bank via Plaid${institutionName ? ` (${institutionName})` : ""} — ${env}. Pulling transactions.`,
-  }).then(() => {}, () => {});
+    content: `Merchant connected their bank via Plaid${institutionName ? ` (${institutionName})` : ""} — ${env}. Pulling transactions + statements.`,
+  }).then(({ error }) => { if (error) console.error("[plaid-exchange] activity_log insert failed", error.message); }, () => {});
 
   // ── 5) Kick off the pull (best-effort; the webhook is the backstop). ──
   try {
@@ -98,11 +104,12 @@ Deno.serve(async (req) => {
     const secret = (gc?.webhook_secret as string | undefined) ?? "";
     const anon = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
     if (supabaseUrl && secret) {
-      fetch(`${supabaseUrl}/functions/v1/plaid-pull?secret=${encodeURIComponent(secret)}`, {
+      background(fetch(`${supabaseUrl}/functions/v1/plaid-pull?secret=${encodeURIComponent(secret)}`, {
         method: "POST",
         headers: { "content-type": "application/json", ...(anon ? { Authorization: `Bearer ${anon}` } : {}) },
         body: JSON.stringify({ item_id: itemId }),
-      }).catch(() => {});
+      }).then(async (r) => { if (!r.ok) console.error("[plaid-exchange] plaid-pull returned", r.status, (await r.text()).slice(0, 300)); })
+        .catch((e) => console.error("[plaid-exchange] plaid-pull call failed", e instanceof Error ? e.message : e)));
     }
   } catch { /* best-effort */ }
 

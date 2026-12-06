@@ -268,13 +268,19 @@ export interface PlaidItem {
   last_pull_at: string | null;
   transactions_count: number | null;
   statements_count: number | null;
+  /** Where the last pull landed on statement PDFs (see 20261206e migration):
+   *  filed | none_returned | unsupported | error | disabled; null = never recorded. */
+  statements_status: PlaidStatementsStatus | null;
+  statements_note: string | null;
   created_at: string;
 }
+
+export type PlaidStatementsStatus = "filed" | "none_returned" | "unsupported" | "error" | "disabled";
 
 const PLAID_ITEM_COLUMNS =
   "id, customer_id, deal_id, item_id, institution_name, environment, status, " +
   "error_code, error_message, accounts, last_pull_at, transactions_count, " +
-  "statements_count, created_at";
+  "statements_count, statements_status, statements_note, created_at";
 
 /** The merchant's most relevant bank connection: an ACTIVE one wins (that's the
  *  "you're connected" state); otherwise the newest row (so an errored/revoked

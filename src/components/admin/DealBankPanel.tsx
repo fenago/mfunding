@@ -8,7 +8,7 @@ import supabase from "../../supabase";
 import { parseEdgeError } from "../../lib/edgeError";
 import { mintAndCopyConnectBankLink } from "../../lib/connectBank";
 import { getDealPlaidItem } from "../../services/portalService";
-import type { PlaidItem, PlaidItemStatus } from "../../services/portalService";
+import type { PlaidItem, PlaidItemStatus, PlaidStatementsStatus } from "../../services/portalService";
 
 interface Props {
   dealId: string;
@@ -20,6 +20,17 @@ const STATUS_CHIP: Record<PlaidItemStatus, { label: string; cls: string }> = {
   pending: { label: "pending", cls: "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300" },
   error: { label: "error", cls: "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300" },
   revoked: { label: "revoked", cls: "bg-gray-200 text-gray-600 dark:bg-gray-700 dark:text-gray-300" },
+};
+
+// Statement-PDF outcome of the last pull. "unsupported"/"none_returned" are facts
+// about the bank (ask for PDFs); "error" means the call FAILED — never shown as
+// "no statements".
+const STATEMENTS_LINE: Record<PlaidStatementsStatus, { text: string; cls: string }> = {
+  filed: { text: "Statement PDFs pulled from the bank are on the deal's documents.", cls: "text-emerald-700 dark:text-emerald-300" },
+  none_returned: { text: "The bank returned no statements — ask the merchant for PDF statements (transactions still feed underwriting).", cls: "text-amber-700 dark:text-amber-300" },
+  unsupported: { text: "This bank doesn't provide statements through Plaid — ask the merchant for PDF statements (transactions still feed underwriting).", cls: "text-amber-700 dark:text-amber-300" },
+  error: { text: "Pulling statements FAILED — retry Pull now; this is not the same as the bank having none.", cls: "text-red-600 dark:text-red-400" },
+  disabled: { text: "Statement pulls are switched off in Plaid settings.", cls: "text-gray-500" },
 };
 
 interface Note {
@@ -89,6 +100,8 @@ export default function DealBankPanel({ dealId, customerId }: Props) {
         transactions?: unknown;
         statements?: unknown;
         statements_available?: boolean;
+        statements_status?: PlaidStatementsStatus | "disabled";
+        statements_failed?: number;
         notes?: unknown;
       } | null;
       if (d?.error) throw new Error(d.error);
@@ -96,9 +109,13 @@ export default function DealBankPanel({ dealId, customerId }: Props) {
       const transactions = Number(d?.transactions) || 0;
       const statements = Number(d?.statements) || 0;
       const stmtNote =
-        d?.statements_available === false
-          ? " · statements not available for this bank"
-          : "";
+        d?.statements_status === "error"
+          ? " · statements call FAILED (retry)"
+          : d?.statements_status === "unsupported" || d?.statements_status === "none_returned"
+            ? " · no statements from this bank — ask for PDFs"
+            : d?.statements_failed
+              ? ` · ${d.statements_failed} statement(s) failed to file`
+              : "";
       const extra = typeof d?.notes === "string" && d.notes ? ` — ${d.notes}` : "";
       setNote({
         ok: true,
@@ -203,6 +220,15 @@ export default function DealBankPanel({ dealId, customerId }: Props) {
               </div>
             )}
           </div>
+
+          {item.statements_status && STATEMENTS_LINE[item.statements_status] && (
+            <p
+              className={`text-xs ${STATEMENTS_LINE[item.statements_status].cls}`}
+              title={item.statements_note ?? undefined}
+            >
+              {STATEMENTS_LINE[item.statements_status].text}
+            </p>
+          )}
 
           <div className="pt-1">
             <button

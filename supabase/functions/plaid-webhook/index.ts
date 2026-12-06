@@ -17,6 +17,12 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { corsHeaders, serviceClient } from "../_shared/ghl.ts";
 
+/** Keep a background promise alive past the response (Supabase EdgeRuntime). A bare
+ * fire-and-forget fetch can be torn down with the isolate once the response returns. */
+function background(p: Promise<unknown>) {
+  try { (globalThis as { EdgeRuntime?: { waitUntil: (p: Promise<unknown>) => void } }).EdgeRuntime?.waitUntil(p); } catch { /* dev */ }
+}
+
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 }
@@ -49,10 +55,11 @@ Deno.serve(async (req) => {
   }
 
   // ── Always log the event first (observability) ──
-  const { data: logged } = await db.from("plaid_events").insert({
+  const { data: logged, error: logErr } = await db.from("plaid_events").insert({
     item_id: itemId, plaid_item_pk: plaidItemPk,
     webhook_type: webhookType, webhook_code: webhookCode, payload: evt, handled: false,
   }).select("id").maybeSingle();
+  if (logErr) console.error("[plaid-webhook] plaid_events insert failed", logErr.message);
   const eventId = logged?.id as string | undefined;
 
   let action = "logged";
@@ -62,30 +69,35 @@ Deno.serve(async (req) => {
     (webhookType === "TRANSACTIONS" && ["SYNC_UPDATES_AVAILABLE", "DEFAULT_UPDATE", "HISTORICAL_UPDATE", "INITIAL_UPDATE"].includes(webhookCode ?? "")) ||
     (webhookType === "STATEMENTS" && webhookCode === "STATEMENTS_REFRESH_COMPLETE");
 
-  if (shouldPull && itemId) {
+  if (shouldPull && itemId && !plaidItemPk) {
+    action = "ignored-unknown-item"; // an Item we don't hold (deleted/orphan) — plaid-pull would 404
+  } else if (shouldPull && itemId) {
     action = "pull-triggered";
     try {
       const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
       const anon = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
       // Fire-and-forget; plaid-pull is idempotent (upsert on transaction_id, dedupe on statement_id).
-      fetch(`${supabaseUrl}/functions/v1/plaid-pull?secret=${encodeURIComponent(expected)}`, {
+      background(fetch(`${supabaseUrl}/functions/v1/plaid-pull?secret=${encodeURIComponent(expected)}`, {
         method: "POST",
         headers: { "content-type": "application/json", ...(anon ? { Authorization: `Bearer ${anon}` } : {}) },
         body: JSON.stringify({ item_id: itemId }),
-      }).catch(() => {});
+      }).then(async (r) => { if (!r.ok) console.error("[plaid-webhook] plaid-pull returned", r.status, (await r.text()).slice(0, 300)); })
+        .catch((e) => console.error("[plaid-webhook] plaid-pull call failed", e instanceof Error ? e.message : e)));
     } catch { /* best-effort */ }
   } else if (webhookType === "ITEM" && plaidItemPk) {
     const err = evt.error as { error_code?: string; error_message?: string } | null;
     if (["ERROR", "PENDING_DISCONNECT", "USER_PERMISSION_REVOKED", "USER_ACCOUNT_REVOKED"].includes(webhookCode ?? "")) {
       action = "item-marked-error";
-      await db.from("plaid_items").update({
+      const { error: updErr } = await db.from("plaid_items").update({
         status: webhookCode === "USER_PERMISSION_REVOKED" || webhookCode === "USER_ACCOUNT_REVOKED" ? "revoked" : "error",
         error_code: err?.error_code ?? webhookCode, error_message: err?.error_message ?? null,
         updated_at: new Date().toISOString(),
       }).eq("id", plaidItemPk);
+      if (updErr) { action = "item-mark-error-FAILED"; console.error("[plaid-webhook] plaid_items update failed", updErr.message); }
     } else if (webhookCode === "LOGIN_REPAIRED") {
       action = "item-recovered";
-      await db.from("plaid_items").update({ status: "active", error_code: null, error_message: null, updated_at: new Date().toISOString() }).eq("id", plaidItemPk);
+      const { error: updErr } = await db.from("plaid_items").update({ status: "active", error_code: null, error_message: null, updated_at: new Date().toISOString() }).eq("id", plaidItemPk);
+      if (updErr) { action = "item-recover-FAILED"; console.error("[plaid-webhook] plaid_items update failed", updErr.message); }
     }
   }
 
