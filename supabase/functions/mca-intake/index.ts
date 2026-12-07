@@ -38,6 +38,33 @@ Deno.serve(async (req) => {
 
   const db = serviceClient();
 
+  // 0) Rate limit (public endpoint): 5 per IP / 10 min, 3 per email or phone / hour.
+  // Checked BEFORE any write, so an over-limit request creates nothing (no customer,
+  // no deal, no GHL push). Only accepted calls are recorded. See migration
+  // 20261206k_intake_rate_limit.sql. If the limiter itself errors we fail OPEN
+  // (a real lead is worth more than a missed throttle) but log it loudly.
+  const clientIp = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim()
+    || req.headers.get("cf-connecting-ip") || "";
+  const { data: rl, error: rlErr } = await db.rpc("intake_rate_check", {
+    p_fn: "mca-intake", p_ip: clientIp, p_email: email, p_phone: phone,
+  });
+  if (rlErr) {
+    console.error("mca-intake: rate limiter unavailable — failing open", rlErr.message);
+  } else if (rl && (rl as { allowed?: boolean }).allowed === false) {
+    const r = rl as { reason?: string; retry_after_seconds?: number };
+    console.warn("mca-intake: rate limited", { reason: r.reason });
+    return new Response(JSON.stringify({
+      error: "Too many submissions. Please wait a little while and try again, or call us directly.",
+      rate_limited: true,
+    }), {
+      status: 429,
+      headers: {
+        ...corsHeaders, "Content-Type": "application/json",
+        "Retry-After": String(r.retry_after_seconds ?? 600),
+      },
+    });
+  }
+
   // 1) Customer (dedupe by email)
   let customerId: string | null = null;
   const { data: existing } = await db.from("customers").select("id").eq("email", email).maybeSingle();
