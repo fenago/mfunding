@@ -75,13 +75,14 @@ const STATUS_TIMESTAMP_MAP: Record<string, string> = {
   declined: "declined_at",
 };
 
-// Commission economics — mirrors COMMISSION_DEFAULTS in src/types/commissions.ts.
-// Kept in sync by hand (edge functions can't import from src/).
-const NEW_DEAL_POINTS = 8;
-const RENEWAL_POINTS = 6;
-const COMPANY_LEAD_SPLIT = 30;
+// Commission split defaults — mirrors COMMISSION_DEFAULTS in src/types/commissions.ts.
+// Kept in sync by hand (edge functions can't import from src/). POINTS are no longer
+// constants here: they come from the commission_terms_for_deals RPC (the funder's real
+// terms; 8 new / 6 renewal is that resolver's no-terms-on-file estimate).
+const COMPANY_LEAD_SPLIT = 35;
 const SELF_GEN_SPLIT = 65;
 const RENEWAL_SPLIT = 30;
+const NEEDS_ACTUAL_BASES = ["spread_needs_actual", "share_unknown"];
 
 // We auto-create deals for opportunities in these two pipelines.
 const MCA_PIPELINE_ID = "bG9ZEh4eP9x60E1CyaMx";
@@ -1834,7 +1835,12 @@ async function createCommissionForFundedDeal(
 ): Promise<void> {
   try {
     // Idempotency guard: never create a second commission for the same deal.
-    const { data: existing } = await db.from("commissions").select("id").eq("deal_id", deal.id).limit(1);
+    const { data: existing, error: existingErr } = await db.from("commissions").select("id").eq("deal_id", deal.id).limit(1);
+    if (existingErr) {
+      // Unreadable is not "none yet" — creating here could mint a duplicate.
+      await log(db, "deal", deal.id, "commission-create-failed", { error: `idempotency check unreadable: ${existingErr.message}` });
+      return;
+    }
     if (existing && existing.length > 0) return;
 
     // ── MONEY IS CREATED FROM amount_funded, AND FROM NOTHING ELSE ───────────
@@ -1880,9 +1886,13 @@ async function createCommissionForFundedDeal(
     let closerId: string | null = null;
     let closerSplits: { company: number; self: number; renewal: number } | null = null;
     if (deal.assigned_closer_id) {
-      const { data: closer } = await db.from("closers")
+      const { data: closer, error: closerErr } = await db.from("closers")
         .select("id, company_lead_split, self_gen_split, renewal_split")
         .eq("user_id", deal.assigned_closer_id).maybeSingle();
+      if (closerErr) {
+        await log(db, "deal", deal.id, "commission-create-failed", { error: `closer splits unreadable: ${closerErr.message}` });
+        return;
+      }
       if (closer) {
         closerId = closer.id as string;
         closerSplits = {
@@ -1894,7 +1904,24 @@ async function createCommissionForFundedDeal(
     }
 
     const isRenewal = !!deal.is_renewal;
-    const commissionPoints = isRenewal ? RENEWAL_POINTS : NEW_DEAL_POINTS;
+
+    // The funder's real terms — SAME resolver as the in-app path (dealService). A
+    // failed read is logged and NO row is created: never fall back to 8 points here.
+    const { data: termRows, error: termsErr } = await db.rpc("commission_terms_for_deals", {
+      p_deal_ids: [deal.id],
+    });
+    const terms = (termRows as Array<{
+      basis: string; points: number | string | null; commission_amount: number | string | null; label: string;
+    }> | null)?.[0];
+    if (termsErr || !terms) {
+      await log(db, "deal", deal.id, "commission-create-failed", {
+        error: `commission terms unreadable: ${termsErr?.message ?? "no row returned"}`,
+      });
+      return;
+    }
+    const needsActual = NEEDS_ACTUAL_BASES.includes(terms.basis);
+    const commissionPoints = needsActual ? 0 : Number(terms.points ?? 0);
+    const actualAmount = !needsActual && terms.commission_amount != null ? Number(terms.commission_amount) : null;
     // Deno mirror of resolveCommissionLeadSource() in src/types/commissions.ts —
     // KEEP IN SYNC (this file cannot import from src/). Explicit allow-list, not the
     // old /self/i regex: `referral` is a COMPANY lead (the company's referral-partner
@@ -1917,6 +1944,7 @@ async function createCommissionForFundedDeal(
 
     const calc = calcMirrorCommission({
       amountFunded, commissionPoints, closerId, closerSplitPercentage, leadSource, isRenewal,
+      grossCommissionOverride: actualAmount,
     });
 
     const { error } = await db.from("commissions").insert({
@@ -1933,11 +1961,15 @@ async function createCommissionForFundedDeal(
       override_amount: 0,
       manager_override_percentage: null,
       manager_override_amount: 0,
-      payment_status: "pending",
+      // No number yet (spread / share): hold it so nothing pays $0 by accident.
+      payment_status: needsActual ? "on_hold" : "pending",
+      hold_reason: needsActual ? `${terms.label} — enter the actual commission on this row.` : null,
       funder_paid_at: null,
       closer_paid_at: null,
       clawback_amount: 0,
       clawback_reason: null,
+      commission_basis: terms.basis,
+      basis_label: terms.label,
       notes: "Auto-generated on deal funded (GHL stage mirror)",
     });
     if (error) {
@@ -1971,6 +2003,7 @@ function calcMirrorCommission(params: {
   closerSplitPercentage?: number;
   leadSource: "company" | "self_generated" | "renewal";
   isRenewal: boolean;
+  grossCommissionOverride?: number | null;
 }): {
   grossCommission: number;
   commissionPoints: number;
@@ -1978,8 +2011,10 @@ function calcMirrorCommission(params: {
   closerAmount: number;
   companyAmount: number;
 } {
-  const { amountFunded, commissionPoints, closerId, closerSplitPercentage, leadSource, isRenewal } = params;
-  const grossCommission = (amountFunded * commissionPoints) / 100;
+  const { amountFunded, commissionPoints, closerId, closerSplitPercentage, leadSource, isRenewal, grossCommissionOverride } = params;
+  const grossCommission = grossCommissionOverride != null && grossCommissionOverride > 0
+    ? grossCommissionOverride
+    : (amountFunded * commissionPoints) / 100;
 
   let effectiveSplit = 0;
   if (closerId) {

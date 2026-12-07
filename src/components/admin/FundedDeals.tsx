@@ -2,10 +2,14 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowPathIcon, CheckCircleIcon } from "@heroicons/react/24/outline";
 import supabase from "@/supabase";
-import { COMMISSION_DEFAULTS } from "@/types/commissions";
-import type { Closer } from "@/types/commissions";
-import { calculateCommission, splitForDeal } from "@/services/commissionService";
-import { resolveCommissionLeadSource } from "@/types/commissions";
+import type { Closer, CommissionBasis, CommissionTerms } from "@/types/commissions";
+import {
+  calculateCommission,
+  getCommissionTermsForDeals,
+  grossFromTerms,
+  splitForDeal,
+} from "@/services/commissionService";
+import { NEEDS_ACTUAL_BASES, isEstimateBasis, resolveCommissionLeadSource } from "@/types/commissions";
 
 /**
  * Deals that actually funded, and what they actually paid.
@@ -18,9 +22,15 @@ import { resolveCommissionLeadSource } from "@/types/commissions";
  * would be a lie the owner might act on).
  *
  * SPLITS ARE READ, NOT ASSUMED. The closer's cut comes from splitForDeal() against the
- * closer's real row — company_lead_split / self_gen_split / renewal_split — and the
- * points from the deal's own is_renewal (8 new / 6 renewal). splitForDeal is the same
- * classifier the payout path uses, so what's shown here is what will actually be paid.
+ * closer's real row — company_lead_split / self_gen_split / renewal_split. splitForDeal
+ * is the same classifier the payout path uses.
+ *
+ * POINTS ARE THE FUNDER'S. When the deal already has a commission row, that row IS the
+ * number (it may carry an actual an admin entered). Otherwise the gross comes from
+ * commission_terms_for_deals — the same resolver the payout path uses — and anything
+ * that is not the funder's real figure is marked "est.". A funder that pays a spread
+ * (Bitty) or a share of its comp (1 West) with no actual entered shows NO number and
+ * is left out of the totals, which say how many deals they exclude.
  * Deals with no assigned closer pay no closer commission; the company keeps the gross.
  */
 
@@ -36,6 +46,17 @@ type FundedDeal = {
   customer: { business_name: string | null } | null;
 };
 
+type CommissionRow = {
+  deal_id: string;
+  gross_commission: number;
+  commission_points: number;
+  closer_split_percentage: number | null;
+  closer_amount: number | null;
+  company_amount: number | null;
+  commission_basis: CommissionBasis | null;
+  basis_label: string | null;
+};
+
 const usd = (n: number) => "$" + Math.round(n).toLocaleString();
 const shortDate = (s: string | null) =>
   s ? new Date(s).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "—";
@@ -43,11 +64,15 @@ const shortDate = (s: string | null) =>
 export default function FundedDeals() {
   const [deals, setDeals] = useState<FundedDeal[]>([]);
   const [closers, setClosers] = useState<Record<string, Closer>>({});
+  const [terms, setTerms] = useState<Map<string, CommissionTerms>>(new Map());
+  const [commissionRows, setCommissionRows] = useState<Record<string, CommissionRow>>({});
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const load = async () => {
     setLoading(true);
-    const [{ data: rows }, { data: closerRows }] = await Promise.all([
+    setLoadError(null);
+    const [{ data: rows, error: dealsErr }, { data: closerRows, error: closersErr }] = await Promise.all([
       supabase
         .from("deals")
         .select(
@@ -57,7 +82,37 @@ export default function FundedDeals() {
         .order("funded_at", { ascending: false }),
       supabase.from("closers").select("*"),
     ]);
-    setDeals((rows ?? []) as unknown as FundedDeal[]);
+    if (dealsErr || closersErr) {
+      // Unreadable is NOT "no funded deals" — say so instead of rendering the empty state.
+      setLoadError((dealsErr ?? closersErr)!.message);
+      setLoading(false);
+      return;
+    }
+    const fundedRows = (rows ?? []) as unknown as FundedDeal[];
+    const ids = fundedRows.map((d) => d.id);
+    try {
+      const [termMap, { data: comms, error: commErr }] = await Promise.all([
+        getCommissionTermsForDeals(ids),
+        ids.length
+          ? supabase
+              .from("commissions")
+              .select(
+                "deal_id, gross_commission, commission_points, closer_split_percentage, closer_amount, company_amount, commission_basis, basis_label",
+              )
+              .in("deal_id", ids)
+          : Promise.resolve({ data: [], error: null }),
+      ]);
+      if (commErr) throw new Error(commErr.message);
+      setTerms(termMap);
+      const byDeal: Record<string, CommissionRow> = {};
+      for (const c of (comms ?? []) as CommissionRow[]) byDeal[c.deal_id] = c;
+      setCommissionRows(byDeal);
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : String(e));
+      setLoading(false);
+      return;
+    }
+    setDeals(fundedRows);
     // deals.assigned_closer_id is a FK to profiles.id — a USER id, not closers.id.
     // Verified against the constraint; key the map by closers.user_id accordingly.
     const map: Record<string, Closer> = {};
@@ -76,47 +131,78 @@ export default function FundedDeals() {
     return deals.map((d) => {
       const funded = Number(d.amount_funded ?? 0);
       const isRenewal = !!d.is_renewal;
-      const points = isRenewal ? COMMISSION_DEFAULTS.RENEWAL_POINTS : COMMISSION_DEFAULTS.NEW_DEAL_POINTS;
       const closer = d.assigned_closer_id ? closers[d.assigned_closer_id] : undefined;
+      const row = commissionRows[d.id];
+      const t = terms.get(d.id);
+
+      // 1. A commission row exists — it is the number.
+      if (row) {
+        const basis = row.commission_basis;
+        const needsActual = !!basis && NEEDS_ACTUAL_BASES.includes(basis);
+        return {
+          ...d,
+          funded,
+          points: Number(row.commission_points) || 0,
+          closerName: closer ? `${closer.first_name} ${closer.last_name}` : null,
+          splitPct: Number(row.closer_split_percentage) || 0,
+          splitLabel: "",
+          gross: needsActual ? null : Number(row.gross_commission) || 0,
+          closerCut: needsActual ? null : Number(row.closer_amount) || 0,
+          company: needsActual ? null : Number(row.company_amount) || 0,
+          isEstimate: isEstimateBasis(basis),
+          basisLabel: row.basis_label ?? "Recorded before funder terms were tracked — est. 8/6 pts",
+        };
+      }
 
       // The closer's ACTUAL rate for THIS deal's lead source — never a hardcoded 30%.
       const split = closer
         ? splitForDeal(closer, { isRenewal, leadSource: d.lead_source })
         : { splitPercentage: 0, splitLabel: "No closer assigned" };
 
-      const calc = calculateCommission({
-        amountFunded: funded,
-        commissionPoints: points,
-        closerId: d.assigned_closer_id ?? undefined,
-        closerSplitPercentage: split.splitPercentage,
-        leadSource: resolveCommissionLeadSource({ isRenewal, leadSource: d.lead_source }),
-        isRenewal,
-      });
+      // 2. No row yet — resolve from the funder's terms (same resolver as the payout path).
+      const gross = t ? grossFromTerms(t, funded) : null;
+      const points = t?.points ?? 0;
+      const calc =
+        gross == null
+          ? null
+          : calculateCommission({
+              amountFunded: funded,
+              commissionPoints: points,
+              closerId: d.assigned_closer_id ?? undefined,
+              closerSplitPercentage: split.splitPercentage,
+              leadSource: resolveCommissionLeadSource({ isRenewal, leadSource: d.lead_source }),
+              isRenewal,
+              grossCommissionOverride: t?.commission_amount ?? null,
+            });
 
       return {
         ...d,
         funded,
         points,
         closerName: closer ? `${closer.first_name} ${closer.last_name}` : null,
-        splitPct: calc.closerSplitPercentage,
+        splitPct: calc?.closerSplitPercentage ?? split.splitPercentage,
         splitLabel: split.splitLabel,
-        gross: calc.grossCommission,
-        closerCut: calc.closerAmount,
-        company: calc.companyAmount,
+        gross: calc?.grossCommission ?? null,
+        closerCut: calc?.closerAmount ?? null,
+        company: calc?.companyAmount ?? null,
+        isEstimate: t ? t.is_estimate : true,
+        basisLabel: t?.label ?? "Commission terms not readable for this deal",
       };
     });
-  }, [deals, closers]);
+  }, [deals, closers, terms, commissionRows]);
 
   const totals = useMemo(
     () =>
       rows.reduce(
         (t, r) => ({
           funded: t.funded + r.funded,
-          gross: t.gross + r.gross,
-          closer: t.closer + r.closerCut,
-          company: t.company + r.company,
+          gross: t.gross + (r.gross ?? 0),
+          closer: t.closer + (r.closerCut ?? 0),
+          company: t.company + (r.company ?? 0),
+          unpriced: t.unpriced + (r.gross == null ? 1 : 0),
+          estimated: t.estimated + (r.gross != null && r.isEstimate ? 1 : 0),
         }),
-        { funded: 0, gross: 0, closer: 0, company: 0 },
+        { funded: 0, gross: 0, closer: 0, company: 0, unpriced: 0, estimated: 0 },
       ),
     [rows],
   );
@@ -129,8 +215,8 @@ export default function FundedDeals() {
           <div>
             <h2 className="text-lg font-bold text-gray-900 dark:text-white">Funded deals</h2>
             <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-              Money that landed and the commission it earned. {COMMISSION_DEFAULTS.NEW_DEAL_POINTS} points on new
-              capital, {COMMISSION_DEFAULTS.RENEWAL_POINTS} on renewals — each closer's own split.
+              Money that landed and the commission it earned — at each funder's own terms and each
+              closer's own split. Figures marked <b>est.</b> are not the funder's real number yet.
             </p>
           </div>
         </div>
@@ -141,6 +227,11 @@ export default function FundedDeals() {
 
       {loading ? (
         <div className="py-8 text-center text-sm text-gray-500 dark:text-gray-400">Loading…</div>
+      ) : loadError ? (
+        <div className="rounded-xl border border-red-300 bg-red-50 px-5 py-4 text-sm text-red-800 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200">
+          Couldn't read funded deals or their commission terms — <b>{loadError}</b>. This is NOT "no funded
+          deals"; reload before relying on anything below.
+        </div>
       ) : rows.length === 0 ? (
         /* The honest empty state. No zero-row table, no sample data. */
         <div className="rounded-xl border border-dashed border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-900/40 px-5 py-6">
@@ -165,6 +256,14 @@ export default function FundedDeals() {
             <Stat label="Closer commission" value={usd(totals.closer)} tone="text-amber-600 dark:text-amber-400" />
             <Stat label="Company net" value={usd(totals.company)} tone="text-emerald-600 dark:text-emerald-400" />
           </div>
+          {(totals.unpriced > 0 || totals.estimated > 0) && (
+            <p className="mb-3 text-xs text-amber-700 dark:text-amber-300">
+              {totals.estimated > 0 &&
+                `${totals.estimated} deal${totals.estimated === 1 ? "" : "s"} priced at an estimate (no real funder figure yet). `}
+              {totals.unpriced > 0 &&
+                `${totals.unpriced} deal${totals.unpriced === 1 ? "" : "s"} excluded from the totals — the funder pays a spread or a share of its comp and the actual isn't entered.`}
+            </p>
+          )}
 
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -192,9 +291,12 @@ export default function FundedDeals() {
                       </Link>
                       {r.is_renewal && (
                         <span className="ml-1.5 rounded bg-indigo-100 dark:bg-indigo-900/40 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
-                          renewal · {r.points} pts
+                          renewal
                         </span>
                       )}
+                      <div className={`text-[10px] ${r.gross == null ? "font-semibold text-amber-700 dark:text-amber-300" : "text-gray-400"}`}>
+                        {r.basisLabel}
+                      </div>
                     </td>
                     <td className="py-2 px-3 text-gray-900 dark:text-white">{r.customer?.business_name ?? "—"}</td>
                     <td className="py-2 px-3 text-gray-600 dark:text-gray-300 whitespace-nowrap">
@@ -208,13 +310,13 @@ export default function FundedDeals() {
                     </td>
                     <td className="py-2 px-3 text-right tabular-nums text-gray-900 dark:text-white">{usd(r.funded)}</td>
                     <td className="py-2 px-3 text-right tabular-nums text-ocean-blue dark:text-mint-green">
-                      {usd(r.gross)}
+                      {r.gross == null ? "—" : `${r.isEstimate ? "est. " : ""}${usd(r.gross)}`}
                     </td>
                     <td className="py-2 px-3 text-right tabular-nums text-amber-600 dark:text-amber-400">
-                      {usd(r.closerCut)}
+                      {r.closerCut == null ? "—" : usd(r.closerCut)}
                     </td>
                     <td className="py-2 pl-3 text-right tabular-nums font-semibold text-emerald-600 dark:text-emerald-400">
-                      {usd(r.company)}
+                      {r.company == null ? "—" : usd(r.company)}
                     </td>
                   </tr>
                 ))}

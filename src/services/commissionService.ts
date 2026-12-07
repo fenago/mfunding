@@ -9,8 +9,10 @@ import type {
   PaymentStatus,
   MonthlyCommissionData,
   CommissionLeadSource,
+  CommissionTerms,
+  CommissionBasis,
 } from "../types/commissions";
-import { COMMISSION_DEFAULTS, resolveCommissionLeadSource } from "../types/commissions";
+import { COMMISSION_DEFAULTS, NEEDS_ACTUAL_BASES, resolveCommissionLeadSource } from "../types/commissions";
 
 interface CalculateCommissionParams {
   amountFunded: number;
@@ -22,6 +24,9 @@ interface CalculateCommissionParams {
   leadSource: CommissionLeadSource;
   isRenewal?: boolean;
   managerOverridePercentage?: number;
+  /** The ACTUAL gross dollars when that is what was entered (commission_amount on the
+   *  funder submission). Wins over amountFunded × commissionPoints. */
+  grossCommissionOverride?: number | null;
 }
 
 export interface CommissionCalculation {
@@ -38,13 +43,11 @@ export interface CommissionCalculation {
 /**
  * Core commission calculator that handles all split scenarios.
  *
- * Economics from CLAUDE.md:
- * - New deals: 8 points (8% of funded amount) = $4,000 on $50K
- * - Renewals: 6 points = $3,000 on $50K
- * - Company leads: 30% closer split by default — the "Momentum Standard"; overridable
- *   per closer (closers.company_lead_split). Escalators (30 -> 35 at $250K/mo funded,
- *   -> 40 at $500K/mo) are a WRITTEN comp term but are NOT auto-applied by this engine;
- *   the owner raises the rate on the closer record. See IMPORTANT_TODO #17.
+ * Economics:
+ * - Points come from the CALLER — resolve them with getCommissionTermsForDeals()
+ *   (the funder's real terms). 8 new / 6 renewal is only the no-terms-on-file estimate.
+ * - Company leads: 35% closer split by default (owner, 2026-12-06); set per closer
+ *   (closers.company_lead_split) in Admin → Closers.
  * - Self-gen leads: 65% closer split
  * - Renewal: 30% split
  * - Sub-ISO: MFunding keeps 2 points override, Sub-ISO keeps 6
@@ -60,9 +63,13 @@ export function calculateCommission(params: CalculateCommissionParams): Commissi
     leadSource,
     isRenewal = false,
     managerOverridePercentage = 0,
+    grossCommissionOverride,
   } = params;
 
-  const grossCommission = (amountFunded * commissionPoints) / 100;
+  const grossCommission =
+    grossCommissionOverride != null && grossCommissionOverride > 0
+      ? grossCommissionOverride
+      : (amountFunded * commissionPoints) / 100;
 
   // Determine closer split based on lead source
   let effectiveSplit = 0;
@@ -326,6 +333,82 @@ export async function releaseHold(id: string) {
   return rows[0];
 }
 
+/**
+ * The deal's commission terms from the ONE resolver (commission_terms_for_deals RPC):
+ * actual on the funder submission > spread/share awaiting an actual > the funder's
+ * stored terms > 8 new / 6 renewal estimate. THROWS when the read fails — a failed
+ * read must never be rendered as "no funder terms, here's the 8-point default".
+ * Deals the caller may not see are simply absent from the map.
+ */
+export async function getCommissionTermsForDeals(dealIds: string[]): Promise<Map<string, CommissionTerms>> {
+  const out = new Map<string, CommissionTerms>();
+  if (dealIds.length === 0) return out;
+  const { data, error } = await supabase.rpc("commission_terms_for_deals", { p_deal_ids: dealIds });
+  if (error) throw new Error(`Couldn't read commission terms: ${error.message}`);
+  for (const r of (data ?? []) as CommissionTerms[]) {
+    out.set(r.deal_id, {
+      ...r,
+      points: r.points == null ? null : Number(r.points),
+      commission_amount: r.commission_amount == null ? null : Number(r.commission_amount),
+      points_min: r.points_min == null ? null : Number(r.points_min),
+      points_max: r.points_max == null ? null : Number(r.points_max),
+    });
+  }
+  return out;
+}
+
+/** Gross $ for a deal amount under resolved terms; null when the funder pays a
+ *  spread/share and no actual has been entered (do NOT substitute a guess). */
+export function grossFromTerms(terms: CommissionTerms, amount: number): number | null {
+  if (terms.commission_amount != null && terms.commission_amount > 0) return terms.commission_amount;
+  if (terms.points == null) return null;
+  return (amount * terms.points) / 100;
+}
+
+/**
+ * Enter the ACTUAL gross commission on an unpaid commission row — the remedy for a
+ * row created as "Spread — enter actual" / "share unknown", or to replace an estimate
+ * with the funder's real figure. Keeps the closer's split % already on the row and
+ * recomputes the closer/company amounts. Refuses rows that have been paid.
+ */
+export async function setActualCommission(id: string, actualGross: number) {
+  if (!(actualGross > 0)) throw new Error("Enter the actual commission as a positive dollar amount.");
+  const { data: row, error } = await supabase
+    .from("commissions")
+    .select("id, payment_status, closer_id, closer_split_percentage, sub_iso_id, hold_reason, commission_basis, deal:deals(amount_funded)")
+    .eq("id", id)
+    .maybeSingle();
+  if (error) throw new Error(`Couldn't read the commission: ${error.message}`);
+  if (!row) throw new Error("Commission not found.");
+  if (!["pending", "on_hold", "approved"].includes(String(row.payment_status))) {
+    throw new Error(`This commission is ${row.payment_status} — paid rows are never recomputed.`);
+  }
+  if (row.sub_iso_id) throw new Error("Sub-ISO commissions are split by override points — edit those by hand.");
+  const deal = (Array.isArray(row.deal) ? row.deal[0] : row.deal) as { amount_funded: number | null } | null;
+  const funded = Number(deal?.amount_funded) || 0;
+  const split = row.closer_id ? Number(row.closer_split_percentage) || 0 : 0;
+  const closerAmount = (actualGross * split) / 100;
+  const wasWaiting = NEEDS_ACTUAL_BASES.includes(row.commission_basis as CommissionBasis);
+  const update: Record<string, unknown> = {
+    gross_commission: actualGross,
+    commission_points: funded > 0 ? Math.round((actualGross / funded) * 100 * 10000) / 10000 : 0,
+    closer_amount: closerAmount,
+    company_amount: actualGross - closerAmount,
+    commission_basis: "actual",
+    basis_label: `Actual — $${actualGross.toLocaleString(undefined, { maximumFractionDigits: 2 })} entered by admin`,
+  };
+  // A row held ONLY because it had no number goes back to pending; any other hold stays.
+  if (wasWaiting && row.payment_status === "on_hold") {
+    update.payment_status = "pending";
+    update.hold_reason = null;
+  }
+  const rows = await mustWrite<Commission>(
+    "enter actual commission",
+    supabase.from("commissions").update(update).eq("id", id),
+  );
+  return rows[0];
+}
+
 export async function getCommissionSummary(dateFrom?: string, dateTo?: string): Promise<CommissionSummary> {
   let query = supabase.from("commissions").select("*");
 
@@ -427,10 +510,17 @@ export interface ProjectedCommission {
   leadSource: string | null;
   /** The amount the merchant asked for — the basis of the projection. */
   amountRequested: number;
-  /** 8 for new deals, 6 for renewals. */
+  /** From the funder's terms when an offer is accepted, else the 8 new / 6 renewal
+   *  estimate. 0 when the funder pays a spread/share with no actual entered. */
   points: number;
-  /** amountRequested × points% — the whole pool before the split. */
+  /** amountRequested × points% (or the actual $ entered) — the pool before the split. */
   projectedGross: number;
+  /** Where `points` came from — see CommissionBasis. */
+  basis: CommissionBasis;
+  basisLabel: string;
+  isEstimate: boolean;
+  /** Funder pays a spread / share of its comp and no actual is entered — no number. */
+  needsActual: boolean;
   /** The closer's split % that applies to THIS deal (renewal / self-gen / company). */
   splitPercentage: number;
   /** projectedGross × splitPercentage% — what the closer would take home. */
@@ -493,8 +583,11 @@ export async function getMyCommissions(closerId: string): Promise<CommissionWith
 
 /**
  * "On the table" — the closer's OPEN deals with a projected payout on each.
- * amount_requested × points (8 new / 6 renewal) = projected gross pool,
- * × the closer's applicable split % = their projected cut. PROJECTION ONLY.
+ * amount_requested × points = projected gross pool, × the closer's applicable split %
+ * = their projected cut. PROJECTION ONLY. Points come from commission_terms_for_deals
+ * (the funder's terms once an offer is accepted; the 8 new / 6 renewal ESTIMATE until
+ * then). The RPC is body-gated to the closer's own deals and never returns the
+ * funder's stored range to a closer — the money wall is not widened.
  */
 export async function getMyProjectedPipeline(
   closer: Closer,
@@ -513,11 +606,16 @@ export async function getMyProjectedPipeline(
   const one = <T,>(v: unknown): T | null =>
     (Array.isArray(v) ? (v[0] ?? null) : (v ?? null)) as T | null;
 
+  const termsByDeal = await getCommissionTermsForDeals((data || []).map((d) => d.id as string));
+
   return (data || []).map((d) => {
     const isRenewal = Boolean(d.is_renewal);
-    const points = isRenewal ? COMMISSION_DEFAULTS.RENEWAL_POINTS : COMMISSION_DEFAULTS.NEW_DEAL_POINTS;
     const amountRequested = Number(d.amount_requested) || 0;
-    const projectedGross = (amountRequested * points) / 100;
+    const fallbackPoints = isRenewal ? COMMISSION_DEFAULTS.RENEWAL_POINTS : COMMISSION_DEFAULTS.NEW_DEAL_POINTS;
+    const terms = termsByDeal.get(d.id as string);
+    const needsActual = !!terms && NEEDS_ACTUAL_BASES.includes(terms.basis);
+    const points = terms ? (terms.points ?? 0) : fallbackPoints;
+    const projectedGross = terms ? (grossFromTerms(terms, amountRequested) ?? 0) : (amountRequested * points) / 100;
     const { splitPercentage } = splitForDeal(closer, { isRenewal, leadSource: d.lead_source });
     const customer = one<{ business_name: string | null }>(d.customer);
 
@@ -532,6 +630,10 @@ export async function getMyProjectedPipeline(
       amountRequested,
       points,
       projectedGross,
+      basis: terms?.basis ?? "default_estimate",
+      basisLabel: terms?.label ?? `Est. ${fallbackPoints} pts — no funder terms on file`,
+      isEstimate: terms?.is_estimate ?? true,
+      needsActual,
       splitPercentage,
       projectedPayout: (projectedGross * splitPercentage) / 100,
       updatedAt: d.updated_at ?? null,

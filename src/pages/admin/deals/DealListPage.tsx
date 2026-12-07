@@ -510,7 +510,7 @@ export default function DealListPage() {
                           </div>
                         ) : deal.amount_requested && !["declined", "dead"].includes(deal.status) ? (
                           <div className="text-xs text-emerald-600 dark:text-emerald-400" title="Potential gross commission (amount × points)">
-                            ≈ ${Math.round(expectedCommissionInPlay(deal.amount_requested, deal.is_renewal)).toLocaleString()} in play
+                            ≈ ${Math.round(expectedCommissionInPlay(deal.amount_requested, deal.is_renewal)).toLocaleString()} est. in play
                           </div>
                         ) : null}
                       </td>

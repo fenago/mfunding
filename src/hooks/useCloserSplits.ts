@@ -10,10 +10,10 @@ export interface CloserSplits {
 }
 
 // Fallback rates when the signed-in user has no `closers` row (e.g. an admin
-// viewing the playbook). Company-lead default is 30%; self-gen/renewal reuse
-// the shared commission defaults.
+// viewing the playbook). Company-lead default is 35% (owner, 2026-12-06);
+// all three reuse the shared commission defaults.
 export const DEFAULT_CLOSER_SPLITS: CloserSplits = {
-  company_lead_split: 30,
+  company_lead_split: COMMISSION_DEFAULTS.COMPANY_LEAD_SPLIT,
   self_gen_split: COMMISSION_DEFAULTS.SELF_GEN_SPLIT,
   renewal_split: COMMISSION_DEFAULTS.RENEWAL_SPLIT,
 };
@@ -32,7 +32,7 @@ interface UseCloserSplitsResult {
    * DEFAULT_CLOSER_SPLITS with hasCloser=false. Two separate harms:
    *
    *   MONEY ON SCREEN. The commission calculator and the per-deal "your cut"
-   *   figure would show the 30% default instead of the rate the person
+   *   figure would show the default rate instead of the rate the person
    *   actually negotiated, labelled "default rates" as though that were a
    *   fact about them rather than about a read that didn't happen.
    *

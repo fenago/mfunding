@@ -16,9 +16,9 @@ import type {
   LostReason,
 } from "../types/deals";
 import { PRODUCT_INTEREST_OPTIONS, isParkedStatus } from "../types/deals";
-import { calculateCommission, createCommission } from "./commissionService";
+import { calculateCommission, createCommission, getCommissionTermsForDeals } from "./commissionService";
 import { syncDealToGHL } from "./ghlService";
-import { COMMISSION_DEFAULTS, expectedCommissionInPlay, resolveCommissionLeadSource } from "../types/commissions";
+import { COMMISSION_DEFAULTS, NEEDS_ACTUAL_BASES, expectedCommissionInPlay, resolveCommissionLeadSource } from "../types/commissions";
 import { PIPELINES } from "../data/pipelines";
 import type { CommissionLeadSource, Commission } from "../types/commissions";
 
@@ -1287,17 +1287,27 @@ export async function dealHasCommission(dealId: string): Promise<boolean> {
 /**
  * Create the commission for a funded deal, computing splits via the commission
  * engine. No-op if the deal has no funded amount or already has a commission.
+ *
+ * GROSS comes from the funder's real terms via commission_terms_for_deals (the same
+ * resolver the ghl-webhook mirror calls): actual on the funder submission > the
+ * funder's stored terms > 8 new / 6 renewal estimate. A funder that pays a buy/sell
+ * spread (Bitty) or a share of its own comp (1 West) with no actual entered gets an
+ * ON-HOLD row at $0 that says "enter actual" — never an invented number. The row's
+ * commission_basis records which of these it was. A failed terms read THROWS (the
+ * callers log it) rather than silently falling back to 8 points.
  * Note: deals.assigned_closer_id references profiles(id); commissions.closer_id
  * references closers(id) — so we map the assigned profile to its closer record.
  */
 export async function autoCreateCommissionForFundedDeal(deal: Deal): Promise<Commission | null> {
   if (!deal.amount_funded || deal.amount_funded <= 0) return null;
 
-  const { data: existing } = await supabase
+  const { data: existing, error: existingErr } = await supabase
     .from("commissions")
     .select("id")
     .eq("deal_id", deal.id)
     .limit(1);
+  // An unreadable idempotency check is NOT "no commission yet" — guessing would mint a duplicate.
+  if (existingErr) throw new Error(`Couldn't check for an existing commission: ${existingErr.message}`);
   if (existing && existing.length > 0) return null;
 
   // Load the closer record so we can apply THIS closer's individual splits
@@ -1305,11 +1315,13 @@ export async function autoCreateCommissionForFundedDeal(deal: Deal): Promise<Com
   let closerId: string | null = null;
   let closerSplits: { company: number; self: number; renewal: number } | null = null;
   if (deal.assigned_closer_id) {
-    const { data: closer } = await supabase
+    const { data: closer, error: closerErr } = await supabase
       .from("closers")
       .select("id, company_lead_split, self_gen_split, renewal_split")
       .eq("user_id", deal.assigned_closer_id)
       .maybeSingle();
+    // Unreadable is not "no closer" — that would pay the closer nothing.
+    if (closerErr) throw new Error(`Couldn't read the assigned closer's splits: ${closerErr.message}`);
     if (closer) {
       closerId = closer.id;
       closerSplits = {
@@ -1321,9 +1333,10 @@ export async function autoCreateCommissionForFundedDeal(deal: Deal): Promise<Com
   }
 
   const isRenewal = !!deal.is_renewal;
-  const commissionPoints = isRenewal
-    ? COMMISSION_DEFAULTS.RENEWAL_POINTS
-    : COMMISSION_DEFAULTS.NEW_DEAL_POINTS;
+  const terms = (await getCommissionTermsForDeals([deal.id])).get(deal.id);
+  if (!terms) throw new Error(`Commission terms unavailable for deal ${deal.id} (not visible to this user).`);
+  const needsActual = NEEDS_ACTUAL_BASES.includes(terms.basis);
+  const commissionPoints = needsActual ? 0 : (terms.points ?? 0);
   // ONE classifier, shared with the display path (My Earnings) so a closer can never
   // again be shown a split that differs from what actually pays. (IMPORTANT_TODO #2)
   const leadSource: CommissionLeadSource = resolveCommissionLeadSource({
@@ -1347,6 +1360,7 @@ export async function autoCreateCommissionForFundedDeal(deal: Deal): Promise<Com
     closerSplitPercentage,
     leadSource,
     isRenewal,
+    grossCommissionOverride: needsActual ? null : terms.commission_amount,
   });
 
   return await createCommission({
@@ -1363,11 +1377,15 @@ export async function autoCreateCommissionForFundedDeal(deal: Deal): Promise<Com
     override_amount: calc.overrideAmount,
     manager_override_percentage: null,
     manager_override_amount: calc.managerOverrideAmount,
-    payment_status: "pending",
+    // No number yet (spread / share): hold it so nothing pays $0 by accident.
+    payment_status: needsActual ? "on_hold" : "pending",
+    hold_reason: needsActual ? `${terms.label} — enter the actual commission on this row.` : null,
     funder_paid_at: null,
     closer_paid_at: null,
     clawback_amount: 0,
     clawback_reason: null,
+    commission_basis: terms.basis,
+    basis_label: terms.label,
     notes: "Auto-generated on deal funded",
   } as Omit<Commission, "id" | "created_at" | "updated_at">);
 }

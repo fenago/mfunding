@@ -128,6 +128,11 @@ const COMMISSION_TYPES = [
   { value: "points", label: "Points (% of funded)" },
   { value: "split", label: "Split" },
   { value: "flat", label: "Flat Fee" },
+  // Not points: commission math cannot price these until the actual is entered
+  // (commission_terms_for_deals → "spread — enter actual" / "share unknown").
+  { value: "spread", label: "Buy/sell spread (Funded × (Sell − Buy))" },
+  { value: "revenue_share", label: "Share of funder's compensation" },
+  { value: "referral", label: "Referral fee (% of funder revenue)" },
 ];
 
 interface LenderFormData {

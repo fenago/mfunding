@@ -4756,7 +4756,8 @@ function CloseDealModal({
 
 // ───────────────────────── Commission calculator ─────────────────────────
 // Compact "what do I make on this deal?" calculator for the signed-in closer.
-// Uses their own splits (or default 30/65/30 when they have no closers row).
+// Uses their own splits (or default 35/65/30 when they have no closers row).
+// Points are an ESTIMATE (8 new / 6 renewal) — the real figure is the funder's own terms.
 
 function CommissionCalculator({ splits, hasCloser, canRenew, splitsUnreadable }: { splits: CloserSplits; hasCloser: boolean; canRenew: boolean; splitsUnreadable: string | null }) {
   const [open, setOpen] = useState(false);
@@ -4836,7 +4837,7 @@ function CommissionCalculator({ splits, hasCloser, canRenew, splitsUnreadable }:
                   onClick={() => setIsRenewal(false)}
                   className={`flex-1 px-3 py-2 ${!isRenewal ? "bg-ocean-blue text-white" : "text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"}`}
                 >
-                  New · {COMMISSION_DEFAULTS.NEW_DEAL_POINTS} pts
+                  New · est. {COMMISSION_DEFAULTS.NEW_DEAL_POINTS} pts
                 </button>
                 {canRenew && (
                   <button
@@ -4844,7 +4845,7 @@ function CommissionCalculator({ splits, hasCloser, canRenew, splitsUnreadable }:
                     onClick={() => setIsRenewal(true)}
                     className={`flex-1 px-3 py-2 ${isRenewal ? "bg-ocean-blue text-white" : "text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"}`}
                   >
-                    Renewal · {COMMISSION_DEFAULTS.RENEWAL_POINTS} pts
+                    Renewal · est. {COMMISSION_DEFAULTS.RENEWAL_POINTS} pts
                   </button>
                 )}
               </div>
@@ -4880,7 +4881,7 @@ function CommissionCalculator({ splits, hasCloser, canRenew, splitsUnreadable }:
               <div>
                 <p className="text-xs text-gray-500 dark:text-gray-400">Gross commission</p>
                 <p className="text-lg font-semibold text-gray-900 dark:text-white">{money(gross)}</p>
-                <p className="text-[11px] text-gray-400">{money(amount)} × {points} pts</p>
+                <p className="text-[11px] text-gray-400">{money(amount)} × est. {points} pts — funder terms set the real figure</p>
               </div>
               <div>
                 <p className="text-xs text-gray-500 dark:text-gray-400">My cut</p>
@@ -4896,10 +4897,10 @@ function CommissionCalculator({ splits, hasCloser, canRenew, splitsUnreadable }:
           </div>
           <p className={`text-[11px] ${splitsUnreadable ? "font-semibold text-amber-700 dark:text-amber-300" : "text-gray-400"}`}>
             {splitsUnreadable
-              ? `⚠ We couldn't read your commission profile — ${splitsUnreadable}. These are the DEFAULT rates (30% company-lead, 65% self-gen, 30% renewal), NOT confirmation that yours are the defaults. Reload before you quote any of these figures.`
+              ? `⚠ We couldn't read your commission profile — ${splitsUnreadable}. These are the DEFAULT rates (35% company-lead, 65% self-gen, 30% renewal), NOT confirmation that yours are the defaults. Reload before you quote any of these figures.`
               : hasCloser
                 ? "Uses your personal splits from Admin → Closers."
-                : "You have no closer profile yet — showing default rates (30% company-lead, 65% self-gen, 30% renewal)."}
+                : "You have no closer profile yet — showing default rates (35% company-lead, 65% self-gen, 30% renewal)."}
           </p>
         </div>
       )}

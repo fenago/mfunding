@@ -74,12 +74,15 @@ export const SUB_ISO_STATUS_CONFIG: Record<SubISOStatus, { label: string; color:
   terminated: { label: 'Terminated', color: 'bg-red-100 text-red-800' },
 };
 
-// Default commission economics from CLAUDE.md
+// Default commission economics from CLAUDE.md.
+// NEW_DEAL_POINTS / RENEWAL_POINTS are the FALLBACK ESTIMATE only — used when the deal's
+// funder has no stored terms. Real terms come from commission_terms_for_deals() (see
+// CommissionBasis below); anything shown from these two constants must read "est.".
 export const COMMISSION_DEFAULTS = {
   AVERAGE_DEAL_SIZE: 50_000,
   NEW_DEAL_POINTS: 8,
   RENEWAL_POINTS: 6,
-  COMPANY_LEAD_SPLIT: 30, // agreed default (was 35 in the original Schedule A)
+  COMPANY_LEAD_SPLIT: 35, // default; set per closer in Admin → Closers (owner, 2026-12-06)
   SELF_GEN_SPLIT: 65,
   RENEWAL_SPLIT: 30,
   SUB_ISO_OVERRIDE_POINTS: 2,
@@ -87,9 +90,53 @@ export const COMMISSION_DEFAULTS = {
 } as const;
 
 /**
+ * Where a commission figure came from. Mirrors commissions.commission_basis and the
+ * `basis` column of the commission_terms_for_deals() RPC (the ONE resolver):
+ *   actual                 — entered on the funder submission (or by an admin)
+ *   funder_terms           — the funder's stored FIXED rate
+ *   funder_range_estimate  — default points clamped into the funder's stored range
+ *   default_estimate       — no funder terms on file: 8 new / 6 renewal
+ *   spread_needs_actual    — funder pays a buy/sell spread (Bitty); actual not entered
+ *   share_unknown          — funder pays a share of its own comp (1 West); amount unknown
+ */
+export type CommissionBasis =
+  | 'actual'
+  | 'funder_terms'
+  | 'funder_range_estimate'
+  | 'default_estimate'
+  | 'spread_needs_actual'
+  | 'share_unknown';
+
+/** Bases with no number at all — the commission waits for a person to enter the actual. */
+export const NEEDS_ACTUAL_BASES: readonly CommissionBasis[] = ['spread_needs_actual', 'share_unknown'];
+
+/** Only these are real terms; everything else must be shown as an estimate. */
+export function isEstimateBasis(basis: CommissionBasis | null | undefined): boolean {
+  return basis !== 'actual' && basis !== 'funder_terms';
+}
+
+/** One row of commission_terms_for_deals(). */
+export interface CommissionTerms {
+  deal_id: string;
+  lender_id: string | null;
+  comp_model: 'points' | 'spread' | 'revenue_share';
+  basis: CommissionBasis;
+  /** null for spread/share bases with no actual entered. */
+  points: number | null;
+  /** The actual $ entered on the submission, when that is what was entered. */
+  commission_amount: number | null;
+  /** Funder's stored range — null for non-admin callers (money wall). */
+  points_min: number | null;
+  points_max: number | null;
+  is_estimate: boolean;
+  label: string;
+}
+
+/**
  * Expected GROSS commission "in play" on a deal — what MFunding would earn from
  * the funder if it funds at the requested amount. amount × points (8 new / 6 renewal).
  * Used to tag potential revenue on applications before anything is funded.
+ * ESTIMATE ONLY — the funder is not known yet; label it "est." wherever it is shown.
  */
 export function expectedCommissionInPlay(amountRequested: number | null | undefined, isRenewal = false): number {
   if (!amountRequested || amountRequested <= 0) return 0;
@@ -207,6 +254,9 @@ export interface Commission {
   clawback_amount: number;
   clawback_reason: string | null;
   notes: string | null;
+  /** Where gross_commission came from; null on rows created before 2026-12-06. */
+  commission_basis?: CommissionBasis | null;
+  basis_label?: string | null;
   created_at: string;
   updated_at: string;
 }

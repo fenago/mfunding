@@ -26,7 +26,7 @@ import type {
   MonthlyCommissionData,
   PaymentStatus,
 } from "../../../types/commissions";
-import { PAYMENT_STATUS_CONFIG } from "../../../types/commissions";
+import { NEEDS_ACTUAL_BASES, PAYMENT_STATUS_CONFIG, isEstimateBasis } from "../../../types/commissions";
 import {
   getAllCommissions,
   getCommissionSummary,
@@ -35,6 +35,7 @@ import {
   approveCommission,
   holdCommission,
   releaseHold,
+  setActualCommission,
 } from "../../../services/commissionService";
 
 // Lifecycle groupings shared by the tabs + filters.
@@ -68,6 +69,11 @@ export default function CommissionDashboardPage() {
   const [summary, setSummary] = useState<CommissionSummary | null>(null);
   const [monthlyData, setMonthlyData] = useState<MonthlyCommissionData[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  // Inline "enter actual" editor (no browser popups) — one row at a time.
+  const [actualEditId, setActualEditId] = useState<string | null>(null);
+  const [actualValue, setActualValue] = useState("");
+  const [actualError, setActualError] = useState<string | null>(null);
+  const [actualSaving, setActualSaving] = useState(false);
   const [statusFilter, setStatusFilter] = useState<string>("");
   const [closerFilter, setCloserFilter] = useState<string>("");
   const [activeTab, setActiveTab] = useState<"pending" | "paid" | "all">("all");
@@ -119,6 +125,22 @@ export default function CommissionDashboardPage() {
       loadData();
     } catch (err) {
       console.error("Error holding commission:", err);
+    }
+  };
+
+  const handleSaveActual = async (id: string) => {
+    const n = Number(actualValue.replace(/[$,\s]/g, ""));
+    setActualSaving(true);
+    setActualError(null);
+    try {
+      await setActualCommission(id, n);
+      setActualEditId(null);
+      setActualValue("");
+      loadData();
+    } catch (err) {
+      setActualError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setActualSaving(false);
     }
   };
 
@@ -461,6 +483,42 @@ export default function CommissionDashboardPage() {
                       {comm.deal?.deal_type && (
                         <p className="text-xs text-gray-400">{comm.deal.deal_type.toUpperCase()}</p>
                       )}
+                      {comm.basis_label && (
+                        <p
+                          className={`text-[11px] ${
+                            comm.commission_basis && NEEDS_ACTUAL_BASES.includes(comm.commission_basis)
+                              ? "font-semibold text-amber-700 dark:text-amber-300"
+                              : "text-gray-400"
+                          }`}
+                        >
+                          {comm.basis_label}
+                        </p>
+                      )}
+                      {actualEditId === comm.id && (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          <input
+                            autoFocus
+                            value={actualValue}
+                            onChange={(e) => setActualValue(e.target.value)}
+                            placeholder="Actual gross $"
+                            className="w-28 rounded border border-gray-300 px-2 py-1 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                          />
+                          <button
+                            onClick={() => handleSaveActual(comm.id)}
+                            disabled={actualSaving}
+                            className="text-xs font-semibold text-emerald-600 hover:underline disabled:opacity-50"
+                          >
+                            {actualSaving ? "Saving…" : "Save"}
+                          </button>
+                          <button
+                            onClick={() => { setActualEditId(null); setActualError(null); }}
+                            className="text-xs text-gray-500 hover:underline"
+                          >
+                            Cancel
+                          </button>
+                          {actualError && <p className="w-full text-[11px] text-red-600">{actualError}</p>}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       {comm.closer ? (
@@ -478,7 +536,9 @@ export default function CommissionDashboardPage() {
                       )}
                     </td>
                     <td className="px-4 py-3 text-right text-sm font-medium text-gray-900 dark:text-white">
-                      {formatCurrency(comm.gross_commission)}
+                      {comm.commission_basis && NEEDS_ACTUAL_BASES.includes(comm.commission_basis)
+                        ? "—"
+                        : `${isEstimateBasis(comm.commission_basis) ? "est. " : ""}${formatCurrency(comm.gross_commission)}`}
                     </td>
                     <td className="px-4 py-3 text-right text-sm font-medium text-emerald-600">
                       {formatCurrency(comm.company_amount || 0)}
@@ -536,7 +596,22 @@ export default function CommissionDashboardPage() {
                             Hold
                           </button>
                         )}
-                        {comm.payment_status === "on_hold" && (
+                        {["pending", "approved", "on_hold"].includes(comm.payment_status) && !comm.sub_iso_id && (
+                          <button
+                            onClick={() => {
+                              setActualEditId(comm.id);
+                              setActualValue("");
+                              setActualError(null);
+                            }}
+                            className="text-xs font-medium text-emerald-700 hover:underline"
+                          >
+                            Enter actual
+                          </button>
+                        )}
+                        {/* A row held only because it has no number can't be released to
+                            pending at $0 — entering the actual releases it. */}
+                        {comm.payment_status === "on_hold" &&
+                          !(comm.commission_basis && NEEDS_ACTUAL_BASES.includes(comm.commission_basis)) && (
                           <button
                             onClick={() => handleReleaseHold(comm.id)}
                             className="text-xs text-amber-600 hover:underline"

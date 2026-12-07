@@ -18,6 +18,7 @@ import {
   type ProjectedCommission,
 } from "../../../services/commissionService";
 import type { Closer, CommissionWithDetails, PaymentStatus } from "../../../types/commissions";
+import { isEstimateBasis } from "../../../types/commissions";
 import { DEAL_STATUS_CONFIG, type DealStatus } from "../../../types/deals";
 
 const fmt = (v: number) =>
@@ -77,6 +78,7 @@ function MathLine({
   split,
   payout,
   projected = false,
+  estimate = false,
 }: {
   base: number;
   points: number;
@@ -84,12 +86,15 @@ function MathLine({
   split: number;
   payout: number;
   projected?: boolean;
+  /** Points are an estimate (no funder terms on file / range only) — say so. */
+  estimate?: boolean;
 }) {
   return (
     <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 font-mono text-xs text-gray-600 dark:text-gray-400">
       <span className="font-bold text-gray-900 dark:text-gray-100">{fmt(base)}</span>
       <span>×</span>
       <span className="rounded bg-[#007EA7]/10 px-1.5 py-0.5 font-semibold text-[#007EA7] dark:bg-[#007EA7]/20 dark:text-sky-300">
+        {estimate ? "est. " : ""}
         {points} pts
       </span>
       <span>=</span>
@@ -346,9 +351,10 @@ export default function MyEarningsPage() {
           <p className="mx-auto mt-2 max-w-lg text-sm text-gray-600 dark:text-gray-400">
             The moment a deal is assigned to you, its projected payout shows up here. When it funds,
             the commission moves to <strong>Closed / earned</strong>. Your math:{" "}
-            <strong>$50,000 × 8 pts = $4,000 pool × {Number(closer.company_lead_split)}% = {fmt(
+            <strong>$50,000 × est. 8 pts = $4,000 pool × {Number(closer.company_lead_split)}% = {fmt(
               (50000 * 0.08 * Number(closer.company_lead_split)) / 100,
-            )} to you</strong> on a typical company lead.
+            )} to you</strong> on a typical company lead (the funder's real points replace the
+            estimate once its terms are known).
           </p>
           <Link
             to="/admin/playbooks"
@@ -415,7 +421,7 @@ export default function MyEarningsPage() {
                         )}
                         {p.isRenewal && (
                           <span className="rounded-full bg-violet-100 px-2 py-0.5 text-xs font-semibold text-violet-700 dark:bg-violet-900/40 dark:text-violet-300">
-                            renewal · 6 pts
+                            renewal
                           </span>
                         )}
                         {p.amountRequested === 0 && (
@@ -424,15 +430,24 @@ export default function MyEarningsPage() {
                           </span>
                         )}
                       </div>
-                      {p.amountRequested > 0 ? (
-                        <MathLine
-                          base={p.amountRequested}
-                          points={p.points}
-                          pool={p.projectedGross}
-                          split={p.splitPercentage}
-                          payout={p.projectedPayout}
-                          projected
-                        />
+                      {p.needsActual ? (
+                        <p className="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">
+                          {p.basisLabel} — this funder doesn't pay fixed points, so nothing is projected
+                          until the actual figure is entered.
+                        </p>
+                      ) : p.amountRequested > 0 ? (
+                        <>
+                          <MathLine
+                            base={p.amountRequested}
+                            points={p.points}
+                            pool={p.projectedGross}
+                            split={p.splitPercentage}
+                            payout={p.projectedPayout}
+                            projected
+                            estimate={p.isEstimate}
+                          />
+                          <p className="mt-0.5 text-[11px] text-gray-400">{p.basisLabel}</p>
+                        </>
                       ) : (
                         <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
                           Add the amount requested on the deal and your projection appears here.
@@ -543,13 +558,27 @@ export default function MyEarningsPage() {
                                   </span>
                                 )}
                               </div>
-                              <MathLine
-                                base={funded || pool * (100 / (points || 8))}
-                                points={points}
-                                pool={pool}
-                                split={split}
-                                payout={payout}
-                              />
+                              {c.commission_basis === "spread_needs_actual" ||
+                              c.commission_basis === "share_unknown" ? (
+                                <p className="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">
+                                  {c.basis_label ?? "Awaiting the actual commission"} — your cut is calculated
+                                  once the actual figure is entered.
+                                </p>
+                              ) : (
+                                <>
+                                  <MathLine
+                                    base={funded || (points > 0 ? pool * (100 / points) : 0)}
+                                    points={points}
+                                    pool={pool}
+                                    split={split}
+                                    payout={payout}
+                                    estimate={isEstimateBasis(c.commission_basis)}
+                                  />
+                                  {c.basis_label && (
+                                    <p className="mt-0.5 text-[11px] text-gray-400">{c.basis_label}</p>
+                                  )}
+                                </>
+                              )}
                               {c.payment_status === "on_hold" && c.hold_reason && (
                                 <p className="mt-2 text-xs font-semibold text-red-700 dark:text-red-300">
                                   <ExclamationTriangleIcon className="mr-1 inline h-4 w-4" />
@@ -598,12 +627,15 @@ export default function MyEarningsPage() {
         </summary>
         <div className="space-y-2 border-t border-gray-200 p-4 text-sm text-gray-600 dark:border-gray-700 dark:text-gray-400">
           <p>
-            <strong>New deal:</strong> funded amount × <strong>8 points</strong> = the commission
-            pool the funder pays Momentum. Your split comes out of that pool.
+            <strong>The pool:</strong> funded amount × <strong>the funder's points</strong> = the
+            commission the funder pays Momentum. Your split comes out of that pool. Each funder
+            pays differently — when the funder's real figure isn't on file yet we estimate{" "}
+            <strong>8 points</strong> on a new deal and mark it <strong>est.</strong>; some funders
+            pay a spread or a share instead of points, and those wait for the actual figure.
           </p>
           <p>
-            <strong>Renewal:</strong> funded amount × <strong>6 points</strong>, then your renewal
-            split.
+            <strong>Renewal:</strong> same, estimated at <strong>6 points</strong> when the funder's
+            figure isn't on file, then your renewal split.
           </p>
           <p>
             <strong>Your splits:</strong> company lead{" "}

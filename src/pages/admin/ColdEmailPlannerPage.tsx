@@ -424,7 +424,7 @@ export default function ColdEmailPlannerPage() {
         amount += Number(d.amount_funded) || 0;
       }
     }
-    setRealDeals({ funded, revenue: amount * 0.08 }); // 8 points
+    setRealDeals({ funded, revenue: amount * 0.08 }); // ESTIMATE at 8 points — labelled est. in the UI
     setRealDealsLoading(false);
   };
 
@@ -777,7 +777,7 @@ export default function ColdEmailPlannerPage() {
                 <p className="text-2xl font-extrabold text-mint-green tabular-nums">{fmtInt(realDeals.funded)}</p>
               </div>
               <div>
-                <p className="text-[11px] text-gray-400">Revenue (actual, 8 pts)</p>
+                <p className="text-[11px] text-gray-400">Revenue (est. 8 pts — funder terms not applied)</p>
                 <p className="text-2xl font-extrabold text-ocean-blue tabular-nums">{fmtMoney(realDeals.revenue)}</p>
               </div>
               <p className="text-[11px] text-gray-400 max-w-xs">

@@ -25,11 +25,11 @@ import { FUND_ODDS, ADVANCE_CEILING_PCT, STAGE_LABEL, STAGE_ORDER } from "@/conf
  * All three are shown, because hiding (1) doesn't stop anyone believing it — showing
  * it next to (2) and (3) is what kills it.
  *
- * COMMISSION. 8 points on new money (6 on renewals) is MFunding's gross. The closer's
- * cut is their company-lead split — 30% is the Momentum Standard and every closer is
- * on it today, but we read each closer's ACTUAL split from the closers table rather
- * than hardcoding, so this stays honest the moment someone escalates to 35% or 40%.
- * Unassigned deals fall back to the 30% default.
+ * COMMISSION. Open deals have no funder yet, so gross is an ESTIMATE at 8 points and is
+ * labelled "est." everywhere it shows (the real figure is the funder's own terms, applied
+ * when the deal funds — see commission_terms_for_deals). The closer's cut is each
+ * closer's ACTUAL company-lead split from the closers table; unassigned deals fall back
+ * to the 35% default.
  *
  * WHO SEES THE SPLIT. Setters (role 'closer') must never see a commission split
  * or a per-deal cut anywhere in the app. This component reads the role itself
@@ -97,7 +97,7 @@ export default function MoneyInPlay() {
       string,
       { n: number; value: number; expected: number; gross: number; closer: number }
     >();
-    let tAsked = 0, tValue = 0, tExpected = 0, tGross = 0, tCloser = 0;
+    let tAsked = 0, tValue = 0, tExpected = 0, tGross = 0, tCloser = 0, tExpectedCloser = 0;
 
     for (const d of rows) {
       const asked = Number(d.amount_requested ?? 0);
@@ -114,6 +114,7 @@ export default function MoneyInPlay() {
       const splitPct = (d.assigned_closer_id && splits[d.assigned_closer_id]) ||
         COMMISSION_DEFAULTS.COMPANY_LEAD_SPLIT;
       const closerCut = (gross * splitPct) / 100;
+      tExpectedCloser += (((expected * COMMISSION_DEFAULTS.NEW_DEAL_POINTS) / 100) * splitPct) / 100;
 
       tAsked += asked;
       tValue += value;
@@ -131,7 +132,8 @@ export default function MoneyInPlay() {
     }
 
     const expectedGross = (tExpected * COMMISSION_DEFAULTS.NEW_DEAL_POINTS) / 100;
-    const expectedCloser = (expectedGross * COMMISSION_DEFAULTS.COMPANY_LEAD_SPLIT) / 100;
+    // Each deal's own closer rate, not one flat default.
+    const expectedCloser = tExpectedCloser;
 
     return {
       count: rows.length,
@@ -151,7 +153,8 @@ export default function MoneyInPlay() {
     };
   }, [rows, splits, basis]);
 
-  const split = COMMISSION_DEFAULTS.COMPANY_LEAD_SPLIT;
+  // Blended closer share across the open book (each closer's own rate; 35% default).
+  const split = calc.tGross > 0 ? Math.round((calc.tCloser / calc.tGross) * 100) : COMMISSION_DEFAULTS.COMPANY_LEAD_SPLIT;
 
   return (
     <div className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 p-5">
@@ -161,8 +164,8 @@ export default function MoneyInPlay() {
           <div>
             <h2 className="text-lg font-bold text-gray-900 dark:text-white">Money in play</h2>
             <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-              {loading ? "Loading…" : `${calc.count} open deal${calc.count === 1 ? "" : "s"}`} · {COMMISSION_DEFAULTS.NEW_DEAL_POINTS} points gross
-              {showEconomics && ` · ${split}% closer split`}
+              {loading ? "Loading…" : `${calc.count} open deal${calc.count === 1 ? "" : "s"}`} · est. {COMMISSION_DEFAULTS.NEW_DEAL_POINTS} points gross (no funder chosen yet)
+              {showEconomics && ` · each closer's own split (${split}% blended)`}
             </p>
           </div>
         </div>
@@ -196,7 +199,7 @@ export default function MoneyInPlay() {
           tone="text-gray-900 dark:text-white"
         />
         <Stat
-          label={`Gross commission (${COMMISSION_DEFAULTS.NEW_DEAL_POINTS} pts)`}
+          label={`Gross commission (est. ${COMMISSION_DEFAULTS.NEW_DEAL_POINTS} pts)`}
           value={usd(calc.tGross)}
           sub="if every deal funded"
           tone="text-ocean-blue dark:text-mint-green"
@@ -204,13 +207,13 @@ export default function MoneyInPlay() {
         {showEconomics && (
           <>
             <Stat
-              label={`Closer commission (${split}%)`}
+              label={`Closer commission (~${split}%)`}
               value={usd(calc.tCloser)}
               sub="what we'd owe out"
               tone="text-amber-600 dark:text-amber-400"
             />
             <Stat
-              label={`Company keeps (${100 - split}%)`}
+              label={`Company keeps (~${100 - split}%)`}
               value={usd(calc.tCompany)}
               sub="if every deal funded"
               tone="text-emerald-600 dark:text-emerald-400"
@@ -241,7 +244,7 @@ export default function MoneyInPlay() {
             <>
               <div>
                 <div className="text-[10px] font-bold uppercase tracking-wide text-gray-500 dark:text-gray-400">
-                  Expected closer ({split}%)
+                  Expected closer (~{split}%)
                 </div>
                 <div className="text-2xl font-bold text-amber-600 dark:text-amber-400 tabular-nums">
                   {usd(calc.expectedCloser)}
@@ -290,7 +293,7 @@ export default function MoneyInPlay() {
                 <th className="py-2 px-3 font-semibold text-right">Deals</th>
                 <th className="py-2 px-3 font-semibold text-right">In play</th>
                 <th className="py-2 px-3 font-semibold text-right">Gross</th>
-                {showEconomics && <th className="py-2 px-3 font-semibold text-right">Closer {split}%</th>}
+                {showEconomics && <th className="py-2 px-3 font-semibold text-right">Closer ~{split}%</th>}
                 <th className="py-2 pl-3 font-semibold text-right">Expected</th>
               </tr>
             </thead>

@@ -620,7 +620,7 @@ function DialCampaignPanel({
         {/* 3. The money. Zeros across the board read as a broken query, so when
              nothing has funded yet this says so in words instead. */}
         <div className="rounded-lg bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 p-3">
-          <div className="text-[11px] text-gray-400">Funded · revenue at 8 pts</div>
+          <div className="text-[11px] text-gray-400">Funded · revenue est. at 8 pts</div>
           {funded > 0 ? (
             <>
               <div className="text-xl font-bold text-gray-900 dark:text-white">{money(m?.estCommission)}</div>
@@ -833,7 +833,7 @@ function KpiGrid({ m }: { m: CampaignMetrics }) {
         <Stat label="Funded" value={`${m.funded}`} />
         <Stat label="Funded volume" value={money(m.fundedAmount)} />
         <Stat label="Avg deal size" value={money(m.avgDealSize)} />
-        <Stat label="Revenue (commission)" value={money(m.estCommission)} sub="@ 8 pts" />
+        <Stat label="Revenue (commission)" value={money(m.estCommission)} sub="est. @ 8 pts" />
         <Stat label="⭐ Cost / funded" value={money(m.costPerFunded)} sub="target < $1,500" tone={judge("cpf", m.costPerFunded)} />
         <Stat label="⭐ ROAS" value={mult(m.roas)} sub="revenue ÷ spend" tone={judge("roas", m.roas)} />
         <Stat label="Pipeline in flight" value={money(m.pipelineValue)} sub="requested, not yet funded" />
