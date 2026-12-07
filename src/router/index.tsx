@@ -124,6 +124,7 @@ const LeadSourcesPage = lazyWithReload(() => import("../pages/admin/LeadSourcesP
 const LeadImportPage = lazyWithReload(() => import("../pages/admin/LeadImportPage.tsx"));
 const ReferralPartnersPage = lazyWithReload(() => import("../pages/admin/ReferralPartnersPage.tsx"));
 const SyncLogPage = lazyWithReload(() => import("../pages/admin/SyncLogPage.tsx"));
+const ApplicationLinksPage = lazyWithReload(() => import("../pages/admin/ApplicationLinksPage.tsx"));
 const FunderInstructionsPage = lazyWithReload(() => import("../pages/admin/FunderInstructionsPage.tsx"));
 const SystemHealthPage = lazyWithReload(() => import("../pages/admin/SystemHealthPage.tsx"));
 const PlaidPage = lazyWithReload(() => import("../pages/admin/PlaidPage.tsx"));
@@ -973,6 +974,12 @@ export const routes: RouteObject[] = [
                 path: "sync-log",
                 element: <SuperAdminProtectedRoute />,
                 children: [{ index: true, element: <SyncLogPage /> }],
+              },
+              // Old application links still signable in VibeReach — retirement worklist (admin + super_admin)
+              {
+                path: "application-links",
+                element: <AdminOnlyProtectedRoute />,
+                children: [{ index: true, element: <ApplicationLinksPage /> }],
               },
               // System health — live external-API/service monitoring (admin + super_admin)
               {

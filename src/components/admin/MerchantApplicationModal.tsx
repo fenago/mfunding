@@ -33,6 +33,10 @@ import { updateDealStatus, updateCustomerAdditionalEmails } from "../../services
 import EnrichmentCard, { type EnrichmentUseField } from "./EnrichmentCard";
 import DocLanePicker from "./application/DocLanePicker";
 import { LaneRequiredError, throwIfLaneRequired, type DocLane } from "../../lib/docLane";
+import {
+  useApplicationDocState, resendableCopy, resendLabel, deliveryResultText, CORRECTED_LABEL,
+} from "../../hooks/useApplicationDocState";
+import ApplicationRetireNote from "./ApplicationRetireNote";
 import type { DealWithCustomer } from "../../types/deals";
 import CreditProductSections, {
   ProductRequestedSelect, EMPTY_CREDIT, creditFromRow, creditPayload, creditProblems,
@@ -312,6 +316,19 @@ export default function MerchantApplicationModal({
   const [error, setError] = useState<string | null>(null);
   // Set when the server needs the user to choose MCA V2 vs Loan V1 (nothing sent yet).
   const [laneAsk, setLaneAsk] = useState<string | null>(null);
+  // Does the merchant already hold a live application link? Drives the
+  // "Resend application (same link, first sent …)" labels; unreadable → plain.
+  const { state: appDocState, refetch: refetchAppDocState } = useApplicationDocState(deal.id);
+  // The intent of the send that came back asking for a lane, so the lane pick
+  // re-sends with the SAME intent (a "corrected" send must stay corrected).
+  const lastIntentRef = useRef<"corrected" | undefined>(undefined);
+  // Inline two-step for "Send corrected version" (no popups).
+  const [correctedArmed, setCorrectedArmed] = useState(false);
+  useEffect(() => {
+    if (!correctedArmed) return;
+    const t = setTimeout(() => setCorrectedArmed(false), 5000);
+    return () => clearTimeout(t);
+  }, [correctedArmed]);
   // TRUE when the money wall withheld the vendor intake from THIS reader, so
   // the blank prefill is "hidden from you", not "he never answered".
   const [leadQualWithheld, setLeadQualWithheld] = useState(false);
@@ -342,6 +359,9 @@ export default function MerchantApplicationModal({
       verification: "confirmed" | "unconfirmed";
       template: string | null;
       expected: string;
+      /** What the server actually did — "Re-sent the same application…" /
+       *  "New application sent…" — or null on an older backend. */
+      delivery: string | null;
       /** The merchant's OWN link to the document that was just minted, so a
        *  setter can text it without leaving this modal — the owner had a merchant
        *  on the phone and had to ask a colleague for it because no surface gave
@@ -955,8 +975,9 @@ export default function MerchantApplicationModal({
   // Send: save the app, email the merchant a cover note via the merchant-email
   // transport, then advance the deal to Application Sent (which fires the GHL
   // MCA 04 automation — the merchant's app + disclosure + upload link to e-sign).
-  async function sendToMerchant(lane?: DocLane) {
+  async function sendToMerchant(lane?: DocLane, intent?: "corrected") {
     setLaneAsk(null);
+    lastIntentRef.current = intent;
     if (!merchantEmail) {
       setError("This merchant has no email yet — add one via 'Edit lead info' first.");
       setTab("business");
@@ -998,7 +1019,12 @@ export default function MerchantApplicationModal({
       // and without this push the merchant would e-sign a BLANK application.
       // On a re-send we also re-enroll the contact into MCA 04 (see isResend).
       const { data: pushData, error: pushErr } = await supabase.functions.invoke("push-application-to-ghl", {
-        body: { dealId: deal.id, resend: isResend, ...(lane ? { doc_lane: lane } : {}) },
+        body: {
+          dealId: deal.id,
+          resend: isResend,
+          ...(lane ? { doc_lane: lane } : {}),
+          ...(intent ? { send_intent: intent } : {}),
+        },
       });
       if (pushErr) await invokeThrow(pushErr);
       throwIfLaneRequired(pushData);
@@ -1100,12 +1126,14 @@ export default function MerchantApplicationModal({
       verification: confirmed ? "confirmed" : "unconfirmed",
       template: p.verified_template ?? null,
       expected: p.expected_template ?? "the application",
+      delivery: deliveryResultText(pushData),
       // Gated on the READ-BACK, not on the enrolment's 200. The server only
       // builds signing_url from the recipient of a document it actually found,
       // and this refuses to carry one on any other verdict.
       signingUrl: confirmed ? p.signing_url ?? null : null,
     });
     setBusy(null);
+    refetchAppDocState();
   }
 
   /** A send that failed. The one case that needs its own treatment: GHL minted the
@@ -1224,8 +1252,12 @@ export default function MerchantApplicationModal({
         try { await updateDealStatus(deal.id, "application_sent"); } catch { /* stage already ahead */ }
       }
       const v = (pushData as { verification?: string; verified_template?: string | null });
+      const happened = deliveryResultText(pushData);
+      refetchAppDocState();
       setToast(
-        v?.verification === "confirmed"
+        happened
+          ? `${happened}. The merchant completes the rest and signs.`
+          : v?.verification === "confirmed"
           ? `Partial application sent — GHL confirmed "${v.verified_template}". The merchant completes the rest and signs.`
           : "Partial application sent — awaiting GHL confirmation. The merchant completes the rest and signs.",
       );
@@ -1310,6 +1342,11 @@ export default function MerchantApplicationModal({
       handleSendError(e);
     }
   }
+
+  // Live copies the merchant already holds, per send path (null → plain "Send").
+  const prefillCopy = resendableCopy(appDocState, "prefill");
+  const partialCopy = resendableCopy(appDocState, "partial");
+  const blankCopy = resendableCopy(appDocState, "blank");
 
   const TABS: { id: Tab; label: string }[] = [
     { id: "business", label: "Business" },
@@ -1724,6 +1761,9 @@ export default function MerchantApplicationModal({
           {sendResult && !wrongTemplate && (
             sendResult.verification === "confirmed" ? (
               <div className="mb-3 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-900/20 p-3">
+                {sendResult.delivery && (
+                  <p className="text-sm font-bold text-emerald-700 dark:text-emerald-300">{sendResult.delivery}</p>
+                )}
                 <p className="text-sm font-semibold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
                   <CheckCircleIcon className="w-4 h-4" />
                   Confirmed — GHL sent <b>{sendResult.template}</b>
@@ -1809,7 +1849,7 @@ export default function MerchantApplicationModal({
             <DocLanePicker
               reason={laneAsk}
               busy={busy !== null}
-              onPick={(lane) => { void sendToMerchant(lane); }}
+              onPick={(lane) => { void sendToMerchant(lane, lastIntentRef.current); }}
               onCancel={() => setLaneAsk(null)}
             />
           )}
@@ -1903,10 +1943,43 @@ export default function MerchantApplicationModal({
                 className="text-sm font-semibold px-4 py-2 rounded-lg bg-ocean-blue text-white hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1.5"
               >
                 <PaperAirplaneIcon className="w-4 h-4" />
-                {busy === "send" ? "Sending…" : "Send to merchant to e-sign"}
+                {busy === "send"
+                  ? "Sending…"
+                  : prefillCopy
+                  ? `↻ ${resendLabel(prefillCopy)}`
+                  : "Send to merchant to e-sign"}
               </button>
             </div>
           </div>
+          {/* The merchant already holds a live prefilled copy: the main button
+              re-sends THAT document (same link). A corrected copy is the explicit,
+              armed secondary — it mints a new one and queues the old to retire. */}
+          {prefillCopy && (
+            <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+              <p className="text-[11px] text-gray-500 dark:text-gray-400 mr-auto max-w-md">
+                <b>Resend</b> re-emails the copy they already have — no new link. If you changed anything on this
+                form, a new copy goes out automatically and the old link is queued to retire.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!correctedArmed) { setCorrectedArmed(true); return; }
+                  setCorrectedArmed(false);
+                  void sendToMerchant(undefined, "corrected");
+                }}
+                disabled={busy !== null || loading || !canSend || sendLocked || dndBlocked}
+                title="Mints a NEW copy with the current data. The old link is queued to retire (someone moves it to draft in VibeReach)."
+                className={`text-xs font-semibold px-3 py-1.5 rounded-lg border disabled:opacity-50 ${
+                  correctedArmed
+                    ? "border-amber-500 bg-amber-500 text-white hover:opacity-90"
+                    : "border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-white dark:hover:bg-gray-700"
+                }`}
+              >
+                {correctedArmed ? "⚠️ Click again — send a new copy, old link retires" : `✎ ${CORRECTED_LABEL}`}
+              </button>
+            </div>
+          )}
+          <ApplicationRetireNote state={appDocState} className="mt-2 text-right" />
           {/* PATH 1 — SELF-FILL. The other real business case: we could NOT get the
               merchant on the phone, so send them the ORIGINAL fillable application to
               complete themselves. Two-click arm/confirm — it can't fire by accident, and
@@ -1941,7 +2014,11 @@ export default function MerchantApplicationModal({
               className="text-sm font-semibold px-4 py-2 rounded-lg disabled:opacity-50 inline-flex items-center gap-1.5 bg-mint-green text-white hover:opacity-90"
             >
               <PaperAirplaneIcon className="w-4 h-4" />
-              {busy === "send" ? "Sending…" : "Send partial (merchant completes the rest)"}
+              {busy === "send"
+                ? "Sending…"
+                : partialCopy
+                ? `↻ ${resendLabel(partialCopy)} · partial`
+                : "Send partial (merchant completes the rest)"}
             </button>
           </div>
 
@@ -1967,7 +2044,9 @@ export default function MerchantApplicationModal({
                 ? "Sending…"
                 : blankArmed
                   ? "Click again to confirm — send blank"
-                  : "Send blank app (merchant fills it in)"}
+                  : blankCopy
+                    ? `↻ ${resendLabel(blankCopy)} · blank`
+                    : "Send blank app (merchant fills it in)"}
             </button>
           </div>
           </>)}

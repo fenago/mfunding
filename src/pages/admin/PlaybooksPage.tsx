@@ -89,6 +89,11 @@ import { useCloserSplits, type CloserSplits } from "../../hooks/useCloserSplits"
 import { useUserProfile } from "../../context/UserProfileContext";
 import { CalculatorIcon } from "@heroicons/react/24/outline";
 import { isApplicationDoc } from "../../utils/signing";
+import {
+  useApplicationDocState, resendableCopy, resendLabel, deliveryResultText, CORRECTED_LABEL, fmtSentDay,
+  type ApplicationDocCurrent,
+} from "../../hooks/useApplicationDocState";
+import ApplicationRetireNote from "../../components/admin/ApplicationRetireNote";
 
 // The NEW lead-path playbooks (Synergy imports/email + cold email). Only these
 // fold their shared close steps when browsing; the original flows are untouched.
@@ -184,6 +189,10 @@ export default function PlaybooksPage() {
     PLAYBOOKS.find((p) => p.id === "live-transfer") ?? PLAYBOOKS[0],
   );
   const [deal, setDeal] = useState<DealWithCustomer | null>(null);
+  // Does the merchant already hold a live application link? Drives the send
+  // dialogs' "Resend application (same link, first sent …)" wording + the
+  // "old links still signable" note. Unreadable → today's plain wording.
+  const { state: appDocState, refetch: refetchAppDocState } = useApplicationDocState(deal?.id);
   // The flow's step list is an accordion, DEFAULT CLOSED (My Day above stays
   // open). It auto-opens when a deal is loaded — you're here to work it.
   const [flowOpen, setFlowOpen] = useState(false);
@@ -217,6 +226,8 @@ export default function PlaybooksPage() {
         /** Set when the move parks the deal: the dialog then demands a reason. */
         parkTarget?: ParkedStatus;
         onConfirm: (lostReason?: LostReason) => void | Promise<void>;
+        /** Extra inline control under the body (e.g. "Send corrected version"). */
+        extra?: React.ReactNode;
       }
     | null
   >(null);
@@ -705,41 +716,54 @@ export default function PlaybooksPage() {
   // side (push-application-to-ghl blocks + heals an emailless/mismatched contact).
   function sendDocs(resend: boolean) {
     if (!deal) return;
+    const copy = resendableCopy(appDocState, "blank");
     const verb = resend ? "Resend the original application + docs (no prefill)" : "Send the application + docs now — the merchant fills it out";
-    const prevIdx = currentIdx;
     setConfirmState({
-      title: `${verb} to ${dealName(deal)}?`,
-      body: "Sending enrolls the merchant in MCA 04 right now, which emails the application to e-sign plus the secure upload link.",
-      confirmLabel: resend ? "Resend the docs" : "Send the docs",
-      onConfirm: async () => {
-        try {
-          const { data, error } = await supabase.functions.invoke("push-application-to-ghl", {
-            body: { dealId: deal.id, blank: true, resend },
-          });
-          if (error) await invokeThrow(error);
-          const res = data as { error?: string; reenrolled?: boolean };
-          if (res?.error) throw new Error(res.error);
-          // The server's direct enrollment in MCA 04 IS the send (first send and resend
-          // alike). The stage move below only records Application Sent — stage moves
-          // never send documents. Resend: already at the stage, so don't move it.
-          if (!resend) await updateDealStatus(deal.id, "application_sent");
-          await refreshDeal(deal.id);
-          if (resend && res?.reenrolled === false) {
-            notify(
-              "Contact is ready, but GHL rejected the MCA 04 re-enrollment, so the docs did NOT re-send. Re-send the document manually from GHL → Documents & Contracts (move the old doc to Draft first).",
-              "error",
-            );
-          } else if (resend) {
-            notify("Original docs re-sent — the merchant will get the application to fill + e-sign.");
-          } else {
-            notify("Docs sent — the merchant will fill and e-sign.");
-            celebrateAdvance("application_sent", prevIdx);
-          }
-        } catch (e) {
-          notify(e instanceof Error ? e.message : "Could not send the docs.", "error");
-        }
-      },
+      title: copy ? `${resendLabel(copy)} to ${dealName(deal)}?` : `${verb} to ${dealName(deal)}?`,
+      body: copy ? RESEND_SAME_LINK_BODY : "Sending enrolls the merchant in MCA 04 right now, which emails the application to e-sign plus the secure upload link.",
+      confirmLabel: copy ? "Resend (same link)" : resend ? "Resend the docs" : "Send the docs",
+      onConfirm: () => runBlankSend(resend),
+      extra: copy ? (
+        <CorrectedSendOption copy={copy} onFire={() => { setConfirmState(null); notify("Sending a corrected copy…", "warn"); void runBlankSend(resend, "corrected"); }} />
+      ) : undefined,
     });
+  }
+
+  async function runBlankSend(resend: boolean, intent?: "corrected") {
+    if (!deal) return;
+    const prevIdx = currentIdx;
+    try {
+      const { data, error } = await supabase.functions.invoke("push-application-to-ghl", {
+        body: { dealId: deal.id, blank: true, resend, ...(intent ? { send_intent: intent } : {}) },
+      });
+      if (error) await invokeThrow(error);
+      const res = data as { error?: string; reenrolled?: boolean };
+      if (res?.error) throw new Error(res.error);
+      // The server's direct enrollment in MCA 04 IS the send (first send and resend
+      // alike). The stage move below only records Application Sent — stage moves
+      // never send documents. Resend: already at the stage, so don't move it.
+      if (!resend) await updateDealStatus(deal.id, "application_sent");
+      await refreshDeal(deal.id);
+      refetchAppDocState();
+      // What the server ACTUALLY did (same document re-sent vs new copy minted).
+      const happened = deliveryResultText(data);
+      if (resend && res?.reenrolled === false) {
+        notify(
+          "Contact is ready, but GHL rejected the MCA 04 re-enrollment, so the docs did NOT re-send. Re-send the document manually from GHL → Documents & Contracts (move the old doc to Draft first).",
+          "error",
+        );
+      } else if (happened) {
+        notify(`${happened}. The merchant fills it out and e-signs.`);
+        if (!resend) celebrateAdvance("application_sent", prevIdx);
+      } else if (resend) {
+        notify("Original docs re-sent — the merchant will get the application to fill + e-sign.");
+      } else {
+        notify("Docs sent — the merchant will fill and e-sign.");
+        celebrateAdvance("application_sent", prevIdx);
+      }
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "Could not send the docs.", "error");
+    }
   }
 
   // "Send PARTIAL" (04C) — the fastest path and the default for a normal lead.
@@ -753,32 +777,45 @@ export default function PlaybooksPage() {
     // the 04C workflow — a plain re-enroll silently no-ops there. Treat any send on
     // an already-sent deal as a resend so the server removes + re-enrolls.
     const resend = resendArg || deal.status === "application_sent" || !!deal.application_sent_at;
-    const prevIdx = currentIdx;
+    const copy = resendableCopy(appDocState, "partial");
     setConfirmState({
-      title: `Send the PARTIAL application to ${dealName(deal)}?`,
-      body: "We prefill what the lead already told us (name, business, amounts). The merchant completes the rest — EIN, SSN, address, banking — right on the document, then signs. You type nothing.",
-      confirmLabel: resend ? "Resend partial" : "Send partial",
-      onConfirm: async () => {
-        try {
-          const { data, error } = await supabase.functions.invoke("push-application-to-ghl", {
-            body: { dealId: deal.id, partial: true, resend },
-          });
-          if (error) await invokeThrow(error);
-          const res = data as { error?: string; verification?: string; verified_template?: string | null };
-          if (res?.error) throw new Error(res.error);
-          if (!resend) await updateDealStatus(deal.id, "application_sent");
-          await refreshDeal(deal.id);
-          notify(
-            res?.verification === "confirmed"
-              ? `Partial application sent — GHL confirmed "${res.verified_template}". The merchant completes the rest and signs.`
-              : "Partial application sent — awaiting GHL confirmation. The merchant completes the rest and signs.",
-          );
-          if (!resend) celebrateAdvance("application_sent", prevIdx);
-        } catch (e) {
-          notify(e instanceof Error ? e.message : "Could not send the partial application.", "error");
-        }
-      },
+      title: copy ? `${resendLabel(copy)} to ${dealName(deal)}?` : `Send the PARTIAL application to ${dealName(deal)}?`,
+      body: copy
+        ? RESEND_SAME_LINK_BODY
+        : "We prefill what the lead already told us (name, business, amounts). The merchant completes the rest — EIN, SSN, address, banking — right on the document, then signs. You type nothing.",
+      confirmLabel: copy ? "Resend (same link)" : resend ? "Resend partial" : "Send partial",
+      onConfirm: () => runPartialSend(resend),
+      extra: copy ? (
+        <CorrectedSendOption copy={copy} onFire={() => { setConfirmState(null); notify("Sending a corrected copy…", "warn"); void runPartialSend(resend, "corrected"); }} />
+      ) : undefined,
     });
+  }
+
+  async function runPartialSend(resend: boolean, intent?: "corrected") {
+    if (!deal) return;
+    const prevIdx = currentIdx;
+    try {
+      const { data, error } = await supabase.functions.invoke("push-application-to-ghl", {
+        body: { dealId: deal.id, partial: true, resend, ...(intent ? { send_intent: intent } : {}) },
+      });
+      if (error) await invokeThrow(error);
+      const res = data as { error?: string; verification?: string; verified_template?: string | null };
+      if (res?.error) throw new Error(res.error);
+      if (!resend) await updateDealStatus(deal.id, "application_sent");
+      await refreshDeal(deal.id);
+      refetchAppDocState();
+      const happened = deliveryResultText(data);
+      notify(
+        happened
+          ? `${happened}. The merchant completes the rest and signs.`
+          : res?.verification === "confirmed"
+          ? `Partial application sent — GHL confirmed "${res.verified_template}". The merchant completes the rest and signs.`
+          : "Partial application sent — awaiting GHL confirmation. The merchant completes the rest and signs.",
+      );
+      if (!resend) celebrateAdvance("application_sent", prevIdx);
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "Could not send the partial application.", "error");
+    }
   }
 
   // Persist a step's structured fields + checklist + note, log it, and advance
@@ -1326,6 +1363,7 @@ export default function PlaybooksPage() {
               onFillApplication={() => setShowApplication(true)}
               onNotify={notify}
             />
+            <ApplicationRetireNote state={appDocState} className="mt-1.5" />
           </div>
           {/* PRODUCT FIT — inline on the closer's only screen: type what the merchant
               says, see the line that fits and the reality check on the ask, Save
@@ -1557,7 +1595,9 @@ export default function PlaybooksPage() {
               await confirmState.onConfirm();
               setConfirmState(null);
             }}
-          />
+          >
+            {confirmState.extra}
+          </ConfirmDialog>
         )
       )}
     </div>
@@ -1646,6 +1686,40 @@ function StickyMoneyBar({ deal, pipeline, splits, campaign, showEconomics }: { d
 }
 
 // ───────────────────────── Confirm dialog ─────────────────────────
+// The send dialogs' body when the merchant already holds a live copy of the
+// template being sent — says what the default button actually does.
+const RESEND_SAME_LINK_BODY =
+  "No new document — GHL re-emails the one they already have, so they keep exactly one live link. " +
+  "If the application data changed since it went out, a new copy goes out instead and the old link is queued to retire.";
+
+// The explicit "mint a new copy" secondary inside a send dialog. Inline
+// two-step (first tap arms, second fires; disarms after 5s) — no popups.
+function CorrectedSendOption({ copy, onFire }: { copy: ApplicationDocCurrent; onFire: () => void }) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const t = setTimeout(() => setArmed(false), 5000);
+    return () => clearTimeout(t);
+  }, [armed]);
+  return (
+    <div className="rounded-lg border border-gray-200 dark:border-gray-700 px-3 py-2">
+      <button
+        type="button"
+        onClick={() => { if (armed) { setArmed(false); onFire(); } else setArmed(true); }}
+        className={`text-left text-xs font-semibold hover:underline ${armed ? "text-amber-700 dark:text-amber-300" : "text-ocean-blue"}`}
+        title="Mints a NEW copy with the current data. The old link is queued to retire (someone moves it to draft in VibeReach)."
+      >
+        {armed ? "⚠️ Tap again — send a new copy, the old link retires →" : `✎ ${CORRECTED_LABEL}`}
+      </button>
+      <p className="mt-0.5 text-[11px] text-gray-500 dark:text-gray-400">
+        Use this only if something on the application was wrong. The copy sent{" "}
+        {fmtSentDay(copy.first_sent_at) ? <b>{fmtSentDay(copy.first_sent_at)}</b> : "earlier"}{" "}
+        gets queued to retire.
+      </p>
+    </div>
+  );
+}
+
 function ConfirmDialog({
   title,
   body,
@@ -5473,7 +5547,8 @@ function StepCard({
               )}
             </div>
             <p className="text-[11px] text-amber-700 dark:text-amber-300">
-              ⚠ Resending replaces nothing — it re-fires the same documents. Safe to hit again if the first send failed.
+              ⚠ If they already hold a live copy, resending re-delivers <b>that same document</b> (same link) — no
+              second link is created. Safe to hit again if the first send failed.
             </p>
           </div>
         )}

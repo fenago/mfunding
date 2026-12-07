@@ -20,6 +20,10 @@ import { readDocsStatus, duplicateContactNote, type GhlDocsStatus } from "../../
 // codebase has drifted before.
 import { uploadLinkFor, copyText, copyFailureMessage } from "../../lib/merchantLinks";
 import { DOC_LANE_LABEL, throwIfLaneRequired, LaneRequiredError, type DocLane } from "../../lib/docLane";
+import {
+  useApplicationDocState, resendableCopy, resendLabel, deliveryResultText, CORRECTED_LABEL,
+} from "../../hooks/useApplicationDocState";
+import ApplicationRetireNote from "./ApplicationRetireNote";
 
 interface AdhocDocDef {
   key: string;
@@ -100,6 +104,11 @@ export default function AdHocSendMenu({ dealId, merchantEmail, ghlContactId }: P
     setArmed(key);
     return false;
   };
+
+  // Does the merchant already hold a live application link? Read when the menu
+  // opens (and after every send) so the items can say "Resend … same link"
+  // instead of implying a fresh document. Unreadable → plain wording.
+  const { state: appDocState, refetch: refetchAppDocState } = useApplicationDocState(dealId, open);
 
   const [uploadFormUrl, setUploadFormUrl] = useState<string | null>(null);
   useEffect(() => {
@@ -187,13 +196,18 @@ export default function AdHocSendMenu({ dealId, merchantEmail, ghlContactId }: P
     else finish({ ok: false, text: copyFailureMessage(r.reason), fallbackUrl: url });
   };
 
-  const sendApp = async (kind: "partial" | "blank" | "prefill", mintAnyway = false, lane?: DocLane) => {
+  const sendApp = async (
+    kind: "partial" | "blank" | "prefill",
+    mintAnyway = false,
+    lane?: DocLane,
+    intent?: "corrected",
+  ) => {
     const label =
       kind === "partial" ? "partial application (04C)"
       : kind === "blank" ? "blank application"
       : lane ? `prefilled ${DOC_LANE_LABEL[lane].toLowerCase()}`
       : "prefilled application (MCA V2 / Loan V1 by product)";
-    setBusy(kind);
+    setBusy(intent ? `${kind}-corrected` : kind);
     try {
       // prefill = the function's default mode (no flag); it refuses with a clear
       // 422 if the application form hasn't been completed yet.
@@ -201,6 +215,7 @@ export default function AdHocSendMenu({ dealId, merchantEmail, ghlContactId }: P
       if (kind !== "prefill") body[kind] = true;
       if (mintAnyway) body.mintAnyway = true;
       if (lane) body.doc_lane = lane;
+      if (intent) body.send_intent = intent;
       const { data, error } = await supabase.functions.invoke("push-application-to-ghl", {
         body,
       });
@@ -208,17 +223,21 @@ export default function AdHocSendMenu({ dealId, merchantEmail, ghlContactId }: P
       throwIfLaneRequired(data);
       const d = data as { error?: string; signing_url?: string | null; expected_template?: string } | null;
       if (d?.error) throw new Error(d.error);
+      // Say what the server ACTUALLY did (re-sent the same document vs minted a
+      // new one); an older backend without `delivery` keeps the old wording.
+      const happened = deliveryResultText(data);
       finish({
         ok: true,
-        text: `✓ ${kind === "prefill" && d?.expected_template ? `prefilled application (${d.expected_template})` : label} sent${mintAnyway ? " — email is dead, text them the link" : ""}`,
+        text: `${happened ?? `✓ ${kind === "prefill" && d?.expected_template ? `prefilled application (${d.expected_template})` : label} sent`}${mintAnyway ? " — email is dead, text them the link" : ""}`,
         signingUrl: d?.signing_url ?? null,
       });
+      refetchAppDocState();
     } catch (e) {
       if (e instanceof LaneRequiredError) {
         finish({
           ok: false,
           text: `Nothing sent — pick the application: ${e.reason || "this deal carries both an advance and a loan product"}.`,
-          onPickLane: (l) => void sendApp(kind, mintAnyway, l),
+          onPickLane: (l) => void sendApp(kind, mintAnyway, l, intent),
         });
         return;
       }
@@ -228,7 +247,7 @@ export default function AdHocSendMenu({ dealId, merchantEmail, ghlContactId }: P
         text: message,
         // Offer mint-anyway ONLY for the email-undeliverable failure, and never on a
         // send that was already a mint-anyway attempt (that would loop).
-        onMintAnyway: undeliverable && !mintAnyway ? () => void sendApp(kind, true) : null,
+        onMintAnyway: undeliverable && !mintAnyway ? () => void sendApp(kind, true, lane, intent) : null,
       });
     }
   };
@@ -296,21 +315,52 @@ export default function AdHocSendMenu({ dealId, merchantEmail, ghlContactId }: P
       {open && (
         <div className="absolute z-30 mt-1 w-72 rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 shadow-lg py-1">
           <p className="px-3 py-1 text-[10px] uppercase tracking-wide text-gray-400">Application</p>
+          <ApplicationRetireNote state={appDocState} className="px-3 pb-1" />
           {([
-            ["partial", "⚡ Partial application (04C) — we prefill, they finish"],
-            ["blank", "📨 Blank application — they fill everything"],
-            ["prefill", "📄 Prefilled application (MCA V2 / Loan V1 by product) — needs the form completed"],
-          ] as const).map(([kind, label]) => (
-            <button
-              key={kind}
-              type="button"
-              disabled={!!busy}
-              onClick={() => { if (armOrFire(kind)) void sendApp(kind); }}
-              className={`${itemCls} ${armed === kind ? "bg-amber-50 dark:bg-amber-900/30 font-semibold" : ""}`}
-            >
-              {busy === kind ? "Sending…" : armed === kind ? `⚠️ Tap again to send to ${merchantEmail || "the merchant"} →` : label}
-            </button>
-          ))}
+            ["partial", "⚡ Partial application (04C) — we prefill, they finish", "partial (04C)"],
+            ["blank", "📨 Blank application — they fill everything", "blank"],
+            ["prefill", "📄 Prefilled application (MCA V2 / Loan V1 by product) — needs the form completed", "prefilled"],
+          ] as const).map(([kind, label, short]) => {
+            // The merchant already holds a live copy of THIS template → the
+            // default action re-sends that same document (no new link); a
+            // corrected copy is the explicit, armed secondary.
+            const copy = resendableCopy(appDocState, kind);
+            const ck = `${kind}-corrected`;
+            return (
+              <div key={kind}>
+                <button
+                  type="button"
+                  disabled={!!busy}
+                  onClick={() => { if (armOrFire(kind)) void sendApp(kind); }}
+                  className={`${itemCls} ${armed === kind ? "bg-amber-50 dark:bg-amber-900/30 font-semibold" : ""}`}
+                  title={copy ? "Re-sends the document they already have — same signing link, no new copy. If the application data changed since, a new copy goes out instead and the old link is queued to retire." : undefined}
+                >
+                  {busy === kind
+                    ? "Sending…"
+                    : armed === kind
+                    ? `⚠️ Tap again to ${copy ? "resend" : "send"} to ${merchantEmail || "the merchant"} →`
+                    : copy
+                    ? `↻ ${resendLabel(copy)} · ${short}`
+                    : label}
+                </button>
+                {copy && (
+                  <button
+                    type="button"
+                    disabled={!!busy}
+                    onClick={() => { if (armOrFire(ck)) void sendApp(kind, false, undefined, "corrected"); }}
+                    className={`${itemCls} pl-6 text-[11px] ${armed === ck ? "bg-amber-50 dark:bg-amber-900/30 font-semibold" : "text-gray-500 dark:text-gray-400"}`}
+                    title="Mints a NEW copy with the current data. The old link is queued to retire (someone moves it to draft in VibeReach)."
+                  >
+                    {busy === ck
+                      ? "Sending…"
+                      : armed === ck
+                      ? "⚠️ Tap again — send a new copy, old link retires →"
+                      : `✎ ${CORRECTED_LABEL}`}
+                  </button>
+                )}
+              </div>
+            );
+          })}
           {docs.length > 0 && (
             <p className="px-3 py-1 mt-1 text-[10px] uppercase tracking-wide text-gray-400 border-t border-gray-100 dark:border-gray-700">Agreements</p>
           )}

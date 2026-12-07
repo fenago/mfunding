@@ -281,6 +281,7 @@ const navGroups: NavGroup[] = [
       { name: "Users", path: "/admin/users", icon: UsersIcon, roles: SUPER },
       { name: "Compliance", path: "/admin/compliance", icon: ShieldExclamationIcon, roles: SUPER },
       { name: "GHL Sync Log", path: "/admin/sync-log", icon: SignalIcon, roles: SUPER },
+      { name: "Old Application Links", path: "/admin/application-links", icon: DocumentTextIcon, roles: ADMIN },
       // Text Message Administration (bridge health / message log / opt-out audit)
       // — removed from the menu with the inbox above, per "not for anybody".
       // Still reachable at /admin/text-messages/admin.
