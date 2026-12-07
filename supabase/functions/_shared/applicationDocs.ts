@@ -81,67 +81,83 @@ const signingUrl = (referenceId?: string | null) =>
 /**
  * The merchant's current live, unsigned copy of a template, or null.
  *
- * Candidates come from the document index (free). The winner is then CONFIRMED
- * against GHL with one targeted read (query = the recipient's name — the only
- * targeted filter /proposals/document has) because re-sending a copy that has
- * since been signed, drafted or deleted would be wrong in every direction.
- * `confirmed:false` means "could not prove a live copy" — the caller mints.
+ * GHL is asked directly (ONE targeted read: query = the recipient's name, the
+ * only targeted filter /proposals/document has), because the index lags: a copy
+ * minted seconds ago is not in it yet, and GHL's workflow can take ~45s to create
+ * it (measured 2026-12-07 — the send's own 15s verify window missed it). Every
+ * GHL document is attributed to the merchant by the WHOLE contact set or the
+ * recipient email (merchant_ghl_identity), never by one pointer.
+ * `copy:null` with a reason means "could not prove a live copy" — the caller mints.
  */
 export async function findLiveCopy(
   cfg: GhlConfig,
   db: SupabaseClient,
   opts: { customerId: string; templateRe: RegExp; recipientName: string | null },
 ): Promise<{ copy: LiveCopy | null; reason: string }> {
-  const { data: rows, error } = await db.rpc("merchant_application_docs", { p_customer_id: opts.customerId });
-  if (error) return { copy: null, reason: `document index unreadable: ${error.message}` };
-  type Row = { document_id: string; doc_name: string; doc_status: string; doc_created_at: string | null; contact_id: string | null; signed: boolean };
-  // A copy WE minted moments ago can still read "draft": measured live 2026-12-07,
-  // the MCA 04 workflow created the document as draft and only flipped it to sent
-  // ~35s later. A second click inside that window must re-deliver THAT copy, not
-  // mint another — so a draft counts as live only if we minted it in the last 15
-  // minutes (a deliberately retired copy is also "draft" and must never come back).
-  const freshCutoff = new Date(Date.now() - 15 * 60_000).toISOString();
-  const { data: fresh } = await db.from("application_doc_sends")
-    .select("document_id").eq("customer_id", opts.customerId).gte("minted_at", freshCutoff);
-  const freshIds = new Set(((fresh ?? []) as Array<{ document_id: string }>).map((r) => r.document_id));
-  const isLive = (status: string | undefined, id: string) =>
-    status === "sent" || status === "viewed" || (status === "draft" && freshIds.has(id));
-  const candidates = ((rows ?? []) as Row[])
-    .filter((r) => !r.signed && isLive(r.doc_status, r.document_id) && opts.templateRe.test(r.doc_name ?? ""))
-    .sort((a, b) => String(b.doc_created_at ?? "").localeCompare(String(a.doc_created_at ?? "")));
-  if (candidates.length === 0) return { copy: null, reason: "no live unsigned copy of this template on file" };
-
-  // A copy already queued for retirement is never handed out again.
-  const { data: retiring } = await db.from("application_doc_retirements")
-    .select("document_id").in("document_id", candidates.map((c) => c.document_id)).in("status", ["pending", "retired"]);
-  const blocked = new Set(((retiring ?? []) as Array<{ document_id: string }>).map((r) => r.document_id));
-  const pick = candidates.find((c) => !blocked.has(c.document_id));
-  if (!pick) return { copy: null, reason: "every live copy is already queued for retirement" };
-
   const q = (opts.recipientName ?? "").trim();
-  if (!q) return { copy: null, reason: "no recipient name to confirm the copy with" };
-  const res = await ghlFetch<{ documents?: GhlListDoc[] }>(
-    cfg, "GET", `/proposals/document?locationId=${cfg.locationId}&limit=21&query=${encodeURIComponent(q)}`,
-  );
-  if (!res.ok) return { copy: null, reason: `GHL document read failed (${res.status})` };
-  const live = (res.data?.documents ?? []).find((d) => d._id === pick.document_id);
-  if (!live) return { copy: null, reason: "the copy on file was not found in GHL under the merchant's name" };
-  if (live.deleted || !isLive(live.status, pick.document_id)) {
-    return { copy: null, reason: `the copy on file is now "${live.status}" in GHL` };
+  if (!q) return { copy: null, reason: "no recipient name to look the copy up with" };
+
+  const { data: ident, error: idErr } = await db.rpc("merchant_ghl_identity", { p_customer_id: opts.customerId });
+  if (idErr || !ident) return { copy: null, reason: `merchant identity unreadable: ${idErr?.message ?? "none"}` };
+  const contactIds = new Set<string>(((ident as { contact_ids?: string[] }).contact_ids ?? []));
+  const emails = new Set<string>(((ident as { emails?: string[] }).emails ?? []).map((e) => e.toLowerCase()));
+
+  // limit caps at 21; walk with skip (bounded — a name matching >63 documents is
+  // reported, never silently read short).
+  const docs: GhlListDoc[] = [];
+  for (let page = 0; page < 3; page++) {
+    const res = await ghlFetch<{ documents?: GhlListDoc[]; total?: number }>(
+      cfg, "GET", `/proposals/document?locationId=${cfg.locationId}&limit=21&skip=${page * 21}&query=${encodeURIComponent(q)}`,
+    );
+    if (!res.ok) return { copy: null, reason: `GHL document read failed (${res.status})` };
+    const got = res.data?.documents ?? [];
+    docs.push(...got);
+    const total = res.data?.total ?? docs.length;
+    if (got.length < 21 || docs.length >= total) break;
+    if (page === 2) return { copy: null, reason: `more than ${docs.length} GHL documents match "${q}" — could not read them all` };
   }
-  const rcpt = (live.recipients ?? []).find((r) => (r.entityName ?? "contacts") === "contacts");
-  if (rcpt?.hasCompleted) return { copy: null, reason: "the copy on file has been signed" };
-  const link = (live.links ?? []).find((l) => !l.deleted && (!rcpt?.id || l.recipientId === rcpt.id));
+
+  const mine = docs.filter((d) => {
+    if (!d._id || d.deleted || !opts.templateRe.test(d.name ?? "")) return false;
+    return (d.recipients ?? []).some((r) => (r.entityName ?? "contacts") === "contacts" &&
+      ((r.id && contactIds.has(r.id)) || emails.has((r.email ?? "").trim().toLowerCase())));
+  });
+  if (mine.length === 0) return { copy: null, reason: "no copy of this template found for the merchant in GHL" };
+
+  // Never hand out a copy queued for (or already through) retirement.
+  const { data: retiring } = await db.from("application_doc_retirements")
+    .select("document_id").in("document_id", mine.map((d) => d._id as string)).in("status", ["pending", "retired"]);
+  const blocked = new Set(((retiring ?? []) as Array<{ document_id: string }>).map((r) => r.document_id));
+
+  // A just-minted copy can still read "draft" (measured: draft for ~35s before it
+  // flips to sent). A draft counts as live only when it is under 15 minutes old —
+  // a deliberately retired copy is also "draft" and must never be resurrected.
+  const freshMs = Date.now() - 15 * 60_000;
+  const isLive = (d: GhlListDoc) =>
+    d.status === "sent" || d.status === "viewed" ||
+    (d.status === "draft" && Date.parse(d.createdAt ?? "") >= freshMs);
+  const live = mine
+    .filter((d) => !blocked.has(d._id as string) && isLive(d))
+    .filter((d) => !(d.recipients ?? []).some((r) => r.hasCompleted))
+    .sort((a, b) => String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? "")));
+  if (live.length === 0) {
+    const st = [...new Set(mine.map((d) => d.status))].join("/");
+    return { copy: null, reason: `no live unsigned copy (the merchant's copies are ${st || "unknown"})` };
+  }
+  const pick = live[0];
+  const rcpt = (pick.recipients ?? []).find((r) => (r.entityName ?? "contacts") === "contacts" &&
+    ((r.id && contactIds.has(r.id)) || emails.has((r.email ?? "").trim().toLowerCase())));
+  const link = (pick.links ?? []).find((l) => !l.deleted && (!rcpt?.id || l.recipientId === rcpt.id));
 
   const { data: sent } = await db.from("application_doc_sends")
-    .select("fields_hash").eq("document_id", pick.document_id).maybeSingle();
+    .select("fields_hash").eq("document_id", pick._id as string).maybeSingle();
   return {
     copy: {
-      documentId: pick.document_id,
-      name: live.name ?? pick.doc_name,
-      status: live.status ?? pick.doc_status,
-      createdAt: live.createdAt ?? pick.doc_created_at,
-      contactId: rcpt?.id ?? pick.contact_id,
+      documentId: pick._id as string,
+      name: pick.name ?? "application",
+      status: pick.status ?? "sent",
+      createdAt: pick.createdAt ?? null,
+      contactId: rcpt?.id ?? null,
       signingUrl: signingUrl(link?.referenceId),
       fieldsHash: (sent as { fields_hash?: string | null } | null)?.fields_hash ?? null,
     },
