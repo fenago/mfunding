@@ -48,6 +48,8 @@ import { corsHeaders, serviceClient, getGhlConfig, ghlFetch, type GhlConfig } fr
 import { fetchContactCalls, syncCallsForDeal } from "../_shared/ghlCallSync.ts";
 import { scrapeInboundEmailDocsForDeal, type EmailDocDeal } from "../_shared/ghlEmailDocs.ts";
 import { crawlCompletedDocs, flattenCompletions, recordCompletions } from "../_shared/ghlDocCompletions.ts";
+import { contactOwners, loadMerchantIdentity } from "../_shared/merchantIdentity.ts";
+import { ingestGhlUploadsForCustomer } from "../_shared/ghlDocs.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const VIA = "ghl-event-hook";
@@ -119,7 +121,7 @@ function extractContactId(body: Record<string, unknown>): string | null {
   return null;
 }
 
-type EventType = "call" | "email" | "document" | "generic";
+type EventType = "call" | "email" | "document" | "contact" | "generic";
 
 interface DealRow {
   id: string;
@@ -152,6 +154,42 @@ async function resolveDeal(db: SupabaseClient, contactId: string): Promise<DealR
     status: (pick.status as string | null) ?? null,
     email: cust.email ?? null,
     additional_emails: cust.additional_emails ?? null,
+  };
+}
+
+/**
+ * Resolve the ONE merchant a contact belongs to, through the identity SET —
+ * customers.ghl_contact_id, the customers.ghl_contact_ids aliases, and
+ * deals.ghl_contact_id (customer_ids_for_ghl). resolveDeal() above only reads
+ * deals.ghl_contact_id, which is why Rv Logistics' second contact emailing 24
+ * PDFs on 2026-12-01 was dropped as "no deal for contact".
+ *
+ * A contact owned by TWO customers returns `ambiguous` and is never guessed at:
+ * anything we file from it could land on the wrong business.
+ */
+async function resolveMerchantForContact(
+  db: SupabaseClient,
+  contactId: string,
+): Promise<{ kind: "none" } | { kind: "ambiguous"; customerIds: string[] } | { kind: "one"; customerId: string; deal: DealRow | null }> {
+  const owners = await contactOwners(db, [contactId]);
+  const ids = [...(owners.get(contactId) ?? [])];
+  if (ids.length === 0) return { kind: "none" };
+  if (ids.length > 1) return { kind: "ambiguous", customerIds: ids };
+  const customerId = ids[0];
+  const { data, error } = await db.from("deals")
+    .select("id, customer_id, status, updated_at")
+    .eq("customer_id", customerId)
+    .order("updated_at", { ascending: false })
+    .limit(10);
+  if (error) throw new Error(`deal lookup failed: ${error.message}`);
+  const rows = (data ?? []) as Array<Record<string, unknown>>;
+  const pick = rows.find((r) => !CLOSED_STATUSES.includes(String(r.status ?? ""))) ?? rows[0];
+  return {
+    kind: "one",
+    customerId,
+    deal: pick
+      ? { id: pick.id as string, customer_id: customerId, status: (pick.status as string | null) ?? null, email: null, additional_emails: null }
+      : null,
   };
 }
 
@@ -190,6 +228,8 @@ Deno.serve(async (req) => {
     ? "email"
     : rawType === "document" || rawType === "doc"
     ? "document"
+    : rawType === "contact" || rawType === "form" || rawType === "upload"
+    ? "contact"
     : "generic";
 
   // One receipt per POST, always written, whatever happens after this point.
@@ -294,7 +334,60 @@ Deno.serve(async (req) => {
       return await finish();
     }
 
-    const deal = await resolveDeal(db, contactId);
+    // ── type=contact — a contact / form / upload event ───────────────────────
+    // The upload form writes files to the contact's FILE_UPLOAD fields, which
+    // reached customer_documents only on a native contact webhook or when
+    // underwriting found zero statements (Aneidy, MF-2026-0510: five BofA
+    // statements sat in her upload field, never ingested). Pull the merchant's
+    // upload fields across its whole contact set. Cost: ~1 GHL call per contact
+    // + 1 for field names; files already known (by ref or by sha256) are not
+    // re-downloaded.
+    if (type === "contact") {
+      const m = await resolveMerchantForContact(db, contactId);
+      if (m.kind === "none") { actions.reason = "no merchant for contact"; return await finish(); }
+      if (m.kind === "ambiguous") {
+        actions.reason = "contact belongs to more than one merchant — not ingesting (cannot tell which business the files are for)";
+        actions.customer_ids = m.customerIds;
+        return await finish();
+      }
+      actions.customer_id = m.customerId;
+      if (m.deal) { actions.deal_id = m.deal.id; actions.deal_status = m.deal.status; }
+      const r = await ingestGhlUploadsForCustomer(db, m.customerId);
+      actions.uploads_found = r.found;
+      actions.uploads_synced = r.synced;
+      actions.uploads_duplicates = r.duplicates;
+      actions.bank_statements_added = r.bankStatementsAdded;
+      actions.contacts_read = r.contactsRead;
+      if (r.contactsSkippedShared.length) actions.contacts_skipped_shared = r.contactsSkippedShared;
+      if (r.contactErrors.length) actions.error = r.contactErrors.join("; ");
+      if (r.unreadable) actions.error = r.unreadable;
+      ok = !r.unreadable && r.contactErrors.length === 0;
+      if (r.bankStatementsAdded > 0 && m.deal) {
+        await triggerUnderwriting(m.deal.id);
+        actions.underwrite_triggered = true;
+      }
+      return await finish();
+    }
+
+    // Email: resolve through the identity SET (the event may come from a
+    // merchant's second contact). Calls keep the deal-pointer lookup, falling
+    // back to the set — a call on an alias contact still lands on the timeline.
+    let deal: DealRow | null = null;
+    if (type === "email") {
+      const m = await resolveMerchantForContact(db, contactId);
+      if (m.kind === "ambiguous") {
+        actions.reason = "contact belongs to more than one merchant — not filing emailed documents";
+        actions.customer_ids = m.customerIds;
+        return await finish();
+      }
+      deal = m.kind === "one" ? m.deal : null;
+    } else {
+      deal = await resolveDeal(db, contactId);
+      if (!deal) {
+        const m = await resolveMerchantForContact(db, contactId);
+        if (m.kind === "one") deal = m.deal;
+      }
+    }
     if (!deal) {
       // Both ledgers require a deal_id, and the sweeps only ever touch deals, so
       // there is genuinely nothing to mirror. Common and harmless: most GHL
@@ -381,9 +474,17 @@ Deno.serve(async (req) => {
     }
 
     // ── type === "email" ────────────────────────────────────────────────────
-    const emails = [deal.email, ...(deal.additional_emails ?? [])]
-      .filter((e): e is string => typeof e === "string" && e.includes("@"))
-      .map((e) => e.trim().toLowerCase());
+    // Sender match against the merchant's FULL identity emails (customer +
+    // additional + application business/owner emails), not one column.
+    const identity = deal.customer_id
+      ? await loadMerchantIdentity(db, { customerId: deal.customer_id })
+      : null;
+    if (identity && !identity.readable) {
+      actions.reason = `merchant identity unreadable: ${identity.unreadableReason}`;
+      actions.ghl_calls = ghlCalls;
+      return await finish();
+    }
+    const emails = (identity?.emails ?? []).filter((e) => e.includes("@"));
     if (!emails.length || !deal.customer_id) {
       // The scraper matches an email's sender against the merchant's addresses;
       // with none on file it can't tell a merchant reply from a robot.

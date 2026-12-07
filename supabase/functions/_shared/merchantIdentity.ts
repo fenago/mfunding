@@ -375,3 +375,42 @@ export function describeContacts(identity: MerchantIdentity): string | null {
   if (n <= 1) return null;
   return `${n} GHL contacts for this merchant — documents may be filed against any of them.`;
 }
+
+/**
+ * Which customers does each GHL contact id belong to? One RPC for any number of
+ * ids (customer_ids_for_ghl unions customers.ghl_contact_id, the
+ * customers.ghl_contact_ids alias set, and deals.ghl_contact_id).
+ *
+ * Callers that FILE something onto a merchant from a contact (emailed
+ * attachments, upload-field files) must only act on a contact owned by exactly
+ * one customer: a contact shared by two businesses of one owner cannot tell us
+ * which business a file is for, and the email-doc ingest has already filed one
+ * merchant's statements onto another (email-doc-ingest-files-by-sender).
+ * THROWS on a read error — an unreadable ownership map is not "nobody owns it".
+ */
+export async function contactOwners(
+  db: SupabaseClient,
+  contactIds: string[],
+): Promise<Map<string, Set<string>>> {
+  const out = new Map<string, Set<string>>();
+  const ids = [...new Set(contactIds.filter(Boolean))];
+  if (!ids.length) return out;
+  const { data, error } = await db.rpc("customer_ids_for_ghl", { p_contact_ids: ids, p_emails: [] });
+  if (error) throw new Error(`contact ownership lookup failed: ${error.message}`);
+  for (const r of (data ?? []) as Array<{ key: string; customer_id: string }>) {
+    const set = out.get(r.key) ?? new Set<string>();
+    set.add(r.customer_id);
+    out.set(r.key, set);
+  }
+  return out;
+}
+
+/** True when `contactId` belongs to `customerId` and to no other customer. */
+export function ownedExclusivelyBy(
+  owners: Map<string, Set<string>>,
+  contactId: string,
+  customerId: string,
+): boolean {
+  const o = owners.get(contactId);
+  return !!o && o.size === 1 && o.has(customerId);
+}

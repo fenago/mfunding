@@ -27,7 +27,7 @@
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getGhlConfig, ghlFetch, type GhlConfig } from "./ghl.ts";
-import { DOC_BUCKET, contentTypeFor, docTypeFor } from "./ghlDocs.ts";
+import { DOC_BUCKET, contentTypeFor, docTypeFor, findDocBySha, knownRefsForCustomer, recordRefAlias, sha256Hex } from "./ghlDocs.ts";
 import { reconcileDocumentType } from "./docClassify.ts";
 
 // Sender domains that are never a merchant emailing their own docs: our own
@@ -206,10 +206,9 @@ export async function scrapeInboundEmailDocsForDeal(
     const unseen = rids.filter((r) => !seen.has(r));
     if (!unseen.length) return out;
 
-    // Pre-load this customer's existing attachment refs for cheap doc-level dedupe.
-    const { data: existingDocs } = await db.from("customer_documents")
-      .select("external_ref").eq("customer_id", deal.customerId).not("external_ref", "is", null);
-    const have = new Set((existingDocs ?? []).map((r: { external_ref: string }) => r.external_ref));
+    // Pre-load this customer's known refs (stored rows + sha-duplicate aliases)
+    // for cheap doc-level dedupe. Throws on an unreadable set — see the helper.
+    const have = await knownRefsForCustomer(db, deal.customerId);
 
     for (const rid of unseen) {
       // CLAIM-FIRST: insert the ledger row before doing any work. If another worker
@@ -266,7 +265,7 @@ export async function scrapeInboundEmailDocsForDeal(
       if (!attachments.length) { await finalize({ ...basePatch, outcome: "skipped_no_attachments", attachments_found: 0 }); continue; }
 
       // ── Download + store + insert each attachment ────────────────────────────
-      let synced = 0, failed = 0, bankAdded = 0;
+      let synced = 0, failed = 0, bankAdded = 0, duplicates = 0;
       const otherDocIds: string[] = [];
       const perDocType = new Map<string, string>(); // docId -> current type (updated after reconcile)
       const storedFilenames: string[] = [];
@@ -286,6 +285,17 @@ export async function scrapeInboundEmailDocsForDeal(
           const isImage = (headerCt?.startsWith("image/") ?? false) || IMG_EXT.test(ext);
           // Drop tiny inline images (signature logos), never PDFs.
           if (isImage && bytes.length < MIN_INLINE_IMAGE_BYTES) continue;
+
+          // Same bytes already on this customer via another route (upload field,
+          // an earlier email, a second ingester)? Alias the ref, store nothing.
+          const sha = await sha256Hex(bytes);
+          const dupeOf = await findDocBySha(db, deal.customerId, sha, bytes.length);
+          if (dupeOf) {
+            await recordRefAlias(db, deal.customerId, ref, dupeOf, "ghl-email");
+            have.add(ref);
+            duplicates++;
+            continue;
+          }
 
           const filename = `email-${ref}${ext || ".pdf"}`;
           const ct = headerCt || contentTypeFor(filename);
@@ -307,7 +317,8 @@ export async function scrapeInboundEmailDocsForDeal(
             mime_type: ct,
             status: "pending",
             external_ref: ref,
-            description: "Auto-scraped from the merchant's emailed attachment.",
+            content_sha256: sha,
+            description: SCRAPE_DESCRIPTION,
           }).select("id").maybeSingle();
           if (insErr) {
             if ((insErr as { code?: string }).code === "23505") { have.add(ref); continue; } // dedupe race — fine
@@ -343,7 +354,10 @@ export async function scrapeInboundEmailDocsForDeal(
 
       out.failed += failed;
       if (synced === 0) {
-        await finalize({ ...basePatch, outcome: "skipped_no_new_docs", attachments_found: attachments.length, docs_synced: 0 });
+        await finalize({
+          ...basePatch, outcome: "skipped_no_new_docs", attachments_found: attachments.length, docs_synced: 0,
+          ...(duplicates ? { detail: `${duplicates} attachment(s) already on file (same sha256)` } : {}),
+        });
         continue;
       }
 
@@ -369,6 +383,7 @@ export async function scrapeInboundEmailDocsForDeal(
             attachments_found: attachments.length,
             docs_synced: synced,
             failed,
+            duplicates_skipped: duplicates,
             bank_statements_added: bankAdded,
             filenames: storedFilenames,
             types: Object.fromEntries(typeCounts),
