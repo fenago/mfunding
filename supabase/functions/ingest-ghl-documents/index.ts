@@ -68,16 +68,23 @@ const SAFETY_STATUSES = ["application_sent", "docs_collected"];
 const SAFETY_MAX = 40;
 const SAFETY_RECHECK_HOURS = 20;
 
-async function triggerUnderwriting(dealId: string): Promise<void> {
+// FIRE AND FORGET. Awaiting underwrite-deal here held this request open for the
+// whole underwriting run (2026-12-07: Aneidy's ingest finished in ~12s, then sat
+// until the 150s gateway idle timeout) — and the nightly safety net would have
+// serialised one full underwriting per merchant. underwrite-deal runs in its own
+// worker; waitUntil only keeps this one alive long enough for the request to leave.
+function triggerUnderwriting(dealId: string): void {
   try {
     const url = Deno.env.get("SUPABASE_URL");
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     if (!url || !serviceKey) return;
-    await fetch(`${url}/functions/v1/underwrite-deal`, {
+    const p = fetch(`${url}/functions/v1/underwrite-deal`, {
       method: "POST",
       headers: { "content-type": "application/json", Authorization: `Bearer ${serviceKey}` },
       body: JSON.stringify({ dealId, mode: "auto" }),
-    });
+    }).then((r) => { r.body?.cancel().catch(() => {}); }).catch(() => {});
+    // deno-lint-ignore no-explicit-any
+    (globalThis as any).EdgeRuntime?.waitUntil?.(p);
   } catch { /* best-effort — underwriting must never break the ingest */ }
 }
 
@@ -149,7 +156,7 @@ async function runForCustomer(db: SupabaseClient, customerId: string, opts: RunO
 
   let underwriteTriggered = false;
   if (opts.triggerUnderwrite && uploads.bankStatementsAdded > 0 && deal) {
-    await triggerUnderwriting(deal.id);
+    triggerUnderwriting(deal.id);
     underwriteTriggered = true;
   }
   return { customerId, dealId: deal?.id ?? null, ...uploads, signed_pdf: signedPdf, underwrite_triggered: underwriteTriggered };
