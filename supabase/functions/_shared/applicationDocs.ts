@@ -95,8 +95,19 @@ export async function findLiveCopy(
   const { data: rows, error } = await db.rpc("merchant_application_docs", { p_customer_id: opts.customerId });
   if (error) return { copy: null, reason: `document index unreadable: ${error.message}` };
   type Row = { document_id: string; doc_name: string; doc_status: string; doc_created_at: string | null; contact_id: string | null; signed: boolean };
+  // A copy WE minted moments ago can still read "draft": measured live 2026-12-07,
+  // the MCA 04 workflow created the document as draft and only flipped it to sent
+  // ~35s later. A second click inside that window must re-deliver THAT copy, not
+  // mint another — so a draft counts as live only if we minted it in the last 15
+  // minutes (a deliberately retired copy is also "draft" and must never come back).
+  const freshCutoff = new Date(Date.now() - 15 * 60_000).toISOString();
+  const { data: fresh } = await db.from("application_doc_sends")
+    .select("document_id").eq("customer_id", opts.customerId).gte("minted_at", freshCutoff);
+  const freshIds = new Set(((fresh ?? []) as Array<{ document_id: string }>).map((r) => r.document_id));
+  const isLive = (status: string | undefined, id: string) =>
+    status === "sent" || status === "viewed" || (status === "draft" && freshIds.has(id));
   const candidates = ((rows ?? []) as Row[])
-    .filter((r) => !r.signed && (r.doc_status === "sent" || r.doc_status === "viewed") && opts.templateRe.test(r.doc_name ?? ""))
+    .filter((r) => !r.signed && isLive(r.doc_status, r.document_id) && opts.templateRe.test(r.doc_name ?? ""))
     .sort((a, b) => String(b.doc_created_at ?? "").localeCompare(String(a.doc_created_at ?? "")));
   if (candidates.length === 0) return { copy: null, reason: "no live unsigned copy of this template on file" };
 
@@ -115,7 +126,7 @@ export async function findLiveCopy(
   if (!res.ok) return { copy: null, reason: `GHL document read failed (${res.status})` };
   const live = (res.data?.documents ?? []).find((d) => d._id === pick.document_id);
   if (!live) return { copy: null, reason: "the copy on file was not found in GHL under the merchant's name" };
-  if (live.deleted || !(live.status === "sent" || live.status === "viewed")) {
+  if (live.deleted || !isLive(live.status, pick.document_id)) {
     return { copy: null, reason: `the copy on file is now "${live.status}" in GHL` };
   }
   const rcpt = (live.recipients ?? []).find((r) => (r.entityName ?? "contacts") === "contacts");
