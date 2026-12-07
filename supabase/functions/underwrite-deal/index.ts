@@ -832,11 +832,16 @@ Deno.serve(async (req) => {
     }
 
     // --- Documents: bank statements (analyzed) + applications (context only). ---
+    // ⚠ status='rejected' is how a document is taken OFF a deal without deleting
+    // it (mis-filed, someone else's statements, a byte-duplicate). This read used
+    // to ignore status entirely, so a rejected statement was still analyzed —
+    // Krysbel (MF-2026-0507) was underwritten on Star Solar's account at ~$158K/mo.
     const loadDocs = async (): Promise<Any[]> => {
       const { data: rows, error } = await db
         .from("customer_documents")
         .select("id, document_type, filename, storage_path, mime_type, created_at, updated_at")
         .eq("customer_id", deal.customer_id)
+        .neq("status", "rejected")
         .in("document_type", ["bank_statement", "application"]);
       if (error) throw new Error(`could not read documents: ${error.message}`);
       return (rows ?? []) as Any[];
@@ -849,11 +854,20 @@ Deno.serve(async (req) => {
     // Best-effort, never throws (docClassify guarantees it).
     let reclassifiedNote: string | null = null;
     try {
-      const { data: otherDocs } = await db
+      const { data: otherDocsRaw } = await db
         .from("customer_documents")
-        .select("id, filename")
+        .select("id, filename, classification")
         .eq("customer_id", deal.customer_id)
+        .neq("status", "rejected")
         .eq("document_type", "other");
+      // A person who looked and SAID "other" (classification.authority='human',
+      // type 'other') is settled — re-reading it every run costs a model call and
+      // can promote it into the statement set (Rv Logistics' Huntington NSF
+      // notices are "other" on purpose and must never count as statements).
+      const otherDocs = ((otherDocsRaw ?? []) as Any[]).filter((d) => {
+        const c = d.classification as { authority?: string; type?: string } | null;
+        return !(c?.authority === "human" && c?.type === "other");
+      });
       if (otherDocs && otherDocs.length) {
         // FILENAME FIRST, model only for what the filename can't type. Reading a
         // whole PDF costs a download + a base64 copy + an LLM call, and on a
@@ -3352,9 +3366,14 @@ Deno.serve(async (req) => {
     try {
       const { data: allDocTypes } = await db
         .from("customer_documents")
-        .select("document_type, filename")
-        .eq("customer_id", deal.customer_id);
-      const unidentified = (allDocTypes ?? []).filter((d) => d.document_type === "other");
+        .select("document_type, filename, classification")
+        .eq("customer_id", deal.customer_id)
+        .neq("status", "rejected");
+      const unidentified = (allDocTypes ?? []).filter((d) => {
+        if (d.document_type !== "other") return false;
+        const c = d.classification as { authority?: string; type?: string } | null;
+        return !(c?.authority === "human" && c?.type === "other");
+      });
       if (unidentified.length) {
         const names = unidentified.map((d) => String(d.filename ?? "unnamed")).slice(0, 5);
         flags.push({

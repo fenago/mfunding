@@ -31,6 +31,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { corsHeaders, serviceClient, getGhlConfig } from "../_shared/ghl.ts";
 import { ghlFetch } from "../_shared/ghl.ts";
 import { scrapeInboundEmailDocsForDeal, healOtherEmailScrapedDocs, type EmailDocDeal } from "../_shared/ghlEmailDocs.ts";
+import { contactOwners, loadMerchantIdentity, ownedExclusivelyBy } from "../_shared/merchantIdentity.ts";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -142,12 +143,45 @@ Deno.serve(async (req) => {
 
     const cfg = await getGhlConfig(db);
 
-    // Open deals linked to a GHL contact, with their merchant emails.
+    // ── WHO TO SWEEP: every open merchant, across its WHOLE contact set ──────
+    // A merchant is a SET of GHL contacts (merchant-is-a-set-of-ghl-contacts).
+    // This used to read deals.ghl_contact_id only, so Rv Logistics (MF-2026-0496)
+    // emailing 24 PDFs from their SECOND contact on 2026-12-01 was never looked
+    // at. The set is customers.ghl_contact_id ∪ customers.ghl_contact_ids ∪ the
+    // deal's own pointer. One sweep target per CUSTOMER (newest open deal), so a
+    // merchant with two open deals no longer pays for the same contact twice.
     const { data: deals, error: dErr } = await db.from("deals")
-      .select("id, ghl_contact_id, customer_id, customers!inner(email, additional_emails)")
-      .not("ghl_contact_id", "is", null)
-      .not("status", "in", `(${CLOSED_STATUSES.join(",")})`);
+      .select("id, ghl_contact_id, customer_id, updated_at, customers!inner(ghl_contact_id, ghl_contact_ids)")
+      .not("status", "in", `(${CLOSED_STATUSES.join(",")})`)
+      .order("updated_at", { ascending: false });
     if (dErr) return json({ error: dErr.message }, 500);
+
+    interface Target { dealId: string; customerId: string; dealContact: string | null; contacts: Set<string> }
+    const byCustomer = new Map<string, Target>();
+    for (const d of (deals ?? []) as Array<Record<string, unknown>>) {
+      const customerId = d.customer_id as string | null;
+      if (!customerId) continue;
+      const cust = (d.customers ?? {}) as { ghl_contact_id?: string | null; ghl_contact_ids?: string[] | null };
+      const ids = [d.ghl_contact_id as string | null, cust.ghl_contact_id ?? null, ...(cust.ghl_contact_ids ?? [])]
+        .filter((v): v is string => typeof v === "string" && v.trim() !== "");
+      if (!ids.length) continue;
+      const t = byCustomer.get(customerId);
+      if (t) { ids.forEach((i) => t.contacts.add(i)); if (d.ghl_contact_id) t.contacts.add(d.ghl_contact_id as string); continue; }
+      // First row seen per customer is the newest-updated open deal (ordered above).
+      byCustomer.set(customerId, {
+        dealId: d.id as string, customerId, dealContact: (d.ghl_contact_id as string | null) ?? null, contacts: new Set(ids),
+      });
+    }
+
+    // Exclusivity: a contact that ALSO belongs to another customer is never swept
+    // for this one — except the deal's own pointer, which is what this sweep has
+    // always read (and whose sender match is still required below).
+    let owners: Map<string, Set<string>>;
+    try {
+      owners = await contactOwners(db, [...byCustomer.values()].flatMap((t) => [...t.contacts]));
+    } catch (e) {
+      return json({ error: e instanceof Error ? e.message : String(e) }, 500);
+    }
 
     // Which of those deals actually had activity worth looking at? ?full=1 skips
     // the gate (backfills / healing runs); ?lookback_minutes= widens the window
@@ -176,7 +210,10 @@ Deno.serve(async (req) => {
       }
     }
 
-    const summary = { swept: 0, emailsScraped: 0, docsSynced: 0, bankStatementsAdded: 0, underwritten: 0, failed: [] as string[] };
+    const summary = {
+      swept: 0, contactsSwept: 0, emailsScraped: 0, docsSynced: 0, bankStatementsAdded: 0, underwritten: 0,
+      sharedContactsSkipped: 0, failed: [] as string[],
+    };
     // ABORT-ON-RATE-LIMIT. ghlFetch already backs off exponentially (5 attempts,
     // Retry-After honored), so a rate-limited deal costs ~7.5s and 5 calls before
     // it gives up. Continuing to the next deal after that multiplies a wall we
@@ -188,36 +225,47 @@ Deno.serve(async (req) => {
     // unseen emails. Bail on the first rate-limit and let the schedule retry.
     let rateLimited = false;
     let skippedQuiet = 0;
-    for (const d of deals ?? []) {
-      const row = d as Record<string, unknown>;
-      if (active && !active.has(String(row.ghl_contact_id ?? ""))) { skippedQuiet++; continue; }
-      const cust = (row.customers ?? {}) as { email?: string | null; additional_emails?: string[] | null };
-      const emails = [cust.email, ...(cust.additional_emails ?? [])]
-        .filter((e): e is string => typeof e === "string" && e.includes("@"))
-        .map((e) => e.trim().toLowerCase());
+    outer:
+    for (const t of byCustomer.values()) {
+      const eligible = [...t.contacts].filter((c) => {
+        if (c === t.dealContact) return true;
+        if (ownedExclusivelyBy(owners, c, t.customerId)) return true;
+        summary.sharedContactsSkipped++;
+        return false;
+      });
+      // Cost tracks NEW information: only the contacts that were active pay.
+      const toSweep = active ? eligible.filter((c) => active!.has(c)) : eligible;
+      if (!toSweep.length) { skippedQuiet++; continue; }
+
+      // Sender match uses the merchant's FULL identity emails (customer +
+      // additional + the application's business/owner emails).
+      const identity = await loadMerchantIdentity(db, { customerId: t.customerId });
+      if (!identity.readable) { summary.failed.push(`${t.dealId}: identity unreadable — ${identity.unreadableReason}`); continue; }
+      const emails = identity.emails.filter((e) => e.includes("@"));
       if (!emails.length) continue; // no address to match a sender against
       summary.swept++;
-      const deal: EmailDocDeal = {
-        id: row.id as string,
-        customerId: row.customer_id as string,
-        ghlContactId: row.ghl_contact_id as string,
-        emails,
-      };
-      try {
-        const r = await scrapeInboundEmailDocsForDeal(db, deal, cfg);
-        summary.emailsScraped += r.emailsScraped;
-        summary.docsSynced += r.docsSynced;
-        summary.bankStatementsAdded += r.bankStatementsAdded;
-        if (r.error) {
-          summary.failed.push(`${deal.id}: ${r.error}`);
-          if (isRateLimited(r.error)) { rateLimited = true; break; }
+
+      let bankAdded = 0;
+      for (const contactId of toSweep) {
+        summary.contactsSwept++;
+        const deal: EmailDocDeal = { id: t.dealId, customerId: t.customerId, ghlContactId: contactId, emails };
+        try {
+          const r = await scrapeInboundEmailDocsForDeal(db, deal, cfg);
+          summary.emailsScraped += r.emailsScraped;
+          summary.docsSynced += r.docsSynced;
+          summary.bankStatementsAdded += r.bankStatementsAdded;
+          bankAdded += r.bankStatementsAdded;
+          if (r.error) {
+            summary.failed.push(`${t.dealId}/${contactId}: ${r.error}`);
+            if (isRateLimited(r.error)) { rateLimited = true; break outer; }
+          }
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          summary.failed.push(`${t.dealId}/${contactId}: ${msg}`);
+          if (isRateLimited(msg)) { rateLimited = true; break outer; }
         }
-        if (r.bankStatementsAdded > 0) { await triggerUnderwriting(deal.id); summary.underwritten++; }
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        summary.failed.push(`${deal.id}: ${msg}`);
-        if (isRateLimited(msg)) { rateLimited = true; break; }
       }
+      if (bankAdded > 0) { await triggerUnderwriting(t.dealId); summary.underwritten++; }
     }
     if (rateLimited) {
       console.warn(`[ghl-email-doc-sweep] aborted on rate limit after ${summary.swept} deal(s) — next cycle will resume`);

@@ -870,11 +870,15 @@ Deno.serve(async (req) => {
   const rawBizSummaryExists =
     !!((deal as Record<string, unknown>).ai_business_summary as string | null)?.trim();
 
-  // All docs on file for this deal's customer, grouped by type.
+  // All docs on file for this deal's customer, grouped by type. REJECTED rows are
+  // excluded: that status is how a mis-filed document (another business's
+  // statements, a byte-duplicate) is taken off a deal without deleting it, and a
+  // rejected file must never ride to a funder or satisfy the signed-app gate.
   const { data: docRows } = await db
     .from("customer_documents")
     .select("id, document_type, filename, storage_path, status, file_size, mime_type, external_ref")
-    .eq("customer_id", deal.customer_id);
+    .eq("customer_id", deal.customer_id)
+    .neq("status", "rejected");
   const docsByType = new Map<string, DocRow[]>();
   for (const d of (docRows ?? []) as DocRow[]) {
     const arr = docsByType.get(d.document_type) ?? [];
