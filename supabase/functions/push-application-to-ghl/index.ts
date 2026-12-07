@@ -28,7 +28,7 @@ import { recordMerchantContacts } from "../_shared/merchantIdentity.ts";
 import {
   F, s, joinCsz, REQUIRED_FOR_PREFILL,
   MCA_04_WORKFLOW_ID, MCA_04B_WORKFLOW_ID, MCA_04C_WORKFLOW_ID, PREFILL_TAG, PARTIAL_TAG,
-  DOC_PREFILL, type SendMode, enrollWithRetry, verifyDocumentSent,
+  DOC_PREFILL, DOC_PARTIAL, DOC_SELF_FILL, type SendMode, enrollWithRetry, verifyDocumentSent,
   MCA_V2_WORKFLOW_ID, LOAN_V1_WORKFLOW_ID, LANE_TEMPLATE, resolveDocLane, buildCreditDocFields,
   type DocLane, dropNaOverRealValues,
 } from "../_shared/application-fields.ts";
@@ -37,6 +37,9 @@ import { applyAppAutofillRow } from "../_shared/appAutofill.ts";
 // field the application document prints it from. ONE definition, shared with
 // plaid-mint-link / ph-send-packet / the shared 04B sender.
 import { requireBankLinkOnContact, bankLinkTrailNote } from "../_shared/bankLink.ts";
+import {
+  parseSendIntent, fieldsHash, findLiveCopy, resendExistingDocument, recordResend, recordMint, fmtShortDate,
+} from "../_shared/applicationDocs.ts";
 
 // TWO PARALLEL DOC PATHS (parallel GHL workflows):
 //  · MCA 04  — SELF-FILL: was SUPPOSED to send the original fillable application
@@ -334,7 +337,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
-  let payload: { dealId?: string; blank?: boolean; partial?: boolean; resend?: boolean; mintAnyway?: boolean; fields_only?: boolean; sync_only?: boolean; doc_lane?: string };
+  let payload: { dealId?: string; blank?: boolean; partial?: boolean; resend?: boolean; mintAnyway?: boolean; fields_only?: boolean; sync_only?: boolean; doc_lane?: string; send_intent?: string };
   try { payload = await req.json(); } catch { return json({ error: "invalid JSON" }, 400); }
   const dealId = payload.dealId;
   if (!dealId) return json({ error: "dealId is required" }, 400);
@@ -792,6 +795,76 @@ Deno.serve(async (req) => {
     }, bankLink.status);
   }
 
+  // ── RESEND = RE-DELIVER THE SAME DOCUMENT (2026-12-07). ──
+  // Every enrollment below MINTS a new GHL document and voids nothing, which is how
+  // merchants ended up holding several live signing links and signing the wrong one.
+  // So before minting, ask: does this merchant already hold a live, unsigned copy of
+  // THIS template, minted from THIS data? If so, re-send that exact document (same
+  // link; GHL re-emails it). Mint only when the template/lane changed, the merged data
+  // changed, or the closer explicitly asked for a corrected version — and then the
+  // index trigger queues every older unsigned copy for retirement.
+  const sendIntent = parseSendIntent(payload.send_intent);
+  const expectedName =
+    mode === "blank" ? "MCA_Merchant_Funding_Application"
+    : mode === "partial" ? "04C MCA PARTIAL"
+    : LANE_TEMPLATE[docLane ?? "advance"].name;
+  const expectedRe =
+    mode === "blank" ? DOC_SELF_FILL : mode === "partial" ? DOC_PARTIAL : LANE_TEMPLATE[docLane ?? "advance"].re;
+  const recipientName = [customer.first_name, customer.last_name].filter(Boolean).join(" ").trim() || null;
+  const dataHash = await fieldsHash(fields as Array<{ id: string; value: unknown }>, { mode, lane: mode === "prefill" ? (docLane ?? "advance") : null });
+  let mintReason: string;
+  if (sendIntent === "corrected") {
+    mintReason = "the closer asked for a corrected version (replaces the old one)";
+  } else {
+    const found = await findLiveCopy(cfg, db, { customerId: customer.id as string, templateRe: expectedRe, recipientName });
+    const copy = found.copy;
+    if (copy && copy.fieldsHash && copy.fieldsHash !== dataHash) {
+      mintReason = `the application data changed since the copy sent ${fmtShortDate(copy.createdAt)}`;
+    } else if (copy) {
+      // Dead mailbox override → re-issue the link without emailing it (so it can be texted).
+      const rs = await resendExistingDocument(cfg, { documentId: copy.documentId, name: copy.name }, mintedDespiteBadEmail ? "link" : "email");
+      if (rs.ok) {
+        await recordResend(db, copy.documentId);
+        const firstSent = fmtShortDate(copy.createdAt);
+        try {
+          const { error: logErr } = await db.from("activity_log").insert({
+            entity_type: "deal",
+            entity_id: dealId,
+            interaction_type: "note",
+            subject: "application:resent-same-link",
+            content: `Re-sent the SAME application (${copy.name}, first sent ${firstSent}) — ` +
+              (mintedDespiteBadEmail ? `link re-issued for texting (email is bad: ${mintedDespiteBadEmail})` : `GHL re-emailed it to ${merchantEmail}`) +
+              `. No new document was created, so the merchant still has exactly one live link. [document ${copy.documentId}]` +
+              (copy.fieldsHash ? `` : ` (This copy predates data tracking — if the application changed, use "Send corrected version".)`),
+            logged_by: caller.id,
+          });
+          if (logErr) console.warn("[push-application-to-ghl] resend log failed:", logErr.message);
+        } catch { /* best-effort */ }
+        return json({
+          ok: true, dealId, contactId, fieldsPushed: fields.length, blank, mode,
+          delivery: "resent_existing",
+          document_id: copy.documentId,
+          first_sent_at: copy.createdAt,
+          data_tracked: !!copy.fieldsHash,
+          enrolled_via: "resend_existing",
+          verification: "confirmed",
+          verified_template: copy.name,
+          expected_template: expectedName,
+          doc_lane: docLane,
+          signing_url: rs.signingUrl ?? copy.signingUrl,
+          minted_despite_bad_email: !!mintedDespiteBadEmail,
+          bank_link_url: bankLink.url,
+          bank_link_expires_at: bankLink.expiresAt,
+          bank_link_reused: bankLink.reused,
+        });
+      }
+      console.warn("[push-application-to-ghl] re-send of the existing copy failed — minting instead:", rs.error);
+      mintReason = `re-sending the existing copy failed (${rs.error}); a new copy was minted and the old one queued for retirement`;
+    } else {
+      mintReason = found.reason;
+    }
+  }
+
   // Enroll the contact into MCA 04 directly (the deterministic doc-send trigger)
   // when EITHER:
   //  · resend — the deal is already at Application Sent, so the caller's stage
@@ -895,11 +968,7 @@ Deno.serve(async (req) => {
   // ── VERIFY WHAT GHL ACTUALLY SENT. ──
   // The enrollment above returned ok. That is NOT the same as the right document
   // going out, and the difference is what a real merchant signed on 2026-07-13.
-  const expectedName =
-    mode === "blank" ? "MCA_Merchant_Funding_Application"
-    : mode === "partial" ? "04C MCA PARTIAL"
-    : LANE_TEMPLATE[docLane ?? "advance"].name;
-  const { verification, template, signingUrl } = await verifyDocumentSent(
+  const { verification, template, signingUrl, documentId: mintedDocId, createdAt: mintedAt } = await verifyDocumentSent(
     cfg, contactId, merchantEmail, mode, sendStartedMs,
     // The merchant's name — makes the verify a targeted read instead of a
     // 20-document window resting on an ordering GHL will not let us request.
@@ -958,6 +1027,20 @@ Deno.serve(async (req) => {
     }, 502);
   }
 
+  // Record the new copy (fingerprint + index). The index write queues every older
+  // unsigned application copy of this merchant for retirement.
+  let queuedForRetirement: number | null = null;
+  if (verification === "confirmed" && mintedDocId) {
+    const rm = await recordMint(db, {
+      documentId: mintedDocId, customerId: customer.id as string, dealId, contactId,
+      templateName: template ?? expectedName, mode, lane: mode === "prefill" ? (docLane ?? "advance") : null,
+      fieldsHash: dataHash, mintedBy: caller.id, via: "push-application-to-ghl",
+      recipientEmail: merchantEmail, createdAt: mintedAt ?? null,
+    });
+    if (rm.error) console.warn("[push-application-to-ghl] mint bookkeeping failed:", rm.error);
+    queuedForRetirement = rm.queuedForRetirement;
+  }
+
   // Audit trail (best-effort). Records what we VERIFIED, not what we assumed.
   try {
     await db.from("activity_log").insert({
@@ -981,7 +1064,9 @@ Deno.serve(async (req) => {
         + (mintedDespiteBadEmail
           ? ` NOTE: email known bad (${mintedDespiteBadEmail}) — the document was minted anyway so the closer can TEXT the signing link.`
           : ``)
-        + ` ${bankLinkTrailNote(bankLink)}`,
+        + ` ${bankLinkTrailNote(bankLink)}`
+        + ` New copy minted because ${mintReason}.`
+        + (queuedForRetirement ? ` ${queuedForRetirement} older unsigned cop${queuedForRetirement === 1 ? "y is" : "ies are"} queued to be retired (moved to draft) in VibeReach.` : ``),
       logged_by: caller.id,
     });
   } catch { /* best-effort */ }
@@ -994,6 +1079,11 @@ Deno.serve(async (req) => {
   //  · "unconfirmed" — nothing visible yet; sent, but do not claim it landed
   return json({
     ok: true, dealId, contactId, fieldsPushed: fields.length, blank, mode, reenrolled,
+    delivery: "minted",
+    mint_reason: mintReason,
+    document_id: mintedDocId ?? null,
+    first_sent_at: mintedAt ?? null,
+    queued_for_retirement: queuedForRetirement,
     enrolled_via: enrollDirect ? "direct" : "stage_trigger",
     verification,
     verified_template: template,

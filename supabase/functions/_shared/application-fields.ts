@@ -18,6 +18,7 @@ import {
 import type { GhlConfig, GhlCustomField } from "./ghl.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { requireBankLinkOnContact, bankLinkTrailNote } from "./bankLink.ts";
+import { fieldsHash, findLiveCopy, resendExistingDocument, recordResend, recordMint, fmtShortDate } from "./applicationDocs.ts";
 
 // ── GHL workflow ids (MFunding location t7NmVR4WCy927j4Zon4b) ─────────────────
 // These are WORKFLOW ids (UUIDs), the enrollment mechanism. NOTE: the 04B DOCUMENT
@@ -99,6 +100,7 @@ export const DOC_COMPANION = /broker\s*compensation\s*disclosure/i;
 export type Verification = "confirmed" | "unconfirmed" | "wrong_template";
 export type SendMode = "prefill" | "blank" | "partial";
 export type GhlDoc = {
+  _id?: string;
   name?: string;
   createdAt?: string;
   updatedAt?: string;
@@ -152,7 +154,7 @@ export async function verifyDocumentSent(
   recipientName?: string | null,
   /** Overrides EXPECTED_DOC[mode] — the prefill path now sends MCA V2 or Loan V1. */
   expectedOverride?: RegExp,
-): Promise<{ verification: Verification; template: string | null; signingUrl: string | null }> {
+): Promise<{ verification: Verification; template: string | null; signingUrl: string | null; documentId?: string | null; createdAt?: string | null }> {
   const expected = expectedOverride ?? EXPECTED_DOC[mode];
   const wantEmail = email.trim().toLowerCase();
 
@@ -212,7 +214,7 @@ export async function verifyDocumentSent(
       const apps = mine.filter((d) => !DOC_COMPANION.test(d.name ?? ""));
 
       const right = apps.find((d) => expected.test(d.name ?? ""));
-      if (right) return { verification: "confirmed", template: right.name ?? null, signingUrl: signingUrlFor(right, contactId) };
+      if (right) return { verification: "confirmed", template: right.name ?? null, signingUrl: signingUrlFor(right, contactId), documentId: right._id ?? null, createdAt: right.createdAt ?? null };
 
       const wrong = apps[0];
       if (wrong) return { verification: "wrong_template", template: wrong.name ?? null, signingUrl: null };
@@ -724,6 +726,11 @@ export interface SendPrefillResult {
   email_undeliverable?: boolean;
   /** Refused because the merchant is on a loan product (send from the app instead). */
   lane_required?: boolean;
+  /** "resent_existing" = the merchant's live copy was re-delivered (same link, no new
+   *  document); "minted" = a new copy was created. */
+  delivery?: "resent_existing" | "minted";
+  document_id?: string | null;
+  first_sent_at?: string | null;
   error?: string;
 }
 
@@ -893,6 +900,41 @@ export async function sendPrefillApplication(
     };
   }
 
+  // ── RESEND = RE-DELIVER THE SAME DOCUMENT (2026-12-07). ──
+  // Re-enrolling mints a NEW document and leaves the old one signable. If the
+  // merchant already holds a live, unsigned 04B minted from these same values,
+  // re-send THAT document (same link) instead. A changed fingerprint mints.
+  const recipientName = [std.firstName, std.lastName].filter(Boolean).join(" ").trim() || null;
+  const dataHash = await fieldsHash(fields as Array<{ id: string; value: unknown }>, { mode: "prefill", lane: "04b" });
+  if (bankLink.customerId) {
+    const found = await findLiveCopy(cfg, db, { customerId: bankLink.customerId, templateRe: DOC_PREFILL, recipientName });
+    const copy = found.copy;
+    if (copy && (!copy.fieldsHash || copy.fieldsHash === dataHash)) {
+      const rs = await resendExistingDocument(cfg, { documentId: copy.documentId, name: copy.name }, "email");
+      if (rs.ok) {
+        await recordResend(db, copy.documentId);
+        try {
+          const { error: logErr } = await db.from("activity_log").insert({
+            entity_type: "customer",
+            entity_id: bankLink.customerId,
+            interaction_type: "note",
+            subject: "application:resent-same-link",
+            content: `Setter re-sent the SAME 04B application (first sent ${fmtShortDate(copy.createdAt)}) to ${sentTo}. ` +
+              `No new document was created, so the merchant still has exactly one live link. [document ${copy.documentId}]`,
+          });
+          if (logErr) console.warn("[app-fields] resend log failed:", logErr.message);
+        } catch { /* best-effort */ }
+        return {
+          ...base, business, ok: true, status: 200, verification: "confirmed", template: copy.name, sent_to: sentTo,
+          fields_pushed: fields.length, missing_fields: missing, signing_url: rs.signingUrl ?? copy.signingUrl,
+          bank_link_url: bankLink.url, bank_link_expires_at: bankLink.expiresAt,
+          delivery: "resent_existing", document_id: copy.documentId, first_sent_at: copy.createdAt,
+        };
+      }
+      console.warn("[app-fields] re-send of the existing 04B failed — minting instead:", rs.error);
+    }
+  }
+
   // ── ENROLL into 04B PREFILL. Clear crossing paths + re-clear 04B so a repeat
   // click re-fires cleanly instead of no-op'ing (the resend/re-enroll pattern). ──
   const sendStartedMs = Date.now() - 5_000;
@@ -913,10 +955,10 @@ export async function sendPrefillApplication(
   }
 
   // ── VERIFY WHAT GHL ACTUALLY SENT (read the document back). ──
-  const { verification, template, signingUrl } = await verifyDocumentSent(
+  const { verification, template, signingUrl, documentId: mintedDocId, createdAt: mintedAt } = await verifyDocumentSent(
     cfg, contactId, sentTo, "prefill", sendStartedMs,
     // The contact's own name — turns the verify into a targeted read.
-    [std.firstName, std.lastName].filter(Boolean).join(" ").trim() || null,
+    recipientName,
   );
   if (verification === "wrong_template") {
     return {
@@ -925,6 +967,17 @@ export async function sendPrefillApplication(
         `but the document it created is "${template ?? "an unrecognized document"}". ` +
         `A GHL workflow is minting the wrong template; it must be repaired before any further application is sent.`,
     };
+  }
+
+  // Record the new copy; the index write queues this merchant's older unsigned
+  // application copies for retirement.
+  if (verification === "confirmed" && mintedDocId) {
+    const rm = await recordMint(db, {
+      documentId: mintedDocId, customerId: bankLink.customerId ?? null, dealId: null, contactId,
+      templateName: template ?? EXPECTED_04B_TEMPLATE, mode: "prefill", lane: "04b", fieldsHash: dataHash,
+      mintedBy: null, via: "sendPrefillApplication", recipientEmail: sentTo, createdAt: mintedAt ?? null,
+    });
+    if (rm.error) console.warn("[app-fields] mint bookkeeping failed:", rm.error);
   }
 
   // Best-effort audit note. requireBankLinkOnContact already resolved the merchant
@@ -951,5 +1004,6 @@ export async function sendPrefillApplication(
     ...base, business, ok: true, status: 200, verification, template, sent_to: sentTo,
     fields_pushed: fields.length, missing_fields: missing, signing_url: signingUrl,
     bank_link_url: bankLink.url, bank_link_expires_at: bankLink.expiresAt,
+    delivery: "minted", document_id: mintedDocId ?? null, first_sent_at: mintedAt ?? null,
   };
 }

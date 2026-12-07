@@ -309,8 +309,28 @@ Deno.serve(async (req) => {
     // so a human sees the ambiguity instead of a confident blank.
     const matchedContactIds = new Set<string>();
 
+    // SUPERSEDED APPLICATION COPIES (2026-12-07). An older unsigned application
+    // copy that is queued to be moved to draft in GHL is still technically signable
+    // until someone does that (the API cannot — see migration 20261207a). Never
+    // hand its link out from here: the merchant sees only the current copy.
+    // Unreadable queue → show everything (fail open to the previous behaviour).
+    const retiring = new Set<string>();
+    {
+      const ids = rawDocs
+        .map((d) => (d._id ?? d.documentId) as string | undefined)
+        .filter((x): x is string => typeof x === "string");
+      if (ids.length) {
+        const { data: q, error: qErr } = await db.from("application_doc_retirements")
+          .select("document_id").in("document_id", ids).eq("status", "pending");
+        if (qErr) console.warn("[ghl-docs-status] retirement queue unreadable:", qErr.message);
+        for (const r of (q ?? []) as Array<{ document_id: string }>) retiring.add(r.document_id);
+      }
+    }
+
     const documents = rawDocs
       .filter((d) => !UNWIRED_TEMPLATES.some((re) => re.test((d.name as string) ?? "")))
+      // A copy signed after it was queued is never hidden (its signature must sync).
+      .filter((d) => d.status === "completed" || !retiring.has(((d._id ?? d.documentId) as string | undefined) ?? ""))
       .map((d) => {
         const recips = (d.recipients as Record<string, unknown>[] | undefined) ?? [];
         const links = (d.links as Record<string, unknown>[] | undefined) ?? [];
