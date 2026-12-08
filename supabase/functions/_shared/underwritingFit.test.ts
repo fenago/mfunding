@@ -77,3 +77,12 @@ Deno.test("product language: no advance line is ever called a loan", () => {
       ok(!/\bloan\b/i.test(s.recommendation.headline + s.recommendation.detail), `${d} rec says loan`);
   }
 });
+
+Deno.test("Asset-Backed never leads when a sized line fits (it can't be sized from statements)", () => {
+  // Krysbel's live v7 shape: $10.8K/mo counted, TX, $100K ask, Micro sized at ~$4.5K.
+  const base = FX.find((x) => x.deal_number === "MF-2026-0507")!;
+  const metrics = { ...base.metrics, true_avg_monthly_revenue: 10_797, conservative_avg_monthly_revenue: 10_797, avg_daily_balance: 5_150, max_affordable_advance: 4_600, scenarios: [{ key: "as_is", max_affordable_advance: 4_600 }] };
+  const s = buildUnderwritingFit({ metrics, ask: 100_000, stated: { state: "TX" }, now: new Date("2026-12-07T12:00:00Z") });
+  ok(s.recommendation.line_id !== "asset", `rec ${JSON.stringify(s.recommendation)}`);
+  if (s.rows.find((r) => r.id === "asset")!.verdict !== "no") ok(/Asset-Backed/.test(s.recommendation.detail), "asset named as the route to the full ask");
+});

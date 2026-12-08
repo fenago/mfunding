@@ -327,7 +327,23 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
     ? (m.active_positions as { funder?: string }[]).map((p) => p.funder).filter((f): f is string => !!f)
     : [];
   let recommendation: UwFitRecommendation;
-  const best = firm.best;
+  // Asset-Backed can never be sized from statements (the asset decides) and its
+  // collateral gate can never pass, so the engine ranks its "unknown" coverage
+  // above a line that can only place part of the ask. As the ONE recommendation
+  // on an underwriting run that reads as "go get a secured loan" for a merchant
+  // we have not asked about assets — so a sized line leads, and Asset-Backed is
+  // named as the route to the full ask if they have something to pledge.
+  const preferSized = (r: FitResult): { pick: LineFit | null; assetAlt: boolean } => {
+    const b = r.best;
+    if (!b || b.id !== "asset") return { pick: b, assetAlt: false };
+    const alt = r.ranked.find((l) => l.id !== "asset" && viable(l.verdict)) ?? null;
+    return alt ? { pick: alt, assetAlt: true } : { pick: b, assetAlt: false };
+  };
+  const firmPick = preferSized(firm);
+  const best = firmPick.pick;
+  const assetLine = firmPick.assetAlt
+    ? ` If they have a business asset to pledge, ${lineName("asset")} (1 West) could reach the full ask — confirm the asset with 1 West first.`
+    : "";
   if (crushing) {
     recommendation = {
       kind: "relief",
@@ -355,14 +371,14 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
       funder: lead?.name ?? null,
       amount,
       headline: `${lineName(best.id)} — ${lead?.name ?? "see funders"}${amount ? ` at about ${money(amount)}` : ""}`,
-      detail: short
+      detail: (short
         ? `The ${money(ctx.ask!)} ask is more than the statements support; counter with a ${money(amount!)} ${word}.`
         : best.verdict === "fits"
           ? `Every recorded requirement passes for a ${word}${amount ? ` of about ${money(amount)}` : ""}.`
-          : `Fits once the open items below are confirmed.`,
+          : `Fits once the open items below are confirmed.`) + assetLine,
     };
   } else if (full.best && lowered) {
-    const b = full.best;
+    const b = preferSized(full).pick!;
     const lead = b.funders.find((f) => f.verdict !== "no");
     const reach = b.reach && b.reach.high > 0 ? roundDown(b.reach.high) : null;
     const amount = reach !== null ? (ctx.ask !== null ? Math.min(reach, ctx.ask) : reach) : null;
