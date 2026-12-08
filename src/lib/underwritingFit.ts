@@ -394,7 +394,11 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
   // ── To check ──
   const toCheck: string[] = [];
   const opensUp = rows.some((r) => r.note.startsWith("only if"));
-  if (basisNote) toCheck.push(basisNote + (opensUp ? " If they are real, the “only if” rows open up." : ""));
+  if (basisNote)
+    toCheck.push(
+      basisNote +
+        (opensUp ? (source === "application" ? " If the statements are right, the “only if” rows open up." : " If they are real, the “only if” rows open up.") : ""),
+    );
   const ledger = Array.isArray(m.document_ledger) ? (m.document_ledger as { status?: string; filename?: string; account_last4?: string | null }[]) : [];
   const errored = ledger.filter((r) => r.status === "error");
   if (errored.length)

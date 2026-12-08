@@ -1062,7 +1062,9 @@ Deno.serve(async (req) => {
         } catch { /* best-effort: the core message stands without it */ }
         const others = onFile.filter((o) => o.type !== "bank_statement");
         if (others.length) {
-          error += " On file instead: " + others.map((o) => `${o.n} ${o.type.replace(/_/g, " ")}${o.n === 1 ? "" : "s"} (e.g. "${o.sample}")`).join("; ")
+          const noun = (t: string, k: number) =>
+            t === "other" ? `other document${k === 1 ? "" : "s"}` : t === "id" ? `ID${k === 1 ? "" : "s"}` : `${t.replace(/_/g, " ")}${k === 1 ? "" : "s"}`;
+          error += " On file instead: " + others.map((o) => `${o.n} ${noun(o.type, o.n)} (e.g. "${o.sample}")`).join("; ")
             + " — none of these are bank statements.";
         }
         error += " Ask the merchant for the last 3–4 months of business bank statements (every page, PDF from the bank), or to connect their bank.";
@@ -5206,14 +5208,17 @@ Deno.serve(async (req) => {
         .neq("status", "rejected")
         .eq("document_type", "other")
         .limit(50);
+      // NOT `num`: Number(null) is 0, and a blank time-in-business must stay
+      // UNKNOWN — read as 0 it failed every line ("0 mo < 6 mo") on the first live run.
+      const opt = (v: unknown): number | null => (v === null || v === undefined || v === "" ? null : num(v));
       productFit = buildUnderwritingFit({
         metrics: metricsOut,
-        ask: num(deal.amount_requested),
+        ask: opt(deal.amount_requested),
         useOfFunds: (deal.use_of_funds as string | null) ?? null,
         stated: {
-          monthlyRevenue: num(cust.monthly_revenue),
-          annualRevenue: num(cust.annual_revenue),
-          monthsInBusiness: num(cust.time_in_business),
+          monthlyRevenue: opt(cust.monthly_revenue),
+          annualRevenue: opt(cust.annual_revenue),
+          monthsInBusiness: opt(cust.time_in_business),
           creditScore: (cust.credit_score_range as string | null) ?? null,
           state: merchantState ?? (cust.address_state as string | null) ?? null,
           industry: (cust.industry as string | null) ?? null,
