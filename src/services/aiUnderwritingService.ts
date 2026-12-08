@@ -1,6 +1,7 @@
 import supabase from "../supabase";
 import { readResult, type Readable } from "../lib/readable";
 import { invokeThrow } from "../utils/invokeError";
+import type { UwFitSnapshot } from "@/lib/underwritingFit";
 import { mustWrite } from "../supabase/writes";
 
 // AI "Internal Underwriter" (Phase 1). Reads a deal's bank-statement PDFs with
@@ -623,6 +624,13 @@ export interface DealUnderwriting {
    *  it invented nothing. Additive/nullable. */
   submission_facts: Record<string, unknown> | null;
   settings_snapshot: Record<string, unknown> | null;
+  /**
+   * Product Fit for THIS run — every product line checked, a recommendation and
+   * a "to check" list, computed once by underwrite-deal (src/lib/underwritingFit.ts).
+   * NULL on runs written before 2026-12-07 that were not backfilled. Read it; never
+   * recompute it on render.
+   */
+  product_fit?: UwFitSnapshot | null;
   extraction_model: string | null;
   judge_model: string | null;
   created_at: string;

@@ -1,0 +1,120 @@
+// ─────────────── ProductFitSummary — "which of our products fits?" ───────────────
+//
+// OWNER REQUEST 2026-12-07: every underwriting run should answer, once and saved,
+// the merchant checked against ALL our products, which fit, a recommendation, and
+// what to check.
+//
+// READ-ONLY RENDER of deal_underwriting.product_fit. Nothing is computed here:
+// underwrite-deal wrote the snapshot when the run happened (src/lib/underwritingFit.ts),
+// so View costs no work and shows exactly what was decided at the time. A NULL
+// snapshot is shown as "not saved for this version" — never as "nothing fits".
+//
+// Language: the row/recommendation text is produced by the fit module, which keeps
+// "loan" off the advance lines. Nothing here shows commission or funder paper state.
+import type { UwFitSnapshot, UwFitVerdict } from "@/lib/underwritingFit";
+
+const VERDICT: Record<UwFitVerdict, { label: string; cls: string }> = {
+  fits: { label: "Fits", cls: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300" },
+  maybe: { label: "Maybe", cls: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300" },
+  no: { label: "No", cls: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300" },
+};
+
+const REC_CLS: Record<string, string> = {
+  line: "border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-900/20",
+  line_if: "border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20",
+  relief: "border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-900/20",
+  none: "border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-900/40",
+};
+
+const fmtK = (x: number) => (x >= 1000 ? `$${Math.round(x / 1000)}K` : `$${Math.round(x)}`);
+
+export default function ProductFitSummary({ fit }: { fit: UwFitSnapshot | null | undefined }) {
+  if (!fit) {
+    return (
+      <div className="rounded-xl border border-dashed border-gray-300 dark:border-gray-600 px-4 py-3">
+        <p className="text-sm text-gray-600 dark:text-gray-300">
+          <strong>Product fit wasn't saved for this version.</strong> Re-run underwriting to check this merchant against every
+          product line. This does not mean nothing fits.
+        </p>
+      </div>
+    );
+  }
+  if (fit.status !== "ok") {
+    return (
+      <div className="rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 px-4 py-3">
+        <p className="text-sm text-amber-800 dark:text-amber-200">
+          <strong>{fit.recommendation?.headline ?? "Product fit couldn't be worked out for this run."}</strong>{" "}
+          {fit.status_reason ? `(${fit.status_reason})` : ""} This is not a "nothing fits" answer.
+        </p>
+      </div>
+    );
+  }
+  const rec = fit.recommendation;
+  return (
+    <section className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden">
+      <div className="px-4 pt-3 pb-2 flex flex-wrap items-baseline justify-between gap-2">
+        <h4 className="text-sm font-semibold text-gray-900 dark:text-white">Which of our products fits</h4>
+        <span className="text-[11px] text-gray-400">
+          saved with this run · {new Date(fit.computed_at).toLocaleDateString()}
+        </span>
+      </div>
+
+      {/* The recommendation first — it is what the reader came for. */}
+      <div className={`mx-4 mb-3 rounded-lg border px-3 py-2 ${REC_CLS[rec.kind] ?? REC_CLS.none}`}>
+        <p className="text-sm font-semibold text-gray-900 dark:text-white">{rec.headline}</p>
+        <p className="text-xs text-gray-700 dark:text-gray-300 mt-0.5">{rec.detail}</p>
+      </div>
+
+      {fit.basis.note && (
+        <p className="mx-4 mb-2 text-xs text-amber-800 dark:text-amber-300">{fit.basis.note}</p>
+      )}
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="text-left text-gray-500 dark:text-gray-400 border-y border-gray-100 dark:border-gray-700">
+              <th className="px-4 py-1.5 font-medium">Product</th>
+              <th className="px-2 py-1.5 font-medium">Needs</th>
+              <th className="px-2 py-1.5 font-medium">This merchant</th>
+              <th className="px-2 py-1.5 font-medium">Fit</th>
+            </tr>
+          </thead>
+          <tbody>
+            {fit.rows.map((r) => (
+              <tr key={r.id} className="border-b border-gray-50 dark:border-gray-700/50 align-top">
+                <td className="px-4 py-1.5">
+                  <span className="font-medium text-gray-900 dark:text-white">{r.line}</span>{" "}
+                  <span className="text-gray-500 dark:text-gray-400">({r.funder})</span>
+                </td>
+                <td className="px-2 py-1.5 text-gray-700 dark:text-gray-300">{r.needs}</td>
+                <td className="px-2 py-1.5 text-gray-700 dark:text-gray-300">
+                  {r.merchant}
+                  {r.note && <span className="block text-[11px] text-gray-500 dark:text-gray-400">{r.note}</span>}
+                </td>
+                <td className="px-2 py-1.5 whitespace-nowrap">
+                  <span className={`px-1.5 py-0.5 rounded font-semibold ${VERDICT[r.verdict].cls}`}>{VERDICT[r.verdict].label}</span>
+                  {r.amount != null && r.verdict !== "no" && (
+                    <span className="ml-1 text-gray-500 dark:text-gray-400">~{fmtK(r.amount)}</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {fit.to_check.length > 0 && (
+        <div className="px-4 py-3">
+          <p className="text-xs font-semibold text-gray-700 dark:text-gray-200 mb-1">To check</p>
+          <ul className="list-disc pl-5 space-y-0.5">
+            {fit.to_check.map((t, i) => (
+              <li key={i} className="text-xs text-gray-700 dark:text-gray-300">
+                {t}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+}

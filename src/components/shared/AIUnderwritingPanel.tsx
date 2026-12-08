@@ -24,6 +24,7 @@ import { PRODUCT_LABEL_SHORT, type ProductId } from "@/lib/lenderProducts";
 import { useUserProfile } from "../../context/UserProfileContext";
 import useIsProcessor from "@/hooks/useIsProcessor";
 import DealAssistant from "../admin/DealAssistant";
+import ProductFitSummary from "./ProductFitSummary";
 
 interface Props {
   dealId: string;
@@ -247,6 +248,9 @@ export default function AIUnderwritingPanel({ dealId, embedded = false, initialT
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The server's code for the error, when it sent one. "no_statements" is not a
+  // failure to report — it is an instruction (what to ask the merchant for).
+  const [errorCode, setErrorCode] = useState<string | null>(null);
 
   async function load(selectLatest = false) {
     setLoading(true);
@@ -272,11 +276,13 @@ export default function AIUnderwritingPanel({ dealId, embedded = false, initialT
   async function run() {
     setRunning(true);
     setError(null);
+    setErrorCode(null);
     try {
       await runUnderwriting(dealId, "manual");
       await load(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Underwriting failed. Check that bank statements are uploaded.");
+      setErrorCode((e as { code?: string } | null)?.code ?? null);
     } finally {
       setRunning(false);
     }
@@ -354,7 +360,11 @@ export default function AIUnderwritingPanel({ dealId, embedded = false, initialT
           true revenue after padding, safe daily debit capacity, and the max advance this
           merchant can support.
         </p>
-        {error && <p className="text-sm text-red-600 dark:text-red-400 mb-4">{error}</p>}
+        {error && errorCode === "no_statements" ? (
+          <NoStatementsNotice message={error} />
+        ) : (
+          error && <p className="text-sm text-red-600 dark:text-red-400 mb-4">{error}</p>
+        )}
         <div className="flex items-center justify-center gap-2 flex-wrap">
           {canRun ? (
             <button onClick={run} disabled={running} className="btn-primary inline-flex items-center gap-2 disabled:opacity-60">
@@ -434,7 +444,8 @@ export default function AIUnderwritingPanel({ dealId, embedded = false, initialT
         </div>
       </div>
 
-      {error && (
+      {error && errorCode === "no_statements" && <NoStatementsNotice message={error} />}
+      {error && errorCode !== "no_statements" && (
         <div className="flex items-start gap-2 p-3 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800">
           <ExclamationTriangleIcon className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
           <span className="text-sm text-red-700 dark:text-red-300">{error}</span>
@@ -444,6 +455,16 @@ export default function AIUnderwritingPanel({ dealId, embedded = false, initialT
       <ContextEditor dealId={dealId} canEdit={canRun} />
 
       {current && <ResultView r={current} embedded={embedded} initialTab={initialTab} />}
+    </div>
+  );
+}
+
+/** The run found no bank statements anywhere it looked. Not an error: say so, and say what to ask for. */
+function NoStatementsNotice({ message }: { message: string }) {
+  return (
+    <div className="text-left rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 px-4 py-3 mb-4">
+      <p className="text-sm font-semibold text-amber-900 dark:text-amber-200">No bank statements on file — nothing to underwrite yet</p>
+      <p className="text-xs text-amber-800 dark:text-amber-300 mt-1">{message}</p>
     </div>
   );
 }
@@ -1854,6 +1875,10 @@ function ResultView({
       {/* ① DECISION — capacity, affordability, the plays, and the shape of the money */}
       {tab === "decision" && (
         <div className="space-y-4 pt-1">
+          {/* Product fit FIRST — every line checked, the recommendation, what to
+              check. Saved on the run by underwrite-deal; read, never recomputed. */}
+          <ProductFitSummary fit={r.product_fit} />
+
           {m.affordability ? (
             <AffordabilitySection a={m.affordability} />
           ) : (

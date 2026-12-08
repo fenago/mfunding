@@ -41,6 +41,7 @@ import { tallyPadding } from "../_shared/paddingPolicy.ts";
 import { getPlaidSettings } from "../_shared/plaid.ts";
 import { loadMerchantIdentity } from "../_shared/merchantIdentity.ts";
 import { BANK_STATEMENTS_OVERWRITABLE_OR_FILTER } from "../_shared/positionsSource.ts";
+import { buildUnderwritingFit } from "../_shared/productFit/underwritingFit.ts";
 
 // ── PROVIDER-FAILURE PREDICATE ───────────────────────────────────────────────
 // Distinguishes "the AI provider is down / out of credit / misconfigured" from
@@ -801,7 +802,7 @@ Deno.serve(async (req) => {
     // --- Deal + customer. ---
     const { data: deal, error: dErr } = await db
       .from("deals")
-      .select("id, deal_number, deal_type, amount_requested, use_of_funds, underwriting_context, customer_id, vcf_active_positions, vcf_daily_debit, customer:customers!customer_id(business_name, monthly_revenue, time_in_business, industry, business_type, address_state, address_zip, phone, credit_score_range, ghl_contact_id)")
+      .select("id, deal_number, deal_type, amount_requested, use_of_funds, underwriting_context, customer_id, vcf_active_positions, vcf_daily_debit, customer:customers!customer_id(business_name, monthly_revenue, annual_revenue, time_in_business, industry, business_type, address_state, address_zip, phone, credit_score_range, ghl_contact_id)")
       .eq("id", dealId).maybeSingle();
     if (dErr || !deal) return json({ error: `deal not found: ${dErr?.message ?? dealId}` }, 404);
     const cust = (deal.customer ?? {}) as Any;
@@ -1033,13 +1034,43 @@ Deno.serve(async (req) => {
           + `Check the documents panel above — if files are listed there, they are real and the read is what failed. `
           + `Re-run in a moment, or attach the statements to this deal directly.`;
       } else if (contactIds.length > 0) {
-        error = `No bank statements found for this deal — searched our storage, ${where}, and any connected bank feed.`;
+        error = `No bank statements on file for this deal — searched our storage, ${where}, and any connected bank feed.`;
       } else {
         error = "No bank statements on file for this deal yet, and no connected bank feed. "
           + "This merchant has no VibeReach contact linked, so there was nowhere else to look.";
       }
+      // Say what IS on file and what to ask for — Rv Logistics (MF-2026-0496) has
+      // 24 NSF notices filed as "other", which are not statements and are never read
+      // as one. A count of other files turns "error" into an instruction.
+      let onFile: { type: string; n: number; sample: string }[] = [];
+      if (searchWasComplete) {
+        try {
+          const { data: rest } = await db
+            .from("customer_documents")
+            .select("document_type, filename")
+            .eq("customer_id", deal.customer_id)
+            .neq("status", "rejected")
+            .limit(200);
+          const by = new Map<string, { n: number; sample: string }>();
+          for (const r of (rest ?? []) as Any[]) {
+            const t = String(r.document_type ?? "other");
+            const cur = by.get(t) ?? { n: 0, sample: String(r.filename ?? "") };
+            cur.n += 1;
+            by.set(t, cur);
+          }
+          onFile = [...by.entries()].map(([type, v]) => ({ type, n: v.n, sample: v.sample }));
+        } catch { /* best-effort: the core message stands without it */ }
+        const others = onFile.filter((o) => o.type !== "bank_statement");
+        if (others.length) {
+          error += " On file instead: " + others.map((o) => `${o.n} ${o.type.replace(/_/g, " ")}${o.n === 1 ? "" : "s"} (e.g. "${o.sample}")`).join("; ")
+            + " — none of these are bank statements.";
+        }
+        error += " Ask the merchant for the last 3–4 months of business bank statements (every page, PDF from the bank), or to connect their bank.";
+      }
       return json({
         error,
+        code: searchWasComplete ? "no_statements" : "statement_search_incomplete",
+        on_file: onFile,
         dealId,
         searched_contacts: contactIds.length,
         search_complete: searchWasComplete,
@@ -5157,6 +5188,46 @@ Deno.serve(async (req) => {
     submissionFacts.writer_status = submissionWriterStatus;
     submissionFacts.writer_rejected_for = submissionRejectedFor;
 
+    // ---- Product Fit (owner request 2026-12-07) ----
+    // The merchant checked against EVERY product line, a recommendation and a
+    // "to check" list — computed ONCE here from this run's own metrics and saved on
+    // the row, so View shows it instantly and only a re-run recomputes it. Pure and
+    // deterministic (no model call): the thresholds are the generated copy of
+    // src/lib/productFit.ts + lines.ts. A failure is RECORDED on the row as an
+    // unreadable fit, never dropped — a missing fit must not read as "nothing fits".
+    let productFit: Record<string, unknown>;
+    try {
+      // Documents on file that are not statements were not read by this run —
+      // Bigley's 10th file was one. Count them so the reader is told.
+      const { data: otherRows, error: otherErr } = await db
+        .from("customer_documents")
+        .select("filename")
+        .eq("customer_id", deal.customer_id)
+        .neq("status", "rejected")
+        .eq("document_type", "other")
+        .limit(50);
+      productFit = buildUnderwritingFit({
+        metrics: metricsOut,
+        ask: num(deal.amount_requested),
+        useOfFunds: (deal.use_of_funds as string | null) ?? null,
+        stated: {
+          monthlyRevenue: num(cust.monthly_revenue),
+          annualRevenue: num(cust.annual_revenue),
+          monthsInBusiness: num(cust.time_in_business),
+          creditScore: (cust.credit_score_range as string | null) ?? null,
+          state: merchantState ?? (cust.address_state as string | null) ?? null,
+          industry: (cust.industry as string | null) ?? null,
+        },
+        otherDocs: otherErr
+          ? null
+          : { count: (otherRows ?? []).length, names: ((otherRows ?? []) as Any[]).map((r) => String(r.filename ?? "")).slice(0, 5) },
+      }) as unknown as Record<string, unknown>;
+    } catch (e) {
+      const why = String(e instanceof Error ? e.message : e);
+      console.error(`[underwrite-deal] product fit failed for deal ${dealId}: ${why}`);
+      productFit = { engine: "uwFit/v1", status: "unreadable", status_reason: `product fit could not be computed: ${why}`, rows: [], to_check: [] };
+    }
+
     // ---- Persist a new version ----
     const { data: prev } = await db
       .from("deal_underwriting")
@@ -5185,6 +5256,7 @@ Deno.serve(async (req) => {
         // nullable/additive — rows written before 2026-10-01 simply have neither).
         submission_paragraph: submissionParagraph,
         submission_facts: submissionFacts,
+        product_fit: productFit,
         settings_snapshot: settings,
         // Record the models that ACTUALLY ran (resolved override), not the code defaults.
         extraction_model: extractionModel,

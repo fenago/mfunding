@@ -5,6 +5,12 @@
 // the setter pre-qualifier (stated numbers, typed on the call) and the admin
 // deep analysis (verified numbers from the newest deal_underwriting row).
 //
+// ALSO RUNS SERVER-SIDE: underwrite-deal saves a Product Fit on every run
+// (src/lib/underwritingFit.ts) from a GENERATED copy of this file, lines.ts and
+// bittyIndustries.ts in supabase/functions/_shared/productFit/. After editing any
+// of them run `node scripts/sync-edge-product-fit.mjs` and commit the copy; the
+// edge deploy script refuses a stale one.
+//
 // Where the numbers come from — two kinds, kept apart on purpose:
 //
 //  1. FUNDER GATES (credit floors, TIB, revenue floors, state exclusions, amount
@@ -642,6 +648,11 @@ function buildGig(ctx: Ctx, line: ProductLine, adv: Range | null): Built {
     gateMin("$2.5K+/mo income", ctx.rev, 2_500, "$", cite("gig", "primary", "Revenue"), "What do you bring in a month?"),
     gateStates(ctx, ["NY", "CA", "OR"], cite("gig", "primary", "Excluded states")),
   ];
+  // The same box row: "$3,000+ sitting in the account". Only tested when we HAVE a
+  // balance (verified statements) — the average daily balance is the closest
+  // measured figure; a stated call with no balance does not invent one.
+  const gigAdb = n(ctx.i.avgDailyBalance);
+  if (gigAdb !== null) g.push(gateMin("$3K+ in the account", gigAdb, 3_000, "$", cite("gig", "primary", "Revenue"), ""));
   const r = clip(adv, 0, 15_000);
   const askOver = ctx.ask !== null && ctx.ask > 15_000;
   g.push({
@@ -1023,12 +1034,36 @@ export function inputFromMetrics(m: Record<string, unknown>): Partial<FitInput> 
     existingPositions: n(m.est_open_positions),
     owedOnAdvances: n(m.est_outstanding_mid),
     debtServicePct: n(m.debt_service_pct),
-    maxAffordableAdvance: n(m.max_affordable_advance),
+    maxAffordableAdvance: verifiedMaxAdvance(m),
     inDebtSettlement: settlement,
     latestStatementMonth: typeof m.latest_statement_month === "string" ? m.latest_statement_month : null,
     debtSettlement: settlement,
     collectionNote: coll?.detected ? coll.note ?? null : null,
   };
+}
+
+/**
+ * The underwriter's as-is maximum advance — the figure its own "Right-sized counter"
+ * path quotes. `metrics.max_affordable_advance` is the REVENUE-only ceiling (holdback
+ * × revenue); the as-is scenario also applies the balance buffer, and on a merchant
+ * with thin month-end balances that is the binding limit (Flints Trucking: $49K on
+ * revenue, $20K once balances bind). Quoting the revenue-only figure would put a
+ * number in front of the merchant the underwriter itself rejected. Lowest of the
+ * figures present; null only when none is.
+ */
+export function verifiedMaxAdvance(m: Record<string, unknown>, basis: "as_is" | "conservative" = "as_is"): number | null {
+  const aff = (m.affordability ?? null) as Record<string, unknown> | null;
+  if (basis === "conservative") {
+    const c = (aff?.conservative ?? null) as Record<string, unknown> | null;
+    const xs = [n(m.conservative_max_affordable_advance), n(c?.max_advance_daily)].filter((x): x is number => x !== null);
+    return xs.length ? Math.max(0, Math.min(...xs)) : null;
+  }
+  const sc = Array.isArray(m.scenarios) ? (m.scenarios as { key?: string; max_affordable_advance?: unknown }[]) : [];
+  const asIs = sc.find((s) => s?.key === "as_is");
+  const xs = [n(m.max_affordable_advance), n(asIs?.max_affordable_advance), asIs ? null : n(aff?.max_advance_daily)].filter(
+    (x): x is number => x !== null,
+  );
+  return xs.length ? Math.max(0, Math.min(...xs)) : null;
 }
 
 /** "October 2026" → days since the END of that month; null if unparseable. */

@@ -26,7 +26,13 @@ export async function invokeThrow(error: unknown): Promise<never> {
     const body = (await ctx.json().catch(() => null)) as
       | { error?: string; message?: string; code?: string }
       | null;
-    if (body?.error) throw new Error(body.error);
+    if (body?.error) {
+      // Keep the server's machine-readable `code` (e.g. "no_statements") so a
+      // caller can render a specific state instead of a generic error box.
+      const err = new Error(body.error) as Error & { code?: string };
+      if (typeof body.code === "string") err.code = body.code;
+      throw err;
+    }
     // A runtime kill still carries a body, but it's the RUNTIME's ({code,message}),
     // not ours — check the status before falling through to the generic message.
     const killed = ctx.status != null ? RUNTIME_KILL[ctx.status] : undefined;

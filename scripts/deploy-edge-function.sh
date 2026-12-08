@@ -77,6 +77,14 @@ trap restore_marker EXIT
 for slug in "$@"; do
   printf '\n── %s ──\n' "$slug"
 
+  # ── GATE 3b: a generated copy must match its source. _shared/productFit/ is
+  #    generated from src/ (lines.ts + productFit.ts); a stale copy would ship a
+  #    function scoring merchants on thresholds the app no longer shows. ──
+  if grep -q "_shared/productFit/" "supabase/functions/$slug/index.ts" 2>/dev/null; then
+    node scripts/sync-edge-product-fit.mjs --check \
+      || die "$slug imports _shared/productFit/, which is stale against src/. Run node scripts/sync-edge-product-fit.mjs, commit, push. Nothing was deployed."
+  fi
+
   # ── GATE 4: it must typecheck. `supabase functions deploy` will not do this. ──
   if [ -z "${SKIP_DENO_CHECK:-}" ]; then
     NO_COLOR=1 deno check --node-modules-dir=auto "supabase/functions/$slug/index.ts" >/tmp/dc_"$slug".log 2>&1 \
