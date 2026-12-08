@@ -14,6 +14,7 @@ import { sourceMeta, SOURCE_TONE_CLASS, type SourceTone } from "../../lib/source
 import { handoffState, spokeAttribution } from "../../lib/realtimeLeads";
 import LeadGradeChip from "./LeadGradeChip";
 import MerchantLinks from "./MerchantLinksMenu";
+import RequestBankStatements from "./RequestBankStatements";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -1164,6 +1165,20 @@ function QueueCard({
             customerId={deal.customer_id}
             merchantEmail={deal.customer?.email}
             compact
+            hideUpload
+          />
+          {/* Statements: the Plaid-first request (text / email / link / send) in
+              place of the old upload-link-only pill. Modal, so the narrow card and
+              the scrolling lane can't clip it; nothing is read until clicked. */}
+          <RequestBankStatements
+            presentation="modal"
+            buttonLabel="Bank statements"
+            dealId={deal.id}
+            customerId={deal.customer_id}
+            merchantFirstName={deal.customer?.first_name}
+            merchantEmail={deal.customer?.email}
+            businessName={deal.customer?.business_name}
+            doNotContact={deal.customer?.do_not_contact}
           />
         </span>
         <span className="text-[11px] font-medium text-ocean-blue opacity-0 group-hover:opacity-100 transition-opacity shrink-0">Open →</span>

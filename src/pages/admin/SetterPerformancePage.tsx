@@ -118,6 +118,7 @@ import CallAuditTab from "@/components/admin/setter/CallAuditTab";
 import DayRangeCalendar from "@/components/admin/setter/DayRangeCalendar";
 import TextMerchantPanel from "@/components/admin/TextMerchantPanel";
 import MerchantLinks from "@/components/admin/MerchantLinksMenu";
+import RequestBankStatements from "@/components/admin/RequestBankStatements";
 import {
   BenchmarkChip, BenchmarkTile, BenchmarkLegend, IndustryComparisonCard,
   type BenchmarkValues,
@@ -401,7 +402,7 @@ const NO_PIPE_FACTS: PipeFacts = { signed: null, submitted: null };
 // customers is deliberately whole-book (qualification data a setter must see to
 // qualify), so monthly_revenue embeds cleanly — but it still only surfaces for a
 // deal row the caller could read.
-const PRODUCTIVE_DEAL_COLS = "id,deal_number,status,previous_status,lead_source,assigned_closer_id,created_at,created_by,ghl_contact_id,contacted_at,qualified_at,application_sent_at,docs_collected_at,bank_statements_at,appointment_at,appointment_promised_at,funded_at,amount_requested,customer:customers!customer_id(business_name,first_name,last_name,monthly_revenue,phone,email)";
+const PRODUCTIVE_DEAL_COLS = "id,customer_id,deal_number,status,previous_status,lead_source,assigned_closer_id,created_at,created_by,ghl_contact_id,contacted_at,qualified_at,application_sent_at,docs_collected_at,bank_statements_at,appointment_at,appointment_promised_at,funded_at,amount_requested,customer:customers!customer_id(business_name,first_name,last_name,monthly_revenue,phone,email)";
 /** Same reasoning as SOURCE_DEAL_CAP — must not exceed PostgREST max-rows, or
  *  the `>= CAP` truncation test can never fire and the tab under-reports in
  *  silence. */
@@ -409,6 +410,8 @@ const PRODUCTIVE_DEAL_CAP = 1000;
 
 interface ProductiveDeal {
   id: string;
+  /** For the bank-statement request's open-time DND / email re-read. */
+  customer_id?: string | null;
   deal_number: string | null;
   status: string | null;
   /** Last active stage before the deal was parked (nurture / declined / dead),
@@ -3339,6 +3342,11 @@ export default function SetterPerformancePage() {
         // this so the merchant's files attach to them automatically. Null is
         // fine and the control says so — it just can't self-attribute.
         email: deal?.customer?.email ?? null,
+        // For the bank-statement request (it mints the merchant's bank link
+        // off the deal). Null when no deal matched → the request isn't offered.
+        dealId: deal?.id ?? null,
+        customerId: deal?.customer_id ?? null,
+        firstName: deal?.customer?.first_name?.trim() || null,
       };
     };
   }, [positiveDeals, productiveDeals]);
@@ -5777,6 +5785,20 @@ export default function SetterPerformancePage() {
                                           merchantEmail={money.email}
                                           compact
                                           align="right"
+                                          // With a matched deal, statements go
+                                          // through the Plaid-first request below.
+                                          hideUpload={!!money.dealId}
+                                        />
+                                      )}
+                                      {money.dealId && (
+                                        <RequestBankStatements
+                                          presentation="modal"
+                                          buttonLabel="Bank statements"
+                                          dealId={money.dealId}
+                                          customerId={money.customerId}
+                                          merchantFirstName={money.firstName}
+                                          merchantEmail={money.email}
+                                          businessName={money.businessName}
                                         />
                                       )}
                                     </div>

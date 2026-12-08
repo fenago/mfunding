@@ -4015,7 +4015,21 @@ function DealContextBar({ deal, pipeline, campaign, onClear, onAdvance, onRefres
                 ghlContactId={deal.ghl_contact_id}
                 customerId={deal.customer_id}
                 merchantEmail={deal.customer?.email}
+                // MCA-family deals ask for statements with the Plaid-first
+                // request beside it — one way. VCF keeps its own flow.
+                hideUpload={deal.deal_type !== "vcf"}
               />
+              {deal.deal_type !== "vcf" && (
+                <RequestBankStatements
+                  presentation="modal"
+                  dealId={deal.id}
+                  customerId={deal.customer_id}
+                  merchantFirstName={deal.customer?.first_name}
+                  merchantEmail={deal.customer?.email}
+                  businessName={deal.customer?.business_name}
+                  doNotContact={deal.customer?.do_not_contact}
+                />
+              )}
               {/* Connect-Bank link as a FIRST-CLASS chip (it also lives in Send
                   docs, but was too buried to find) — one tap mints + copies the
                   link to text; verifies revenue in ~60s. */}

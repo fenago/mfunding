@@ -21,6 +21,7 @@
 // Wording: product-neutral ("funding", "file") — this panel can reach any line,
 // so never "loan" (product-language skill, shared-surface column).
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   BuildingLibraryIcon,
   CheckIcon,
@@ -28,6 +29,7 @@ import {
   ClipboardDocumentIcon,
   EnvelopeIcon,
   NoSymbolIcon,
+  XMarkIcon,
 } from "@heroicons/react/24/outline";
 import supabase from "@/supabase";
 import { tryWrite } from "@/supabase/writes";
@@ -56,6 +58,12 @@ export interface RequestBankStatementsProps {
   doNotContactReason?: string | null;
   /** Open the panel on mount (default closed — the button is the affordance). */
   defaultOpen?: boolean;
+  /** "inline" (default) expands under the button, full width. "modal" keeps the
+   *  trigger a pill and floats the panel in a portal — for cards, table cells and
+   *  toolbars, where an inline panel would break layout or be clipped. */
+  presentation?: "inline" | "modal";
+  /** Trigger text. Narrow hosts pass a shorter one ("Bank statements"). */
+  buttonLabel?: string;
   className?: string;
 }
 
@@ -136,8 +144,11 @@ export default function RequestBankStatements({
   doNotContact,
   doNotContactReason,
   defaultOpen = false,
+  presentation = "inline",
+  buttonLabel = "Request bank statements",
   className = "",
 }: RequestBankStatementsProps) {
+  const isModal = presentation === "modal";
   const { profile } = useUserProfile();
   const [open, setOpen] = useState(defaultOpen);
   const [link, setLink] = useState<string | null>(null);
@@ -172,6 +183,19 @@ export default function RequestBankStatements({
   const staff = (profile?.first_name ?? "").trim();
 
   // Inline two-step confirm disarms itself (house armOrFire; no browser popups).
+  // Modal presentation: Escape closes it.
+  useEffect(() => {
+    if (!open || !isModal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        setArmed(false);
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open, isModal]);
+
   useEffect(() => {
     if (!armed) return;
     const t = setTimeout(() => setArmed(false), 5000);
@@ -355,21 +379,9 @@ export default function RequestBankStatements({
   const box =
     "whitespace-pre-wrap break-words rounded-md border border-gray-200 bg-gray-50 px-2.5 py-2 text-[12px] leading-relaxed text-gray-800 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200";
 
-  return (
-    <div className={`w-full ${className}`}>
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        title="Copy a ready-to-send text or email asking for the last 4 months of bank statements — Plaid first, then upload, then email."
-        className="inline-flex items-center gap-1.5 rounded-full border border-ocean-blue/50 px-2.5 py-1 text-[11px] font-semibold text-ocean-blue hover:bg-ocean-blue/5 dark:border-sky-700 dark:text-sky-300 dark:hover:bg-sky-900/30"
-      >
-        <BuildingLibraryIcon className="h-3.5 w-3.5" />
-        Request bank statements
-        <ChevronDownIcon className={`h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`} />
-      </button>
-
-      {open && (
-        <div className="mt-2 space-y-3 rounded-lg border border-gray-200 bg-white p-3 dark:border-gray-700 dark:bg-gray-800">
+  // The panel body — identical in both presentations; only its wrapper differs.
+  const panelBody = (
+    <>
           {/* Ground truth as chips: last ask, bank state, email on file. */}
           <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
             {lastRead === "ok" && last && (
@@ -483,6 +495,86 @@ export default function RequestBankStatements({
               {result.text}
             </p>
           )}
+    </>
+  );
+  const closePanel = () => {
+    setOpen(false);
+    setArmed(false);
+  };
+
+  if (isModal) {
+    // Tight surfaces (My Day cards, scorecard table cells, the playbook bar):
+    // the trigger stays a pill and the panel floats in a portal so a scrolling
+    // lane / table can never clip it. Clicks are stopped at both roots — React
+    // bubbles portal events through the component tree, and these hosts are
+    // clickable cards.
+    return (
+      <span className={`relative inline-block ${className}`} onClick={(e) => e.stopPropagation()}>
+
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        title="Copy a ready-to-send text or email asking for the last 4 months of bank statements — Plaid first, then upload, then email."
+        className="inline-flex items-center gap-1.5 rounded-full border border-ocean-blue/50 px-2.5 py-1 text-[11px] font-semibold text-ocean-blue hover:bg-ocean-blue/5 dark:border-sky-700 dark:text-sky-300 dark:hover:bg-sky-900/30"
+      >
+        <BuildingLibraryIcon className="h-3.5 w-3.5" />
+        {buttonLabel}
+        <ChevronDownIcon className={`h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+        {open &&
+          createPortal(
+            <div
+              className="fixed inset-0 z-[100] flex items-start justify-center overflow-y-auto bg-black/40 p-4 sm:items-center"
+              onMouseDown={closePanel}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Request bank statements"
+                className="relative my-8 w-[34rem] max-w-[94vw] max-h-[85vh] overflow-y-auto space-y-3 rounded-xl border border-gray-200 bg-white p-3 shadow-2xl dark:border-gray-700 dark:bg-gray-800"
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between gap-2 pr-1">
+                  <span className="text-sm font-bold text-gray-900 dark:text-white">
+                    Request bank statements{business ? ` · ${business}` : ""}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={closePanel}
+                    title="Close"
+                    className="rounded-full p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-700 dark:hover:text-gray-200"
+                  >
+                    <XMarkIcon className="h-4 w-4" />
+                  </button>
+                </div>
+                {panelBody}
+              </div>
+            </div>,
+            document.body,
+          )}
+      </span>
+    );
+  }
+
+  return (
+    <div className={`w-full ${className}`} onClick={(e) => e.stopPropagation()}>
+
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        title="Copy a ready-to-send text or email asking for the last 4 months of bank statements — Plaid first, then upload, then email."
+        className="inline-flex items-center gap-1.5 rounded-full border border-ocean-blue/50 px-2.5 py-1 text-[11px] font-semibold text-ocean-blue hover:bg-ocean-blue/5 dark:border-sky-700 dark:text-sky-300 dark:hover:bg-sky-900/30"
+      >
+        <BuildingLibraryIcon className="h-3.5 w-3.5" />
+        {buttonLabel}
+        <ChevronDownIcon className={`h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+
+      {open && (
+        <div className="mt-2 space-y-3 rounded-lg border border-gray-200 bg-white p-3 dark:border-gray-700 dark:bg-gray-800">
+          {panelBody}
         </div>
       )}
     </div>
