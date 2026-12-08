@@ -5,7 +5,8 @@
 //   SUPABASE_ACCESS_TOKEN=… deno run -A scripts/backfill-uw-product-fit.ts [--dry] [--force]
 //
 // --force rewrites rows that already have a product_fit (e.g. after a threshold
-// change). Only the newest row per deal is touched: older versions stay as they were.
+// change). Only the newest row per deal is touched: older versions stay as they were,
+// unless --row=<deal_underwriting.id> names one (repeatable) — then exactly those rows.
 import { buildUnderwritingFit } from "../supabase/functions/_shared/productFit/underwritingFit.ts";
 
 const REF = "ehibjeonqpqskhcvizow";
@@ -13,6 +14,7 @@ const TOKEN = Deno.env.get("SUPABASE_ACCESS_TOKEN");
 if (!TOKEN) throw new Error("SUPABASE_ACCESS_TOKEN is not set");
 const dry = Deno.args.includes("--dry");
 const force = Deno.args.includes("--force");
+const onlyRows = Deno.args.filter((a) => a.startsWith("--row=")).map((a) => a.slice(6)).filter((x) => /^[0-9a-f-]{36}$/.test(x));
 
 async function sql(query: string): Promise<any[]> {
   const r = await fetch(`https://api.supabase.com/v1/projects/${REF}/database/query`, {
@@ -40,7 +42,7 @@ const rows = await sql(`
          u.product_fit is not null as has_fit
   from deals d
   join customers c on c.id = d.customer_id
-  join lateral (select * from deal_underwriting x where x.deal_id = d.id order by x.version desc, x.created_at desc limit 1) u on true
+  join lateral (select * from deal_underwriting x where x.deal_id = d.id ${onlyRows.length ? `and x.id in (${onlyRows.map((r) => `'${r}'`).join(",")})` : "order by x.version desc, x.created_at desc limit 1"}) u on true
   order by d.deal_number`);
 
 let wrote = 0, skipped = 0;
