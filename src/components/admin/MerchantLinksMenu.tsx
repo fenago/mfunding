@@ -89,6 +89,12 @@ interface Props {
    * near the left of the screen a right-anchored note runs off the viewport.
    */
   align?: "left" | "right";
+  /**
+   * Drop the old "Bank statements" (upload-link-only) button. Set wherever
+   * <RequestBankStatements> sits beside this control — that one asks Plaid-first
+   * (text / email / link / send) and is the ONE way to request statements there.
+   */
+  hideUpload?: boolean;
   className?: string;
 }
 
@@ -110,6 +116,7 @@ export default function MerchantLinks({
   merchantEmail,
   compact = false,
   align = "left",
+  hideUpload = false,
   className = "",
 }: Props) {
   const [busy, setBusy] = useState<"app" | "upload" | null>(null);
@@ -131,12 +138,13 @@ export default function MerchantLinks({
 
   // The upload form URL is one platform setting, not a per-merchant read.
   useEffect(() => {
+    if (hideUpload) return; // no button, no read
     let cancelled = false;
     getSetting<{ upload_form_url?: string }>("adhoc_docs", {})
       .then((v) => { if (!cancelled) { setUploadFormUrl(v.upload_form_url ?? null); setUploadSettingRead(true); } })
       .catch(() => { if (!cancelled) setUploadSettingRead(true); });
     return () => { cancelled = true; };
-  }, []);
+  }, [hideUpload]);
 
   const flash = (n: Note) => {
     if (!alive.current) return;
@@ -338,6 +346,7 @@ export default function MerchantLinks({
         {busy === "app" ? "Finding it…" : appLabel}
       </button>
 
+      {!hideUpload && (
       <button
         type="button"
         disabled={busy !== null || !uploadSettingRead}
@@ -348,6 +357,7 @@ export default function MerchantLinks({
         <InboxArrowDownIcon className="w-3.5 h-3.5" />
         {busy === "upload" ? "Copying…" : upLabel}
       </button>
+      )}
 
       {note && (
         <div

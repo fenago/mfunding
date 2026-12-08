@@ -115,6 +115,18 @@ function buildBankStatementEmail(o: {
   return { subject, body };
 }
 
+/** Mounted only inside the open panel, so the Plaid-item read happens on click,
+ *  never on render of a closed row. */
+function BankConnectedChip({ dealId, customerId }: { dealId: string; customerId: string | null }) {
+  const { item: bank } = useDealPlaidItem(dealId, customerId);
+  if (bank?.status !== "active") return null;
+  return (
+    <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">
+      Bank already connected{bank.institution_name ? ` · ${bank.institution_name}` : ""} ✓
+    </span>
+  );
+}
+
 export default function RequestBankStatements({
   dealId,
   customerId = null,
@@ -148,7 +160,9 @@ export default function RequestBankStatements({
   } | null>(null);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const { item: bank } = useDealPlaidItem(dealId, customerId);
+  // NOTE: the bank-connection read lives in <BankConnectedChip>, which only
+  // mounts when the panel is open — this control sits on LIST ROWS (Application
+  // Chase), so a closed button must cost zero network calls.
 
   const dnd = live ? live.dnd : !!doNotContact;
   const dndReason = live ? live.reason : doNotContactReason ?? null;
@@ -375,11 +389,7 @@ export default function RequestBankStatements({
                 Last request: couldn't check
               </span>
             )}
-            {bank?.status === "active" && (
-              <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">
-                Bank already connected{bank.institution_name ? ` · ${bank.institution_name}` : ""} ✓
-              </span>
-            )}
+            <BankConnectedChip dealId={dealId} customerId={customerId} />
             <span
               className={`rounded-full px-2 py-0.5 ${
                 email

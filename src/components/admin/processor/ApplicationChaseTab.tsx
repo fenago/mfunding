@@ -86,6 +86,7 @@ import ChaseTracker from "@/components/admin/shared/ChaseTracker";
 import LeadActionsDrawer from "@/components/admin/shared/LeadActionsDrawer";
 import ApplicationSignatureBadge from "@/components/admin/ApplicationSignatureBadge";
 import MerchantLinks from "@/components/admin/MerchantLinksMenu";
+import RequestBankStatements from "@/components/admin/RequestBankStatements";
 import { signatureFromQueueRow, type SignatureState } from "@/lib/applicationSignature";
 import UnderwritingLauncher from "@/components/shared/UnderwritingLauncher";
 import useUnderwritingSummaries, { type UWVerdict } from "@/hooks/useUnderwritingSummaries";
@@ -916,10 +917,13 @@ function ChaseRowCard({
             one merchant sat unsigned for six days on the tab built to catch
             exactly that. The contact id isn't on the queue row (the RPC doesn't
             emit one), so the control resolves it from the customer id. */}
+        {/* hideUpload: the old upload-link-only "Bank statements" pill is
+            replaced by <RequestBankStatements> below (Plaid first) — one way. */}
         <MerchantLinks
           customerId={r.app_fields?.customer?.id ?? null}
           merchantEmail={r.app_fields?.customer?.email ?? null}
           compact
+          hideUpload
         />
         <button
           type="button"
@@ -973,6 +977,29 @@ function ChaseRowCard({
           <MoonIcon className="w-3 h-3" />
           {nurtureArmed ? "Confirm?" : "Nurture"}
         </button>
+      </div>
+
+      {/* Bank statements — the ONE request control (Plaid first: copyable text,
+          email, link, optional send). Own line so its panel opens full width
+          without breaking the pill strip. Costs nothing until clicked: the link
+          mint, DND re-read and last-requested read all happen on open. Signed /
+          Statements-in rows — where statements ARE the chase — get it first in
+          line, highlighted; other buckets still have it, quieter. */}
+      <div
+        className={`mt-1.5 ${
+          v.bucket === "signed" || v.bucket === "statements"
+            ? "rounded-md bg-sky-50/70 dark:bg-sky-950/30 px-2 py-1"
+            : ""
+        }`}
+      >
+        <RequestBankStatements
+          dealId={r.deal_id}
+          customerId={r.customer_id ?? r.app_fields?.customer?.id ?? null}
+          merchantFirstName={r.app_fields?.customer?.first_name ?? null}
+          merchantEmail={r.app_fields?.customer?.email ?? null}
+          businessName={r.app_fields?.customer?.business_name ?? r.merchant_name ?? null}
+          doNotContact={r.do_not_contact}
+        />
       </div>
 
       {actionsOpen && <LeadActionsDrawer dealId={r.deal_id} onDealChanged={onChanged} />}

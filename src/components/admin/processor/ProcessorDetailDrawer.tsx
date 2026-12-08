@@ -799,6 +799,8 @@ export default function ProcessorDetailDrawer({
                 // The drawer is pinned to the right edge, so a left-anchored
                 // panel would run off the screen.
                 align="right"
+                // Statements: the Request bank statements section below.
+                hideUpload
               />
             </div>
           )}

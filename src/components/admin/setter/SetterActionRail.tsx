@@ -87,6 +87,9 @@ export default function SetterActionRail({
         <MerchantLinksMenu
           merchantEmail={deal.customer?.email}
           ghlContactId={deal.ghl_contact_id}
+          // Statements are asked for by <RequestBankStatements> below (Plaid
+          // first) — the upload-link-only pill would be a second, older way.
+          hideUpload
         />
         <span className="ml-auto">
           <SetterDndButton deal={deal} onRefresh={onRefresh} />
