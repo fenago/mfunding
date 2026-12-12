@@ -1,10 +1,17 @@
 import supabase from "../supabase";
 import { mustWrite } from "@/supabase/writes";
 
-// Referral partner program — CPAs, bookkeepers, RE agents, equipment vendors.
-// $100 (default) gift card per funded referral.
+// Referral partner program — two paths: working-capital partners (MCA side) and
+// lending partners (term / LOC / equipment / SBA). The signup path is recorded as a
+// "[path: …]" prefix in notes (no schema column). reward_per_funded is legacy ($100 default).
 
-export type PartnerType = "cpa" | "bookkeeper" | "real_estate_agent" | "equipment_vendor" | "attorney" | "other";
+export type PartnerType =
+  | "merchant_services" | "trucking" | "insurance_agent" | "distributor_vendor" | "equipment_vendor" | "isobroker"
+  | "cpa" | "bookkeeper" | "business_broker" | "franchise_consultant" | "banker" | "real_estate_agent"
+  | "attorney" | "other";
+
+/** Which side of the partner program a type usually refers into (public form grouping only). */
+export type PartnerPath = "working_capital" | "lending" | "both";
 
 export interface ReferralPartner {
   id: string;
@@ -23,13 +30,21 @@ export interface ReferralPartner {
 
 export type ReferralPartnerInput = Omit<ReferralPartner, "id">;
 
-export const PARTNER_TYPES: { value: PartnerType; label: string }[] = [
-  { value: "cpa", label: "CPA / Accountant" },
-  { value: "bookkeeper", label: "Bookkeeper" },
-  { value: "real_estate_agent", label: "Real Estate Agent" },
-  { value: "equipment_vendor", label: "Equipment Vendor" },
-  { value: "attorney", label: "Attorney" },
-  { value: "other", label: "Other" },
+export const PARTNER_TYPES: { value: PartnerType; label: string; path: PartnerPath }[] = [
+  { value: "merchant_services", label: "Merchant services / card processing agent", path: "working_capital" },
+  { value: "trucking", label: "Trucking dispatcher / freight factoring", path: "working_capital" },
+  { value: "insurance_agent", label: "Insurance agent (commercial truck / business)", path: "working_capital" },
+  { value: "distributor_vendor", label: "Distributor / supplier", path: "working_capital" },
+  { value: "equipment_vendor", label: "Equipment seller / vendor", path: "working_capital" },
+  { value: "isobroker", label: "Broker / ISO", path: "working_capital" },
+  { value: "cpa", label: "CPA / Accountant", path: "lending" },
+  { value: "bookkeeper", label: "Bookkeeper", path: "lending" },
+  { value: "business_broker", label: "Business broker", path: "lending" },
+  { value: "franchise_consultant", label: "Franchise consultant / franchise sales", path: "lending" },
+  { value: "banker", label: "Bank / credit union loan officer", path: "lending" },
+  { value: "real_estate_agent", label: "Real estate agent (commercial)", path: "lending" },
+  { value: "attorney", label: "Attorney", path: "both" },
+  { value: "other", label: "Other", path: "both" },
 ];
 
 export async function listReferralPartners(): Promise<ReferralPartner[]> {
