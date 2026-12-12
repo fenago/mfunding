@@ -878,11 +878,15 @@ export const routes: RouteObject[] = [
                 path: "lead-tools",
                 element: <LeadToolsPage />,
               },
-              // Synergy — primary lead partner (admins + super_admin)
+              // Lead partners (admins + super_admin): Synergy (primary) at the index,
+              // Lead Tycoons at /admin/lead-partner/lead-tycoons — one reusable page.
               {
                 path: "lead-partner",
                 element: <AdminOnlyProtectedRoute />,
-                children: [{ index: true, element: <LeadPartnerPage /> }],
+                children: [
+                  { index: true, element: <LeadPartnerPage /> },
+                  { path: "lead-tycoons", element: <LeadPartnerPage /> }, // partner read from the URL
+                ],
               },
               // Business Model Canvas (super_admin only)
               {

@@ -106,7 +106,7 @@ const CLOSER_LENS_PATHS = new Set<string>([
   "/admin/renewals", // shown per closers.renewals_enabled (handled in canSee)
   // Visible through the lens but still role-gated below — so an ADMIN who also
   // has a closer row (e.g. Carlos) gets these, while pure closers never do.
-  "/admin/lead-partner", // Lead Partner (Synergy)
+  "/admin/lead-partner", // Lead Partners (Synergy + Lead Tycoons via the on-page switcher)
   "/admin/email", // Email (Instantly)
   // Funder network (roles: ADMIN) — admins manage the funder relationships even
   // when they also carry a closer row. Pure closers still never see these,
@@ -207,7 +207,9 @@ const navGroups: NavGroup[] = [
       // UCC Harvester — Guide — the sibling explainer (Source → Match → Build →
       // Skip-Trace → Activate). OPS reference material every staff role reads.
       { name: "UCC Harvester — Guide", path: "/admin/ucc-machine-guide", icon: CircleStackIcon, roles: OPS },
-      { name: "Lead Partner (Synergy)", path: "/admin/lead-partner", icon: BuildingOffice2Icon, roles: ADMIN },
+      // One entry for both partners — the page has a Synergy | Lead Tycoons switcher,
+      // and isActive() prefix-matches so /admin/lead-partner/lead-tycoons stays highlighted.
+      { name: "Lead Partners", path: "/admin/lead-partner", icon: BuildingOffice2Icon, roles: ADMIN },
       { name: "Email (Instantly)", path: "/admin/email", icon: EnvelopeIcon, roles: ADMIN },
       { name: "Cold Email Planner", path: "/admin/cold-email", icon: RocketLaunchIcon, roles: ADMIN },
       { name: "Lead Import", path: "/admin/lead-import", icon: ArrowUpTrayIcon, roles: ADMIN },

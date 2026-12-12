@@ -25,18 +25,31 @@ export const SYNERGY = {
   ],
 } as const;
 
-export type PricingMode = "volume" | "age" | "hourly";
-export type Tier = 1 | 2 | 3 | "service";
+// Shared lead-partner data model (Synergy + Lead Tycoons both use it).
+//   volume — per-unit price that drops at quantity breaks (Synergy)
+//   age    — per-unit price by lead age (Synergy)
+//   hourly — telemarketing hours → transfers (Synergy)
+//   pack   — fixed-price packs: N units for $X total (Lead Tycoons)
+//   flat   — a fixed price whose unit count is NOT published; catalog only, never in the calculator
+export type PricingMode = "volume" | "age" | "hourly" | "pack" | "flat";
+// Catalog grouping key. Synergy uses 1 | 2 | 3 | "service"; other partners use their own string keys.
+export type Tier = number | string;
 
 export interface VolumeBreak { min: number; price: number }
 export interface AgeBreak { label: string; price: number }
+export interface PackOption {
+  label: string;
+  qty: number;   // units in the pack
+  total: number; // pack price, USD
+  pace?: string; // delivery pace, e.g. "8–12 calls/day"
+}
 
 export interface LeadProduct {
   id: string;
   name: string;
   tier: Tier;
   badge: string;
-  unit: "lead" | "record" | "hour";
+  unit: "lead" | "record" | "hour" | "call" | "appointment";
   pricing: PricingMode;
   exclusivity: string;
   delivery: string;
@@ -45,7 +58,17 @@ export interface LeadProduct {
   volume?: VolumeBreak[]; // ascending min, descending price
   age?: AgeBreak[];
   hourly?: { rate: number; minHoursWeek: number; hoursPerTransfer: number };
+  packs?: PackOption[];
+  flat?: { total: number; note: string };
   returnPolicy?: string;
+  /** Buyer-side eligibility the partner requires before they will sell this product. */
+  eligibility?: { title: string; items: string[] };
+  /** Appointment products: default % of booked appointments that actually show (editable). */
+  defaultShowRate?: number;
+  /** Shown as a highlighted ribbon on the catalog card. */
+  highlight?: string;
+  /** Where the facts came from + when they were checked. */
+  source?: { url: string; verified: string };
   /** Default lead→funded rate assumption for the calculator (%). Editable by the user. */
   defaultFundRate: number;
   accent: string; // tailwind text color class for the card accent
