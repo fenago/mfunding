@@ -302,5 +302,33 @@
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+
+    <!-- Tawk.to live chat — every page (this is the SPA shell, so every route gets it).
+         Loaded once the visitor moves/scrolls, or 6s after load, so it never delays first paint.
+         Widget colours are set in the tawk.to dashboard (Administration → Chat Widget → Appearance). -->
+    <script type="text/javascript">
+      var Tawk_API = Tawk_API || {}, Tawk_LoadStart = new Date();
+      (function () {
+        var done = false;
+        // Only THAT a chat happened — never names, emails or what was said.
+        function say(name) { if (window.gtag) window.gtag("event", name); }
+        Tawk_API.onChatMaximized = function () { say("chat_open"); };
+        Tawk_API.onChatStarted = function () { say("chat_start"); };
+        function load() {
+          if (done) return;
+          done = true;
+          var s1 = document.createElement("script"), s0 = document.getElementsByTagName("script")[0];
+          s1.async = true;
+          s1.src = "https://embed.tawk.to/6b292d1c59c2bf43f1f603dc/1kacdge14";
+          s1.charset = "UTF-8";
+          s1.setAttribute("crossorigin", "*");
+          s0.parentNode.insertBefore(s1, s0);
+        }
+        ["pointermove", "pointerdown", "keydown", "scroll", "touchstart"].forEach(function (e) {
+          addEventListener(e, load, { once: true, passive: true });
+        });
+        addEventListener("load", function () { setTimeout(load, 6000); });
+      })();
+    </script>
   </body>
 </html>
