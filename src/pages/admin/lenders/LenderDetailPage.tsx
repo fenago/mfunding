@@ -1,4 +1,7 @@
 import { useState, useEffect } from "react";
+import OneWestPartnerResources from "@/components/admin/onewest/OneWestPartnerResources";
+import { isOneWestName } from "@/components/admin/onewest/oneWestPortalFacts";
+import { OwFold } from "@/components/admin/onewest/OneWestLinkCard";
 import { useParams, Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ArrowLeftIcon,
@@ -859,6 +862,16 @@ export default function LenderDetailPage() {
       {/* Tab Content */}
       {activeTab === "overview" && (
         <div className="space-y-6">
+          {/* 1 West only: what their partner portal gives us (links, QR codes,
+              tracking rules, status glossary). Folded by default. No paper
+              state, no credentials. */}
+          {isOneWestName(lender.company_name) && (
+            <div className="bg-white dark:bg-gray-800 rounded-xl">
+              <OwFold title="1 West partner resources" meta={<span className="text-xs text-gray-500 dark:text-gray-400">links · QR codes · tracking rules · status glossary</span>}>
+                <OneWestPartnerResources />
+              </OwFold>
+            </div>
+          )}
           {/* Company Info Section */}
           <div className="bg-white dark:bg-gray-800 rounded-xl p-6 border border-gray-200 dark:border-gray-700">
             <h3 className="font-semibold text-gray-900 dark:text-white mb-4 flex items-center gap-2">

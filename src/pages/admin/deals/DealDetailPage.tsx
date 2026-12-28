@@ -48,6 +48,7 @@ import DealAssistant from "../../../components/admin/DealAssistant";
 import { useActivityLog } from "../../../hooks/useActivityLog";
 import ApplicationSignatureBadge from "@/components/admin/ApplicationSignatureBadge";
 import useApplicationSignatures from "@/hooks/useApplicationSignatures";
+import OneWestDealLinks from "@/components/admin/onewest/OneWestDealLinks";
 
 // Required stip document types for a deal
 const REQUIRED_STIPS = [
@@ -899,6 +900,21 @@ export default function DealDetailPage() {
               Submit to Funder
             </button>
           </div>
+
+          {/* 1 West partner links for this merchant — tracked application link
+              (tracking_id = deal number) + its QR code. Folded by default.
+              Builds text only: it sends nothing and writes nothing. Not shown
+              on debt-relief (VCF) deals, which never go to 1 West. */}
+          {deal.deal_type !== "vcf" && (
+            <div className="bg-white dark:bg-gray-800 rounded-xl">
+              <OneWestDealLinks
+                dealNumber={deal.deal_number}
+                campaignCode={campaigns.find((c) => c.id === deal.campaign_id)?.code ?? null}
+                hasCampaign={Boolean(deal.campaign_id)}
+                merchantState={deal.customer?.address_state ?? null}
+              />
+            </div>
+          )}
 
           {/* Side-by-side offer comparison (only when offers exist) */}
           <OfferComparison submissions={submissions} onAccept={handleAcceptOffer} />

@@ -18,6 +18,7 @@
 // working from is the one the signed copy contradicts.
 // ─────────────────────────────────────────────────────────────────────────────
 import { Alert, type CheckItem, Checklist, Quote, Rows, Sec } from "./playbook";
+import OneWestPartnerResources from "@/components/admin/onewest/OneWestPartnerResources";
 
 const BANDS = [
   { tib: "3 months", cls: "t4", fico: "0", min: "$3,000", max: "$50,000", adb: "$500", prog: "2–4 mo" },
@@ -489,8 +490,17 @@ export function OneWestPlaybook() {
         />
       </Sec>
 
-      {/* ── 6. checklist ── */}
-      <Sec n={6} title="Submission checklist" sub="walk it top to bottom · ticks are saved in this browser only">
+      {/* ── 6. partner portal resources ──
+          Self-contained Tailwind (no fp- classes): the same panel mounts on the
+          1 West funder record, outside `.fcs`. */}
+      <Sec n={6} title="1 West partner resources" sub="the two links, QR codes, tracking rules and what their statuses mean">
+        <div className="fp-panel" style={{ padding: 16 }}>
+          <OneWestPartnerResources />
+        </div>
+      </Sec>
+
+      {/* ── 7. checklist ── */}
+      <Sec n={7} title="Submission checklist" sub="walk it top to bottom · ticks are saved in this browser only">
         <Checklist storageKey="mf.playbook.onewest.v1" items={CHECK} />
       </Sec>
 
