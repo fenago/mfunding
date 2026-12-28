@@ -44,7 +44,7 @@
 // debt-settlement program (a hard stop the catch-all itself excludes).
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { LINES, ONE_WEST_CATCH_ALL, type ProductLine, type FunderSlot } from "./lines.ts";
+import { LINES, ONE_WEST_CATCH_ALL, STATE_COVERAGE, type ProductLine, type FunderSlot } from "./lines.ts";
 import { BITTY_PROHIBITED } from "./bittyIndustries.ts";
 
 // ── OUR rules of thumb (owner-approved method, NOT funder rules) ─────────────
@@ -73,6 +73,19 @@ export const ASSET_MIN = 100_000;
 export const ASSET_MAX = 10_000_000;
 /** Statements whose latest month is older than this are stale for a submission. */
 export const RULE_STALE_STATEMENT_DAYS = 45;
+/**
+ * Credit-shape cautions (OURS, deterministic — never parsed from the model's prose).
+ * A term desk prices steady monthly deposits; these are the facts in a run that say
+ * the file is not that yet. Each is a CAUTION, not a gate: two known ones rank the
+ * credit lines behind an advance line that fits; they never fail a line.
+ *   · worst month under this share of the average month  → erratic revenue
+ *   · any NSF in the last three months
+ *   · fewer statement months read than a term file needs (UCS / GoKapital ask for 3–4)
+ *   · time in business not on file (half weight — an unknown, not a known fact)
+ */
+export const RULE_CREDIT_WORST_MONTH_SHARE = 0.5;
+export const RULE_CREDIT_MIN_MONTHS_READ = 3;
+export const RULE_CREDIT_CAUTION_LIMIT = 2;
 /** Underwriting sanity: an average daily balance this many times monthly revenue means the read is broken. */
 export const RULE_BROKEN_ADB_MULTIPLE = 20;
 export const RULE_BROKEN_MIN_ADB = 25_000;
@@ -143,6 +156,24 @@ export type FitInput = {
    *  never PASSES the gate — 1 West publishes no collateral list, so a named
    *  asset is still "confirm with 1 West". `false` fails the asset line. */
   hasAssetToPledge?: boolean | null;
+  /**
+   * UNDERWRITING IS THE CEILING. When the input comes from an underwriting run
+   * (revenueSource "verified"), no line may be sized above what that run supports:
+   *   · advance lines → `maxAffordableAdvance` (the run's as-is STRUCTURED figure —
+   *     its daily-debit capacity after the balance buffer; see verifiedMaxAdvance);
+   *   · credit lines  → `creditCeiling` (the run's BROAD ceiling,
+   *     metrics.max_affordable_advance: holdback-ceiling × revenue − existing debits
+   *     over a 120-business-day term). The structured figure prices a short daily /
+   *     weekly debit and is the wrong yardstick for a monthly-payment product, but a
+   *     credit line still may not be sized past the run's own broadest number — our
+   *     36-month annuity estimate alone (creditReach) knows nothing the run measured
+   *     beyond average revenue.
+   */
+  creditCeiling?: number | null;
+  /** Statement months the run read. */
+  monthsRead?: number | null;
+  /** Funders this same underwriting run ruled out (metrics.profile.excluded_note) — "one run, one answer". */
+  excludedByRun?: { lenderId: string | null; name: string | null; reason: string }[] | null;
 };
 
 export type GateStatus = "pass" | "fail" | "unknown";
@@ -155,6 +186,8 @@ export type Gate = {
   /** For an UNKNOWN: the question to ask the merchant (or the funder). */
   ask?: string;
   cite: Cite | null;
+  /** "state" = the state-coverage gate (lines.ts STATE_COVERAGE); "run" = this underwriting run ruled the funder out. */
+  kind?: "state" | "run";
 };
 
 export type Verdict = "fits" | "fits_if" | "no" | "stop";
@@ -189,6 +222,10 @@ export type LineFit = {
   payment: { low: number; high: number; basis: string } | null;
   costNote: string;
   rank: number;
+  /** Credit lines only: the run's facts that say this is not a term-shaped file yet (cautions, not fails). */
+  cautions: string[];
+  /** True when the cautions pushed this credit line behind the advance lines. */
+  demoted: boolean;
 };
 
 export type HardStop = { title: string; body: string; scope: "advance" | "all" };
@@ -224,6 +261,12 @@ export type FitResult = {
   /** Set when NO line fits: send the file to 1 West as a Lead. Null otherwise,
    *  and null when a debt-settlement hard stop forbids any send. */
   catchAll: CatchAll | null;
+  /** What the underwriting run supports, per kind of money (null on a stated call — nothing to cap against). */
+  ceilings: { advance: number | null; credit: number | null };
+  /** Deterministic credit-shape cautions from the run's own metrics. */
+  creditCautions: string[];
+  /** False when the cautions add up to "not a term-shaped file yet" — credit lines then rank behind advances that fit. */
+  creditShaped: boolean;
 };
 
 // ── Citation: resolve a gate's source text from lines.ts ─────────────────────
@@ -314,6 +357,8 @@ type Ctx = {
   tib: number | null;
   state: string | null;
   ask: number | null;
+  /** The amount a line has to carry: the ask, capped at what the run supports for that kind of money. */
+  target: { advance: number | null; credit: number | null };
 };
 
 function gateMin(label: string, value: number | null, min: number, unit: string, c: Cite, askQ: string): Gate {
@@ -343,12 +388,71 @@ function gateNoFico(lineId: LineId, slot: "primary" | "secondary", key: string):
   return { label: "No credit floor", status: "pass", detail: "no minimum published", cite: cite(lineId, slot, key) };
 }
 
-function gateStates(ctx: Ctx, excluded: string[], c: Cite): Gate {
-  const label = `Not in ${excluded.join("/")}`;
-  if (!ctx.state) return { label, status: "unknown", detail: `excludes ${excluded.join(", ")}`, ask: "Which state is the business in?", cite: c };
-  return excluded.includes(ctx.state)
-    ? { label, status: "fail", detail: `${ctx.state} is excluded`, cite: c }
-    : { label, status: "pass", detail: `${ctx.state} ok`, cite: c };
+/**
+ * The state gate — ONE mechanism for every funder slot, driven by the
+ * STATE_COVERAGE table in lines.ts (data, not code):
+ *   all       → PASS        excludes / only → PASS or FAIL on a known state
+ *   no row    → UNKNOWN "Confirm <funder> funds <state>" — coverage we never
+ *               recorded is a question for the funder, never a fail and never a pass.
+ */
+function gateStateCoverage(ctx: Ctx, line: ProductLine, slot: SlotKey, product: string | undefined): Gate {
+  const lineId = line.id as LineId;
+  const f = slotOf(line, slot);
+  const name = f?.shortName ?? f?.name ?? lineId;
+  const row =
+    STATE_COVERAGE.find((c) => c.line === lineId && c.slot === slot && !!c.product && c.product === product) ??
+    STATE_COVERAGE.find((c) => c.line === lineId && c.slot === slot && !c.product);
+  const st = ctx.state;
+  if (!row) {
+    const where = st ?? "the merchant's state";
+    const gap = f?.box.find((b) => /states/i.test(b.k) && b.missing);
+    return {
+      kind: "state",
+      label: `${name} funds ${where}`,
+      status: "unknown",
+      detail: `${name}'s state coverage is not on file`,
+      ask: `Confirm ${name} funds ${where}`,
+      cite: gap ? cite(lineId, slot, gap.k) : null,
+    };
+  }
+  const c = cite(lineId, slot, row.citeKey);
+  const fresh = row.verifiedNote ? ` (${row.verifiedNote})` : "";
+  if (row.rule.kind === "all")
+    return { kind: "state", label: "Funds every state", status: "pass", detail: st ? `${st} ok — no restricted states` : "no restricted states", cite: c };
+  if (row.rule.kind === "excludes") {
+    const ex = [...row.rule.states, ...(row.rule.ours ?? [])];
+    const label = `Not in ${ex.join("/")}`;
+    if (!st) return { kind: "state", label, status: "unknown", detail: `excludes ${ex.join(", ")}`, ask: "Which state is the business in?", cite: c };
+    if ((row.rule.ours ?? []).includes(st))
+      return { kind: "state", label, status: "fail", detail: `${st} is held back by us, not by ${name}${fresh}`, cite: c };
+    return ex.includes(st)
+      ? { kind: "state", label, status: "fail", detail: `${st} is excluded`, cite: c }
+      : { kind: "state", label, status: "pass", detail: `${st} ok`, cite: c };
+  }
+  const only = row.rule.states;
+  const what = `${name}${row.product ? ` ${row.product.toLowerCase()}` : ""}`;
+  const label = `In one of the ${only.length} states for the ${what}`;
+  if (!st) return { kind: "state", label, status: "unknown", detail: `offered in ${only.length} states only`, ask: "Which state is the business in?", cite: c };
+  return only.includes(st)
+    ? { kind: "state", label, status: "pass", detail: `${st} is on the list${fresh}`, cite: c }
+    : { kind: "state", label, status: "fail", detail: `${st} is not one of the ${only.length} states${fresh}`, cite: c };
+}
+
+const normName = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+/** "One run, one answer": a funder the SAME underwriting run ruled out is a known fail here too — in the run's words, attributed. */
+function gateExcludedByRun(ctx: Ctx, f: FunderSlot): Gate | null {
+  const list = ctx.i.excludedByRun ?? [];
+  if (!list.length) return null;
+  const names = [f.shortName, f.name].filter((x): x is string => !!x).map(normName);
+  const hit = list.find((e) => (e.lenderId && e.lenderId === f.lenderId) || (e.name && names.includes(normName(e.name))));
+  if (!hit) return null;
+  return {
+    kind: "run",
+    label: "Not ruled out by this run's funder match",
+    status: "fail",
+    detail: `this run's funder match ruled them out: “${hit.reason}”`,
+    cite: null,
+  };
 }
 
 /** A box row lines.ts records as "not recorded" — UNKNOWN, and only raised when it matters. */
@@ -358,8 +462,9 @@ function gateNotRecorded(label: string, why: string, c: Cite, askQ: string): Gat
 
 function gateAmount(ctx: Ctx, reach: Range | null, fmin: number, fmax: number, c: Cite, noun: string): Gate {
   const label = `Size ${money(fmin)}–${money(fmax)}`;
+  if (reach && reach.high <= 0) return { label, status: "fail", detail: `the underwriting supports no new ${noun || "amount"}`.trim(), cite: c };
   if (reach && reach.high < fmin)
-    return { label, status: "fail", detail: `merchant supports ~${money(reach.high)}, below the ${money(fmin)} minimum ${noun}`, cite: c };
+    return { label, status: "fail", detail: `merchant supports ~${money(reach.high)}, below the ${money(fmin)} minimum ${noun}`.trim(), cite: c };
   if (ctx.ask !== null && ctx.ask < fmin)
     return { label, status: "fail", detail: `ask ${money(ctx.ask)} is under the ${money(fmin)} minimum`, cite: c };
   if (ctx.ask === null && !reach) return { label, status: "unknown", detail: "ask unknown", ask: "How much do you need?", cite: c };
@@ -449,20 +554,29 @@ const clip = (r: Range | null, fmin: number, fmax: number): Range | null =>
 // ── Funder evaluations, per line ─────────────────────────────────────────────
 type Built = { funders: FunderFit[]; product: string; reach: Range | null; extraReasons?: string[] };
 
-function funder(line: ProductLine, slot: SlotKey, gates: Gate[], reach: Range | null): FunderFit {
+/**
+ * Assemble one funder slot. Every slot gets the same two closing gates, so no
+ * builder can forget them: the STATE gate (lines.ts STATE_COVERAGE) and — on an
+ * underwriting run — the "this run ruled them out" cross-check.
+ */
+function funder(ctx: Ctx, line: ProductLine, slot: SlotKey, gates: Gate[], reach: Range | null, product?: string): FunderFit {
   const f = slotOf(line, slot)!;
+  const all = [...gates];
+  if (!all.some((g) => g.kind === "state")) all.push(gateStateCoverage(ctx, line, slot, product));
+  const ex = gateExcludedByRun(ctx, f);
+  if (ex) all.push(ex);
   return {
     name: f.shortName ?? f.name,
     role: slot === "last" ? "Last resort" : f.role,
     lenderId: f.lenderId,
-    verdict: verdictOf(gates),
-    gates,
+    verdict: verdictOf(all),
+    gates: all,
     reach,
   };
 }
 
 /** 1 West's door band. Last resort on the advance lines; PRIMARY on Term & LOC (owner's ruling 2026-12-06). */
-function oneWest(ctx: Ctx, line: ProductLine, lineId: LineId, reach: Range | null, slot: SlotKey = "last"): FunderFit {
+function oneWest(ctx: Ctx, line: ProductLine, lineId: LineId, reach: Range | null, slot: SlotKey = "last", product?: string): FunderFit {
   const g: Gate[] = [
     gateMin("6+ months trading", ctx.tib, 6, " mo", cite(lineId, slot, "Time in business"), "How long have you been in business?"),
     gateCredit(ctx, 550, cite(lineId, slot, "Credit")),
@@ -478,7 +592,7 @@ function oneWest(ctx: Ctx, line: ProductLine, lineId: LineId, reach: Range | nul
   g.push(revG);
   const r = clip(reach, 5_000, 1_000_000);
   g.push(gateAmount(ctx, r, 5_000, 1_000_000, cite(lineId, slot, "Funding"), ""));
-  return funder(line, slot, g, r);
+  return funder(ctx, line, slot, g, r, product);
 }
 
 function buildMicro(ctx: Ctx, line: ProductLine, adv: Range | null): Built {
@@ -503,11 +617,11 @@ function buildMicro(ctx: Ctx, line: ProductLine, adv: Range | null): Built {
     gateCredit(ctx, 500, cite("micro", "secondary", "Credit")),
     gateMin("$10K+/mo revenue", ctx.rev, 10_000, "$", cite("micro", "secondary", "Revenue"), "What are your monthly deposits?"),
     gateMax("5 or fewer positions", n(ctx.i.existingPositions), 5, "", cite("micro", "secondary", "Max positions"), "How many advances do you have open?"),
-    gateStates(ctx, ["TX", "ND"], cite("micro", "secondary", "Excluded states")),
+    gateStateCoverage(ctx, line, "secondary", "Small advance"),
   ];
   const tReach = clip(adv, 2_000, 200_000);
   ta.push(gateAmount(ctx, tReach, 2_000, 200_000, cite("micro", "secondary", "Funding"), ""));
-  return { product: "Small advance", reach: adv, funders: [funder(line, "primary", bitty, bReach), funder(line, "secondary", ta, tReach)] };
+  return { product: "Small advance", reach: adv, funders: [funder(ctx, line, "primary", bitty, bReach, "Small advance"), funder(ctx, line, "secondary", ta, tReach, "Small advance")] };
 }
 
 function buildWc(ctx: Ctx, line: ProductLine, adv: Range | null): Built {
@@ -531,7 +645,7 @@ function buildWc(ctx: Ctx, line: ProductLine, adv: Range | null): Built {
   ];
   const gReach = clip(adv, 10_000, 2_000_000);
   gn.push(gateAmount(ctx, gReach, 10_000, 2_000_000, cite("wc", "secondary", "Funding"), ""));
-  return { product: "Working-capital advance", reach: adv, funders: [funder(line, "primary", rel, rReach), funder(line, "secondary", gn, gReach), oneWest(ctx, line, "wc", adv)] };
+  return { product: "Working-capital advance", reach: adv, funders: [funder(ctx, line, "primary", rel, rReach), funder(ctx, line, "secondary", gn, gReach), oneWest(ctx, line, "wc", adv)] };
 }
 
 function buildBridge(ctx: Ctx, line: ProductLine, adv: Range | null): Built {
@@ -539,8 +653,8 @@ function buildBridge(ctx: Ctx, line: ProductLine, adv: Range | null): Built {
     gateMin("8+ months trading", ctx.tib, 8, " mo", cite("bridge", "primary", "Time in business"), "How long have you been in business?"),
     gateMin("$5.1K+/mo revenue", ctx.rev, 5_100, "$", cite("bridge", "primary", "Revenue"), "What are your monthly deposits?"),
     gateCredit(ctx, 500, cite("bridge", "primary", "Credit")),
-    // CA: not a Lendini exclusion as such — our DFPI licence is unconfirmed (line warning). Treated as excluded until it is.
-    gateStates(ctx, ["TX", "ND", "CA"], cite("bridge", "primary", "Excluded states")),
+    // TX/ND are Lendini's; CA is ours — our DFPI licence is unconfirmed (line warning). The list lives in lines.ts STATE_COVERAGE.
+    gateStateCoverage(ctx, line, "primary", "Bridge advance"),
     gateMax("≤20 negative days (3 mo)", n(ctx.i.negDaysLast3), 20, "", cite("bridge", "primary", "Negative days"), "How many days negative in the last 3 months?"),
     gateMax("1st–4th position only", n(ctx.i.existingPositions), 3, " open", cite("bridge", "primary", "Max positions"), "How many advances do you have open?"),
   ];
@@ -561,7 +675,7 @@ function buildBridge(ctx: Ctx, line: ProductLine, adv: Range | null): Built {
   if ((n(ctx.i.nsfLast3) ?? 0) > 0) lcf.push(gateNotRecorded("NSF tolerance", "the statements show NSFs", cite("bridge", "secondary", "NSF / negative days"), "Ask LCF their NSF tolerance"));
   const cReach = clip(adv, 25_000, 300_000);
   lcf.push(gateAmount(ctx, cReach, 25_000, 300_000, cite("bridge", "secondary", "Funding"), ""));
-  return { product: "Bridge advance", reach: adv, funders: [funder(line, "primary", len, lReach), funder(line, "secondary", lcf, cReach), oneWest(ctx, line, "bridge", adv)] };
+  return { product: "Bridge advance", reach: adv, funders: [funder(ctx, line, "primary", len, lReach), funder(ctx, line, "secondary", lcf, cReach), oneWest(ctx, line, "bridge", adv)] };
 }
 
 // Term & LOC order (owner's ruling 2026-12-06): 1 West PRIMARY so a file can
@@ -576,7 +690,7 @@ function buildTerm(ctx: Ctx, line: ProductLine, cred: Range | null): Built {
     // Equipment is secured by the asset — size off affordability, up to $10M.
     const r = clip(cred, 0, 10_000_000);
     g.push(gateAmount(ctx, r, 0, 10_000_000, cite("term", "secondary", "Also"), ""));
-    return { product: "Equipment financing", reach: cred, funders: [oneWest(ctx, line, "term", cred, "primary"), funder(line, "secondary", g, r)] };
+    return { product: "Equipment financing", reach: cred, funders: [oneWest(ctx, line, "term", cred, "primary", "Equipment financing"), funder(ctx, line, "secondary", g, r, "Equipment financing")] };
   }
   const loc = use === "inventory";
   const ucs: Gate[] = [
@@ -604,10 +718,13 @@ function buildTerm(ctx: Ctx, line: ProductLine, cred: Range | null): Built {
   const gMin = loc ? 5_000 : 10_000;
   const gReach = clip(cred, gMin, 350_000);
   gk.push(gateAmount(ctx, gReach, gMin, 350_000, cite("term", "secondary2", loc ? "Line of credit — CONTESTED" : "Term loan — CONTESTED"), ""));
+  // GoKapital's state list is per PRODUCT (their term loan is offered in 30 states;
+  // their line-of-credit coverage is not on file) — so the product goes to the gate.
+  const product = loc ? "Line of credit" : "Term loan";
   return {
-    product: loc ? "Line of credit" : "Term loan",
+    product,
     reach: cred,
-    funders: [oneWest(ctx, line, "term", cred, "primary"), funder(line, "secondary", ucs, uReach), funder(line, "secondary2", gk, gReach)],
+    funders: [oneWest(ctx, line, "term", cred, "primary", product), funder(ctx, line, "secondary", ucs, uReach, product), funder(ctx, line, "secondary2", gk, gReach, product)],
   };
 }
 
@@ -635,7 +752,7 @@ function buildAsset(ctx: Ctx, line: ProductLine): Built {
         ? { label: "Asset to pledge", status: "unknown", detail: "asset named — 1 West publishes no collateral list; confirm with 1 West before promising", ask: "Confirm with 1 West that this asset qualifies", cite: collateral }
         : { label: "Asset to pledge", status: "unknown", detail: "collateral types not published", ask: "Is there a business asset you could pledge to secure the loan?", cite: collateral },
   );
-  return { product: "Asset-backed loan", reach: null, funders: [funder(line, "primary", g, null)] };
+  return { product: "Asset-backed loan", reach: null, funders: [funder(ctx, line, "primary", g, null, "Asset-backed loan")] };
 }
 
 function buildGig(ctx: Ctx, line: ProductLine, adv: Range | null): Built {
@@ -648,7 +765,7 @@ function buildGig(ctx: Ctx, line: ProductLine, adv: Range | null): Built {
         : { label: "Self-employed / 1099", status: "unknown", detail: "this line is for 1099 / sole props", ask: "Are you a sole proprietor or paid on a 1099?", cite: cite("gig", "primary", "Who does NOT qualify") },
     gateMin("3+ months income", ctx.tib, 3, " mo", cite("gig", "primary", "Time in business"), "How long have you been earning this way?"),
     gateMin("$2.5K+/mo income", ctx.rev, 2_500, "$", cite("gig", "primary", "Revenue"), "What do you bring in a month?"),
-    gateStates(ctx, ["NY", "CA", "OR"], cite("gig", "primary", "Excluded states")),
+    gateStateCoverage(ctx, line, "primary", "Gig advance"),
   ];
   // The same box row: "$3,000+ sitting in the account". Only tested when we HAVE a
   // balance (verified statements) — the average daily balance is the closest
@@ -656,15 +773,29 @@ function buildGig(ctx: Ctx, line: ProductLine, adv: Range | null): Built {
   const gigAdb = n(ctx.i.avgDailyBalance);
   if (gigAdb !== null) g.push(gateMin("$3K+ in the account", gigAdb, 3_000, "$", cite("gig", "primary", "Revenue"), ""));
   const r = clip(adv, 0, 15_000);
-  const askOver = ctx.ask !== null && ctx.ask > 15_000;
+  // Tested against the amount this line would actually have to carry: when the
+  // underwriting supports less than the ask, the counter — not the ask — is what
+  // has to fit under $15K. With no run behind it, that IS the ask.
+  const need = ctx.target.advance;
+  const askOver = need !== null && need > 15_000;
+  const noRoom = !!r && r.high <= 0;
+  const countered = ctx.ask !== null && need !== null && need < ctx.ask;
   g.push({
     label: "Up to $15K",
-    status: askOver ? "fail" : ctx.ask === null ? "unknown" : "pass",
-    detail: askOver ? `ask ${money(ctx.ask!)} is over $15K` : ctx.ask === null ? "max $15K new" : "in range",
-    ask: ctx.ask === null ? "How much do you need?" : undefined,
+    status: noRoom || askOver ? "fail" : need === null ? "unknown" : "pass",
+    detail: noRoom
+      ? "the underwriting supports no new advance"
+      : askOver
+        ? `${countered ? "the supported" : "ask"} ${money(need!)} is over $15K`
+        : need === null
+          ? "max $15K new"
+          : countered
+            ? `ask ${money(ctx.ask!)}, but the underwriting supports ${money(need)} — in range as a counter`
+            : "in range",
+    ask: need === null && !noRoom ? "How much do you need?" : undefined,
     cite: cite("gig", "primary", "Funding"),
   });
-  return { product: "Gig advance", reach: r, funders: [funder(line, "primary", g, r)] };
+  return { product: "Gig advance", reach: r, funders: [funder(ctx, line, "primary", g, r, "Gig advance")] };
 }
 
 function buildRelief(ctx: Ctx, line: ProductLine): Built {
@@ -700,9 +831,9 @@ function buildRelief(ctx: Ctx, line: ProductLine): Built {
   ];
   const reasons: string[] = [];
   if (!wantsConsol && !crushing && (owed === null || owed < 50_000)) reasons.push("no debt to restructure");
-  const bankFit = funder(line, "secondary", bank, null);
+  const bankFit = funder(ctx, line, "secondary", bank, null, "Bank refinance");
   bankFit.role = "Primary";
-  const restructFit = funder(line, "primary", restruct, null);
+  const restructFit = funder(ctx, line, "primary", restruct, null, "Restructuring");
   restructFit.role = "Secondary";
   // Order per VCF's triage: bank refinance first if current, restructuring otherwise.
   const funders = ctx.i.behindOnPayments === true ? [restructFit, bankFit] : [bankFit, restructFit];
@@ -747,8 +878,13 @@ function assemble(id: LineId, b: Built, ctx: Ctx, stops: HardStop[]): LineFit {
   // The line's reach is the LEAD funder's — the one the file goes to first. A
   // union across funders would mix one funder's floor with another's cap.
   const reach = fitting.length ? lead.reach ?? b.reach : b.reach;
+  // "Covers" is judged against the amount this line has to carry — the ask, capped
+  // at what the underwriting run supports for this kind of money. A line that can
+  // place the whole SUPPORTED amount covers; the ask above the ceiling is a counter
+  // for every line equally, so it must not decide which line leads.
+  const need = line.vocab === "credit" ? ctx.target.credit : line.vocab === "advance" ? ctx.target.advance : ctx.ask;
   const coversAsk: LineFit["coversAsk"] =
-    id === "relief" ? "unknown" : ctx.ask === null || !reach ? "unknown" : reach.high >= ctx.ask ? "yes" : reach.high > 0 ? "partial" : "no";
+    id === "relief" ? "unknown" : need === null || !reach ? "unknown" : reach.high + 0.5 >= need ? "yes" : reach.high > 0 ? "partial" : "no";
 
   // Payment estimate at the amount we'd actually place.
   let payment: LineFit["payment"] = null;
@@ -788,7 +924,26 @@ function assemble(id: LineId, b: Built, ctx: Ctx, stops: HardStop[]): LineFit {
     payment,
     costNote: COST_NOTE[id],
     rank: 0,
+    cautions: [],
+    demoted: false,
   };
+}
+
+/** Deterministic credit-shape cautions from numbers the run already has. Weights: a known fact 1, an unknown ½. */
+function creditCautionsOf(i: FitInput, rev: number | null): { text: string; weight: number }[] {
+  const out: { text: string; weight: number }[] = [];
+  const worst = n(i.worstMonthRevenue);
+  if (worst !== null && rev !== null && rev > 0 && worst < RULE_CREDIT_WORST_MONTH_SHARE * rev)
+    out.push({ text: `the worst month (${money(worst)}) is ${Math.round((worst / rev) * 100)}% of the ${money(rev)} average — a term desk wants steady months`, weight: 1 });
+  const nsf = n(i.nsfLast3);
+  if (nsf !== null && nsf >= 1) out.push({ text: `${nsf} NSF${nsf === 1 ? "" : "s"} in the last 3 months`, weight: 1 });
+  const mr = n(i.monthsRead);
+  if (mr !== null && mr < RULE_CREDIT_MIN_MONTHS_READ)
+    out.push({ text: `only ${mr} statement month${mr === 1 ? "" : "s"} read — a term file needs ${RULE_CREDIT_MIN_MONTHS_READ}–4`, weight: 1 });
+  if (n(i.monthsInBusiness) === null) out.push({ text: "time in business is not on file", weight: 0.5 });
+  // The advance lines are hard-stopped on this; a credit line is not, but it is no clean term file either.
+  if (i.inDebtSettlement) out.push({ text: "debt-settlement payments are in the statements", weight: 2 });
+  return out;
 }
 
 function preference(l: LineFit, ctx: Ctx, needsRelief: boolean): number {
@@ -817,7 +972,14 @@ export function evaluateProductFit(input: FitInput): FitResult {
     tib: n(input.monthsInBusiness),
     state: normState(input.state),
     ask: n(input.ask) && n(input.ask)! > 0 ? n(input.ask) : null,
+    target: { advance: null, credit: null },
   };
+  // ── Underwriting is the ceiling (verified runs only; see FitInput.creditCeiling) ──
+  const verified = input.revenueSource === "verified";
+  const advCeil = verified && n(input.maxAffordableAdvance) !== null ? Math.max(0, n(input.maxAffordableAdvance)!) : null;
+  const credCeil = verified && n(input.creditCeiling) !== null ? Math.max(0, n(input.creditCeiling)!) : null;
+  const capAsk = (ceil: number | null) => (ctx.ask === null ? null : ceil === null ? ctx.ask : Math.min(ctx.ask, ceil));
+  ctx.target = { advance: capAsk(advCeil), credit: capAsk(credCeil) };
 
   // Hard stops — shown loudly, and they override any advance verdict.
   const stops: HardStop[] = [];
@@ -831,7 +993,12 @@ export function evaluateProductFit(input: FitInput): FitResult {
     stops.push({ title: `Revenue ${money(ctx.rev)}/mo is below every funder's floor`, body: "The lowest floor on the shelf is Giggle at $2,500/mo (self-employed only); the lowest business floor is Reliant at $4,000/mo.", scope: "all" });
 
   const adv = advanceReach(input);
-  const cred = creditReach(input);
+  // Credit is sized by our 36-month annuity estimate, then CAPPED at the run's
+  // ceiling. Every funder's minimum-amount gate downstream is tested against the
+  // capped figure (clip → gateAmount), so a $10K-minimum loan cannot "fit" a file
+  // the run supports at $6K.
+  const credRaw = creditReach(input);
+  const cred = credRaw && credCeil !== null ? { low: Math.min(credRaw.low, credCeil), high: Math.min(credRaw.high, credCeil) } : credRaw;
   const byId = (id: LineId) => LINES.find((l) => l.id === id)!;
   const owed = n(input.owedOnAdvances);
   const dsp = n(input.debtServicePct);
@@ -856,15 +1023,36 @@ export function evaluateProductFit(input: FitInput): FitResult {
   // line that can only place half the money must NOT outrank a credit line
   // whose only open items are questions the setter can ask on the call
   // (the unknowns surface as "ask the merchant"). Certainty is a tiebreak.
+  //
+  // Hardening 2026-12-27 (the GoKapital-in-Texas run):
+  //  · "covers" is now judged against the SUPPORTED amount (see assemble), so a
+  //    credit line no longer wins just because our annuity estimate is bigger
+  //    than the run's ceiling;
+  //  · a file that is plainly not credit-shaped (two known cautions) puts the
+  //    credit lines BEHIND every advance line that fits — they stay recommendable
+  //    when no advance fits, with the cautions on the confirm list;
+  //  · with cost equal, the line whose lead funder has FEWER unverified gates wins.
   const viableV = (l: LineFit) => (l.verdict === "fits" || l.verdict === "fits_if" ? 0 : 1);
+  const cautions = creditCautionsOf(input, ctx.rev);
+  const creditShaped = cautions.reduce((a, c) => a + c.weight, 0) < RULE_CREDIT_CAUTION_LIMIT;
+  for (const l of lines) {
+    if (l.vocab !== "credit") continue;
+    l.cautions = cautions.map((c) => c.text);
+    l.demoted = !creditShaped && viableV(l) === 0 && lines.some((x) => x.vocab === "advance" && viableV(x) === 0);
+  }
+  const unverified = (l: LineFit) => (l.funders.find((f) => f.verdict !== "no")?.gates ?? []).filter((g) => g.status === "unknown").length;
   const ranked = [...lines].sort((a, b) => {
     const g = viableV(a) - viableV(b);
     if (g) return g;
     if (viableV(a) === 1) return VERDICT_RANK[a.verdict] - VERDICT_RANK[b.verdict];
+    const d = Number(a.demoted) - Number(b.demoted);
+    if (d) return d;
     const c = COVER_RANK[a.coversAsk] - COVER_RANK[b.coversAsk];
     if (c) return c;
     const pr = preference(a, ctx, needsRelief) - preference(b, ctx, needsRelief);
     if (pr) return pr;
+    const u = unverified(a) - unverified(b);
+    if (u) return u;
     return VERDICT_RANK[a.verdict] - VERDICT_RANK[b.verdict];
   });
   ranked.forEach((l, idx) => (l.rank = idx + 1));
@@ -896,6 +1084,9 @@ export function evaluateProductFit(input: FitInput): FitResult {
     sayToMerchant: sayTo(best, ctx, reality, stops, catchAll),
     askTheMerchant,
     catchAll,
+    ceilings: { advance: advCeil, credit: credCeil },
+    creditCautions: cautions.map((c) => c.text),
+    creditShaped,
   };
 }
 
@@ -1019,6 +1210,17 @@ type PerMonth = { month?: string; negative_days?: number; nsf_count?: number; tr
 
 /** Build FitInput fields from verified metrics. Stated values fill only what metrics lack. */
 export function inputFromMetrics(m: Record<string, unknown>): Partial<FitInput> & { latestStatementMonth: string | null; debtSettlement: boolean; collectionNote: string | null } {
+  const profile = (m.profile ?? null) as { merchant_state?: unknown; excluded_note?: unknown } | null;
+  // The run's own funder exclusions. A "deprioritized" entry is recorded by the
+  // matcher as "not an exclusion (they can still be called)" — so it is not one here.
+  const excludedByRun = (Array.isArray(profile?.excluded_note) ? (profile!.excluded_note as Record<string, unknown>[]) : [])
+    .filter((e) => e && typeof e === "object" && e.deprioritized !== true)
+    .map((e) => ({
+      lenderId: typeof e.lender_id === "string" ? e.lender_id : null,
+      name: typeof e.company_name === "string" ? e.company_name : null,
+      reason: typeof e.reason === "string" && e.reason ? e.reason : "no reason recorded",
+    }));
+  const runState = typeof profile?.merchant_state === "string" && profile.merchant_state.trim() ? profile.merchant_state.trim() : null;
   const per = (Array.isArray(m.per_month) ? m.per_month : []) as PerMonth[];
   const last3 = per.slice(-3);
   const sum = (k: keyof PerMonth) => (last3.length ? last3.reduce((a, p) => a + (n(p[k]) ?? 0), 0) : null);
@@ -1037,6 +1239,12 @@ export function inputFromMetrics(m: Record<string, unknown>): Partial<FitInput> 
     owedOnAdvances: n(m.est_outstanding_mid),
     debtServicePct: n(m.debt_service_pct),
     maxAffordableAdvance: verifiedMaxAdvance(m),
+    // The run's BROAD ceiling — what a credit line is capped at (see FitInput.creditCeiling).
+    creditCeiling: n(m.max_affordable_advance) === null ? null : Math.max(0, n(m.max_affordable_advance)!),
+    monthsRead: n(m.months_covered) ?? (per.length ? per.length : null),
+    excludedByRun: excludedByRun.length ? excludedByRun : null,
+    // The state the RUN judged the file on (it may have been read off the statements).
+    ...(runState ? { state: runState } : {}),
     inDebtSettlement: settlement,
     latestStatementMonth: typeof m.latest_statement_month === "string" ? m.latest_statement_month : null,
     debtSettlement: settlement,

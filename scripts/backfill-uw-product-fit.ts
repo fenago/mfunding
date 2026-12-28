@@ -32,13 +32,17 @@ const KEYS = [
   "worst_month_revenue", "est_open_positions", "est_outstanding_low", "est_outstanding_mid", "est_outstanding_high", "debt_service_pct",
   "max_affordable_advance", "scenarios", "affordability", "conservative_max_affordable_advance", "collection_activity",
   "latest_statement_month", "latest_month_is_partial", "questionable_revenue_by_payer", "document_ledger", "active_positions",
+  // uwFit/v2 reads these too. Without them a backfill would recompute with no credit-shape
+  // read (months_covered) and no cross-check against the run's own funder exclusions (profile).
+  "months_covered",
 ];
 const rows = await sql(`
   select u.id, d.deal_number, d.amount_requested, d.use_of_funds,
          c.monthly_revenue, c.annual_revenue, c.time_in_business, c.credit_score_range, c.industry,
          coalesce(u.metrics->'profile'->>'merchant_state', c.address_state) as state,
          (select count(*) from customer_documents cd where cd.customer_id = d.customer_id and cd.document_type = 'other' and cd.status is distinct from 'rejected') as other_docs,
-         (select jsonb_object_agg(k, u.metrics->k) from unnest(array[${KEYS.map((k) => `'${k}'`).join(",")}]) k) as metrics,
+         (select jsonb_object_agg(k, u.metrics->k) from unnest(array[${KEYS.map((k) => `'${k}'`).join(",")}]) k)
+           || jsonb_build_object('profile', jsonb_build_object('merchant_state', u.metrics->'profile'->'merchant_state', 'excluded_note', u.metrics->'profile'->'excluded_note')) as metrics,
          u.product_fit is not null as has_fit
   from deals d
   join customers c on c.id = d.customer_id

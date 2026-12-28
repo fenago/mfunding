@@ -52,7 +52,11 @@ import {
 } from "@/lib/productFit";
 import { LINES } from "@/components/admin/products/lines";
 
-export const UW_FIT_ENGINE = "uwFit/v1";
+// v2 (2026-12-27, hardening after the GoKapital-in-Texas run): the underwriting run
+// is the ceiling on every line's amount; a funder the same run ruled out cannot be
+// picked; state coverage is gated for every funder slot; an unverified pick is
+// worded "Best path … — confirm … first"; the recommendation shows its work.
+export const UW_FIT_ENGINE = "uwFit/v2";
 
 /** The owner's table order: the advance lines first, credit last. */
 export const UW_FIT_ORDER: LineId[] = ["wc", "micro", "bridge", "gig", "relief", "term", "asset"];
@@ -84,6 +88,23 @@ export type UwFitRecommendation = {
   amount: number | null;
   headline: string;
   detail: string;
+  // ── v2: the work behind the pick. All optional so a saved v1 snapshot still renders. ──
+  /** The product on the line ("Term loan", "Line of credit", "Small advance"). */
+  product?: string | null;
+  /** "Confirm before submitting" — one plain item per unverified requirement of the picked funder. */
+  confirm?: string[];
+  /** Requirements the picked funder PASSED, with what was compared and the box row it came from. */
+  passed?: { label: string; detail: string; cite: string | null }[];
+  /** Requirements still unverified (the same items `confirm` words as actions). */
+  unverified?: { label: string; detail: string }[];
+  /** Facts in this run that argue against a credit product (deterministic; never the model's prose). */
+  cautions?: string[];
+  /** Other workable lines, in order — where the file goes if the pick falls through. */
+  alternatives?: { line_id: LineId; line: string; funder: string | null; amount: number | null }[];
+  /** Why each other line is not the pick. `workable` = it fits but ranks behind. */
+  ruled_out?: { line_id: LineId; line: string; reason: string; workable?: boolean }[];
+  /** What this underwriting run supports — no amount above is over these. */
+  ceiling?: { advance: number | null; credit: number | null; ask: number | null };
 };
 
 export type UwFitSnapshot = {
@@ -145,6 +166,13 @@ function decidingGate(gates: Gate[]): Gate | null {
 function rowFrom(l: LineFit, verdict: UwFitVerdict, note: string): UwFitRow {
   const fitting = l.funders.find((f) => f.verdict !== "no");
   const lead = verdict === "no" ? l.funders[0] : fitting ?? l.funders[0];
+  // A row may only say "Fits" for the funder the file goes to FIRST. When that funder
+  // still has an unverified requirement (Bitty's state coverage is not on file) the
+  // row is a "maybe", even if a funder further down the line passes everything.
+  if (verdict === "fits" && lead && lead.verdict !== "fits") {
+    verdict = "maybe";
+    note = `confirm: ${lead.gates.filter((x) => x.status === "unknown").map((x) => x.label).slice(0, 3).join(", ")}`;
+  }
   const g = lead ? decidingGate(verdict === "fits" ? lead.gates.filter((x) => x.status !== "unknown") : lead.gates) : null;
   const amount = verdict !== "no" && l.reach && l.reach.high > 0 ? roundDown(l.reach.high) : null;
   return {
@@ -178,6 +206,24 @@ function questionablePayers(m: Record<string, unknown>): string {
     .filter((x): x is string => !!x)
     .slice(0, 2);
   return names.length ? names.join(", ") : "deposits the underwriter flagged";
+}
+
+/**
+ * "Nothing fits" is the last resort and still has to point somewhere: the funder
+ * with the FEWEST failed requirements, and exactly what would open it. Lines under a
+ * hard stop (debt settlement, revenue under every floor) are not offered as "closest".
+ */
+function closestPath(r: FitResult): string {
+  let pick: { line: LineFit; name: string; fails: Gate[] } | null = null;
+  for (const l of r.ranked) {
+    if (l.verdict === "stop" || l.id === "relief" || l.id === "asset") continue;
+    for (const f of l.funders) {
+      const fails = f.gates.filter((g) => g.status === "fail");
+      if (fails.length && (!pick || fails.length < pick.fails.length)) pick = { line: l, name: f.name, fails };
+    }
+  }
+  if (!pick) return "";
+  return `Closest path: ${lineName(pick.line.id)} (${pick.name}) — what it still needs: ${pick.fails.map((g) => `${g.label} (${g.detail})`).join("; ")}. `;
 }
 
 export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
@@ -246,7 +292,12 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
     ...Object.fromEntries(Object.entries(v).filter(([, val]) => val !== null && val !== undefined)),
   } as FitInput;
 
-  const fullInput: FitInput = { ...base, monthlyRevenue: fullRev, maxAffordableAdvance: verifiedMaxAdvance(m) };
+  // CEILINGS (see FitInput.creditCeiling for the why). Advance lines are capped at the
+  // run's as-is STRUCTURED figure (verifiedMaxAdvance); credit lines at the run's BROAD
+  // ceiling (metrics.max_affordable_advance). On the conservative basis both drop to
+  // the run's conservative figures.
+  const fullCredit = n(base.creditCeiling);
+  const fullInput: FitInput = { ...base, monthlyRevenue: fullRev, maxAffordableAdvance: verifiedMaxAdvance(m), creditCeiling: fullCredit };
   const lowered = firmRev !== null && fullRev !== null && firmRev < fullRev;
   const firmMax = (() => {
     const xs = [verifiedMaxAdvance(m), source === "conservative" || flagged ? verifiedMaxAdvance(m, "conservative") : null].filter(
@@ -260,6 +311,10 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
         ...base,
         monthlyRevenue: firmRev,
         maxAffordableAdvance: firmMax,
+        creditCeiling: (() => {
+          const xs = [fullCredit, source === "conservative" || flagged ? n(m.conservative_max_affordable_advance) : null].filter((x): x is number => x !== null);
+          return xs.length ? Math.max(0, Math.min(...xs)) : null;
+        })(),
         // "Every month" tests must not pass on months we just declined to believe.
         worstMonthRevenue: worst === null ? firmRev : Math.min(worst, firmRev!),
       }
@@ -341,9 +396,73 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
   };
   const firmPick = preferSized(firm);
   const best = firmPick.pick;
-  const assetLine = firmPick.assetAlt
-    ? ` If they have a business asset to pledge, ${lineName("asset")} (1 West) could reach the full ask — confirm the asset with 1 West first.`
-    : "";
+  // Named whenever Asset-Backed is workable and the pick cannot carry the full ask —
+  // whether the engine ranked it first (and preferSized stepped past it) or, now that
+  // "covers" is judged against the supported amount, ranked it behind a sized line.
+  const assetWorkable = viable(firm.ranked.find((l) => l.id === "asset")?.verdict ?? "no");
+  const assetNote = (amount: number | null) =>
+    best && best.id !== "asset" && assetWorkable && (firmPick.assetAlt || (ctx.ask !== null && (amount ?? 0) < ctx.ask))
+      ? ` If they have a business asset to pledge, ${lineName("asset")} (1 West) could reach the full ask — confirm the asset with 1 West first.`
+      : "";
+  // ── Showing the work (v2) ──
+  const leadOf = (l: LineFit) => l.funders.find((f) => f.verdict !== "no") ?? null;
+  const amountOf = (l: LineFit): number | null => {
+    const reach = l.reach && l.reach.high > 0 ? roundDown(l.reach.high) : null;
+    return reach !== null ? (ctx.ask !== null ? Math.min(reach, ctx.ask) : reach) : null;
+  };
+  const lc = (x: string) => (/^[A-Z][a-z]/.test(x) ? x[0].toLowerCase() + x.slice(1) : x);
+  /** One unverified requirement, as something a closer can go and do. */
+  const confirmItem = (g: Gate): string => {
+    if (g.kind === "state" && g.ask?.startsWith("Confirm ")) return g.ask;
+    if (g.detail.startsWith("not recorded") && g.ask) return `${g.ask} (${lc(g.label)} is not on file)`;
+    return g.ask ? `${g.label} — ${g.ask}` : `${g.label} — not on file`;
+  };
+  const shortItem = (g: Gate): string => (g.kind === "state" && g.ask?.startsWith("Confirm ") ? g.label : lc(g.label));
+  /** Why a line is out: the hard stop, or each funder's first failed requirement — in the funder's terms. */
+  const whyOut = (x: LineFit): string => {
+    if (x.verdict === "stop") return x.reasons[0] ?? "hard stop";
+    if (x.id === "relief" && x.reasons.includes("no debt to restructure")) return "no existing advance debt to restructure";
+    const per = x.funders
+      .map((f) => {
+        const g = f.gates.find((y) => y.status === "fail");
+        return g ? `${funderLabel(x.id, f.name)}: ${g.label} (${g.detail})` : null;
+      })
+      .filter((y): y is string => !!y);
+    return Array.from(new Set(per)).join(" · ") || x.reasons.join("; ") || "requirements not met";
+  };
+  const work = (r: FitResult, l: LineFit) => {
+    const lead = leadOf(l);
+    const gates = lead?.gates ?? [];
+    const open = gates.filter((g) => g.status === "unknown");
+    const shown = {
+      product: l.product,
+      confirm: Array.from(new Set(open.map(confirmItem))),
+      passed: gates.filter((g) => g.status === "pass").map((g) => ({ label: g.label, detail: g.detail, cite: g.cite ? `${g.cite.funder} — ${g.cite.key}` : null })),
+      unverified: open.map((g) => ({ label: g.label, detail: g.detail })),
+      cautions: l.vocab === "credit" ? l.cautions : [],
+      alternatives: r.ranked
+        .filter((x) => x.id !== l.id && viable(x.verdict) && x.id !== "asset" && x.id !== "relief")
+        .map((x) => ({ line_id: x.id, line: lineName(x.id), funder: leadOf(x)?.name ?? null, amount: amountOf(x) })),
+      ruled_out: UW_FIT_ORDER.filter((id) => id !== l.id).map((id) => {
+        const x = r.ranked.find((y) => y.id === id)!;
+        if (!viable(x.verdict)) return { line_id: id, line: lineName(id), reason: whyOut(x) };
+        return {
+          line_id: id,
+          line: lineName(id),
+          workable: true,
+          reason: x.demoted
+            ? `workable, but not the lead on this file — ${x.cautions.join("; ")}`
+            : id === "asset"
+              ? "can't be sized from statements — only if they have a business asset to pledge"
+              : `workable — ranks behind ${lineName(l.id)} (${x.costNote})`,
+        };
+      }),
+      ceiling: { advance: r.ceilings.advance, credit: r.ceilings.credit, ask: ctx.ask },
+    };
+    return { shown, open };
+  };
+  const listOf = (xs: string[]) => (xs.length <= 2 ? xs.join(" and ") : `${xs.slice(0, 2).join(", ")} and ${xs.length - 2} more`);
+
   if (crushing) {
     recommendation = {
       kind: "relief",
@@ -359,29 +478,46 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
           : ` Debt Relief restructures what they already owe — VCF needs $50K+ combined${estLow !== null && estHigh !== null ? `; our estimate is ${money(estLow)}–${money(estHigh)}` : ""}.`),
     };
   } else if (best) {
-    const lead = best.funders.find((f) => f.verdict !== "no");
-    const reach = best.reach && best.reach.high > 0 ? roundDown(best.reach.high) : null;
-    const amount = reach !== null ? (ctx.ask !== null ? Math.min(reach, ctx.ask) : reach) : null;
+    // "Best path" wording: a pick with unverified requirements is a path to confirm,
+    // never something that "already fits" — and an unknown never blocks it.
+    const lead = leadOf(best);
+    const amount = amountOf(best);
     const word = best.vocab === "credit" ? (best.product === "Line of credit" ? "line of credit" : "loan") : best.vocab === "relief" ? "restructuring" : "advance";
+    const article = word === "advance" ? "an" : "a";
     const short = ctx.ask !== null && amount !== null && amount < ctx.ask;
+    const { open, shown } = work(firm, best);
+    const name = `${lineName(best.id)} — ${lead?.name ?? "see funders"}${amount ? ` at about ${money(amount)}` : ""}`;
+    const next = shown.alternatives.find((a) => !firm.ranked.find((l) => l.id === a.line_id)?.demoted);
+    // A credit line that is workable but ranked behind (the file is not term-shaped
+    // yet) is still NAMED with its amount — the closer decides whether to chase it.
+    const held = shown.alternatives.find((a) => firm.ranked.find((l) => l.id === a.line_id)?.demoted);
     recommendation = {
       kind: "line",
       line_id: best.id,
       line: lineName(best.id),
       funder: lead?.name ?? null,
       amount,
-      headline: `${lineName(best.id)} — ${lead?.name ?? "see funders"}${amount ? ` at about ${money(amount)}` : ""}`,
-      detail: (short
-        ? `The ${money(ctx.ask!)} ask is more than the statements support; counter with a ${money(amount!)} ${word}.`
-        : best.verdict === "fits"
-          ? `Every recorded requirement passes for a ${word}${amount ? ` of about ${money(amount)}` : ""}.`
-          : `Fits once the open items below are confirmed.`) + assetLine,
+      headline: open.length ? `Best path: ${name} — confirm ${listOf(open.map(shortItem))} first` : name,
+      detail:
+        (short
+          ? `Counter: the ${money(ctx.ask!)} ask is more than this underwriting run supports — offer ${article} ${word} of about ${money(amount!)}.`
+          : open.length
+            ? `${amount ? `About ${money(amount)} as ${article} ${word}` : `${article === "an" ? "An" : "A"} ${word}`} is workable on this run's numbers.`
+            : `Every recorded requirement passes for ${article} ${word}${amount ? ` of about ${money(amount)}` : ""}.`) +
+        (open.length ? ` ${open.length} requirement${open.length === 1 ? " is" : "s are"} not confirmed yet — clear ${open.length === 1 ? "it" : "them"} before submitting.` : "") +
+        (best.vocab === "credit" && best.cautions.length && !firm.creditShaped ? ` The statements do not read like a term file yet: ${best.cautions.join("; ")}.` : "") +
+        (next ? ` If it falls through: ${next.line}${next.funder ? ` (${next.funder})` : ""}${next.amount ? ` at about ${money(next.amount)}` : ""}.` : "") +
+        (held
+          ? ` ${held.line}${held.funder ? ` (${held.funder})` : ""} could carry${held.amount ? ` about ${money(held.amount)}` : " more"}, but the statements do not read like a term file yet — worth a call to the funder, not the lead.`
+          : "") +
+        assetNote(amount),
+      ...shown,
     };
   } else if (full.best && lowered) {
     const b = preferSized(full).pick!;
-    const lead = b.funders.find((f) => f.verdict !== "no");
-    const reach = b.reach && b.reach.high > 0 ? roundDown(b.reach.high) : null;
-    const amount = reach !== null ? (ctx.ask !== null ? Math.min(reach, ctx.ask) : reach) : null;
+    const lead = leadOf(b);
+    const amount = amountOf(b);
+    const { shown } = work(full, b);
     recommendation = {
       kind: "line_if",
       line_id: b.id,
@@ -390,6 +526,7 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
       amount,
       headline: `Nothing fits on the numbers we can stand behind (${money(firmRev!)}/mo counted)`,
       detail: `Only if ${condition}: ${lineName(b.id)} (${lead?.name ?? "—"})${amount ? ` at about ${money(amount)}` : ""}. Confirm that before anything goes out.`,
+      ...shown,
     };
   } else {
     const settle = !!v.debtSettlement;
@@ -401,10 +538,26 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
       amount: null,
       headline: "No product fits today",
       detail:
+        (firm.ceilings.advance !== null && firm.ceilings.advance <= 0 && (firm.ceilings.credit ?? 0) <= 0
+          ? "This underwriting run leaves no room for new money today — its affordable amount is $0. What would open it: lower existing debits or stronger deposits, then re-run. "
+          : closestPath(firm)) +
         "Tell the merchant honestly, put them on Nurture, and recheck in 3–6 months." +
         (settle ? " They're paying a debt-settlement program — no new advance while that runs." : "") +
         (firm.catchAll ? " If they agree to be contacted, 1 West can take it as a Lead." : ""),
+      ruled_out: UW_FIT_ORDER.map((id) => ({ line_id: id, line: lineName(id), reason: whyOut(firm.ranked.find((y) => y.id === id)!) })),
+      ceiling: { advance: firm.ceilings.advance, credit: firm.ceilings.credit, ask: ctx.ask },
     };
+  }
+
+  // ── One run, one answer: the last cross-check before the recommendation is final ──
+  // The gates above already hold these by construction (the run's ceiling caps every
+  // reach; a funder the run ruled out fails its slot). This is the belt to those
+  // braces: an amount can never leave here above the run's ceiling for its kind of money.
+  if (recommendation.amount !== null && recommendation.line_id) {
+    const vocab = LINES.find((l) => l.id === recommendation.line_id)?.vocab;
+    const src = recommendation.kind === "line_if" ? full : firm;
+    const cap = vocab === "credit" ? src.ceilings.credit : vocab === "advance" ? src.ceilings.advance : null;
+    if (cap !== null && recommendation.amount > cap) recommendation.amount = roundDown(cap);
   }
 
   // ── To check ──
@@ -439,8 +592,12 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
   const recLine = recommendation.line_id ? (recommendation.kind === "line_if" ? full : firm).ranked.find((l) => l.id === recommendation.line_id) : null;
   const recLead = recLine?.funders.find((f) => f.verdict !== "no");
   if (recRow && recLead && recommendation.kind !== "relief") {
-    for (const g of recLead.gates.filter((x) => x.status === "unknown").slice(0, 3))
-      toCheck.push(`${recLead.name} needs ${g.label.toLowerCase()} — ${g.detail.startsWith("not recorded") ? "we don't have their number; ask them" : "not on file; ask the merchant"}.`);
+    for (const g of recLead.gates.filter((x) => x.status === "unknown"))
+      toCheck.push(
+        g.kind === "state" && g.ask?.startsWith("Confirm ")
+          ? `${g.ask} — their state coverage is not on file.`
+          : `${recLead.name} needs ${g.label.toLowerCase()} — ${g.detail.startsWith("not recorded") ? "we don't have their number; ask them" : "not on file; ask the merchant"}.`,
+      );
   }
   const ageDays = statementAgeDays(v.latestStatementMonth, now);
   if (ageDays !== null && ageDays > RULE_STALE_STATEMENT_DAYS)
@@ -456,6 +613,6 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
     basis: { revenue_used: firmRev, revenue_statements: fullRev, source, note: basisNote },
     rows,
     recommendation,
-    to_check: Array.from(new Set(toCheck)).slice(0, 8),
+    to_check: Array.from(new Set(toCheck)).slice(0, 10),
   };
 }

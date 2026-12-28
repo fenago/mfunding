@@ -946,7 +946,7 @@ const BRIDGE: ProductLine = {
       { k: "Time in business", v: "8 months at Lendini · 5 months through Quick Fix Capital, their sister brand" },
       { k: "Revenue", v: "$5,100/mo" },
       { k: "Credit", v: "500" },
-      { k: "Excluded states", v: "TEXAS and NORTH DAKOTA — no longer funded. Send those to LCF" },
+      { k: "Excluded states", v: "TEXAS and NORTH DAKOTA — no longer funded. Send those to LCF. UTAH is excluded too, per our lender record (sourced there to the lendini.com FAQ, 2026-12-27)" },
       { k: "Statements", v: "3 months PLUS month-to-date for most states · 4 MONTHS for CALIFORNIA and NEW YORK" },
       { k: "Average daily balance", v: "$500" },
       { k: "Negative days", v: "No more than 6 in the most recent month, and no more than 20 across the most recent 3. Count them yourself" },
@@ -1699,3 +1699,92 @@ export const COMING_SOON_LINES: ComingSoonLine[] = [
 ];
 
 export const LINES: ProductLine[] = [MICRO, WORKING_CAPITAL, BRIDGE, TERM, ASSET, GIG, RELIEF];
+
+// ─────────────────────────────────────────────────────────────────────────────
+// State coverage — DATA for Product Fit's state gate (one mechanism, every slot)
+//
+// One row per funder slot (optionally per product on that slot). Product Fit
+// reads this table and nothing else to decide a state gate:
+//
+//   · `all`      — the funder's box says it funds every state        → PASS
+//   · `excludes` — the box names states it will not fund              → PASS / FAIL
+//   · `only`     — the funder publishes a list of eligible states     → PASS / FAIL
+//   · no row     — coverage is NOT on file                            → UNKNOWN:
+//                  "Confirm <funder> funds <state>". Never a fail, never a pass.
+//
+// THIS IS A COPY. The system of record is lender_programs.excluded_states
+// ([] = all states, sourced · NULL = not on file · [..] = excluded). Product Fit is
+// pure and also runs in the browser, so it cannot read the database; drift is caught
+// by `deno run -A scripts/check-state-coverage-drift.ts` (read-only, exits 1 on any
+// state that differs). Last reconciled against the DB: 2026-12-27.
+//
+// To record another funder's states, ADD A ROW — no code changes. `citeKey` is
+// the box row the rule was read from (so the gate shows the funder's own text);
+// `source` says where the list itself came from when the box row only summarises
+// it, and `verifiedNote` says how fresh it is. Do not add a row from memory: a
+// wrong `all` turns a real exclusion into a pass.
+// ─────────────────────────────────────────────────────────────────────────────
+export type StateCoverageRule =
+  | { kind: "all" }
+  /** `states` = the FUNDER's own exclusions (must equal lender_programs.excluded_states).
+   *  `ours` = states WE hold back for our own reasons — gated the same, but not a funder rule. */
+  | { kind: "excludes"; states: string[]; ours?: string[] }
+  | { kind: "only"; states: string[] };
+
+export type StateCoverageRow = {
+  line: string;
+  slot: "primary" | "secondary" | "secondary2" | "last";
+  /** When set, the row applies only to this product on the slot ("Term loan"). */
+  product?: string;
+  rule: StateCoverageRule;
+  /** Box row (FunderSlot.box[].k) the rule was read from. */
+  citeKey: string;
+  /** Where the state list came from, when it is not spelled out in the box row. */
+  source?: string;
+  /** How fresh the rule is, in words — shown next to a fail so nobody reads an old list as today's. */
+  verifiedNote?: string;
+};
+
+/** GoKapital's Business Term Loan footprint — 2022 Business Loan Product Summary (research/FUNDER_MASTER_REFERENCE.md §5). */
+export const GOKAPITAL_TERM_LOAN_STATES = [
+  "AL", "AZ", "CA", "DC", "DE", "HI", "ID", "IA", "IL", "IN", "KS", "KY", "LA", "MD", "ME",
+  "MS", "MO", "NE", "NH", "NJ", "NM", "NC", "OH", "OR", "SC", "UT", "VA", "WA", "WI", "WY",
+];
+
+export const STATE_COVERAGE: StateCoverageRow[] = [
+  // Micro — Bitty's excluded states are "not recorded": deliberately NO row.
+  { line: "micro", slot: "secondary", rule: { kind: "excludes", states: ["TX", "ND"] }, citeKey: "Excluded states" },
+  // Working Capital
+  { line: "wc", slot: "primary", rule: { kind: "all" }, citeKey: "States" },
+  { line: "wc", slot: "secondary", rule: { kind: "all" }, citeKey: "States" },
+  { line: "wc", slot: "last", rule: { kind: "all" }, citeKey: "States" },
+  // Bridge — TX/ND are Lendini's own exclusions. CA is OURS: Lendini requires a
+  // CA DFPI-licensed broker and nobody has confirmed we hold that licence (see the
+  // line warning), so California is treated as excluded until somebody does.
+  // UT: lender_programs (2026-12-27), sourced there to the lendini.com FAQ ("excluding Utah").
+  {
+    line: "bridge", slot: "primary", rule: { kind: "excludes", states: ["TX", "ND", "UT"], ours: ["CA"] }, citeKey: "Excluded states",
+    source: "TX, ND: Lendini's guidelines and the 2026-10-23 call · UT: lendini.com FAQ, per lender_programs",
+    verifiedNote: "until our CA DFPI broker licence is confirmed",
+  },
+  { line: "bridge", slot: "secondary", rule: { kind: "all" }, citeKey: "States" },
+  { line: "bridge", slot: "last", rule: { kind: "all" }, citeKey: "States" },
+  // Term & LOC — 1 West: no restricted states. UCS: "not recorded" → NO row.
+  { line: "term", slot: "primary", rule: { kind: "all" }, citeKey: "States" },
+  // GoKapital: per PRODUCT. The 30-state list is the TERM LOAN only — it must never
+  // block their other programs (their MCA program funds Texas).
+  {
+    line: "term", slot: "secondary2", product: "Term loan", rule: { kind: "only", states: GOKAPITAL_TERM_LOAN_STATES }, citeKey: "Term loan documents",
+    source: "GoKapital 2022 Business Loan Product Summary — the 30 eligible states",
+    verifiedNote: "their 2022 Business Loan Product Summary; not re-verified on their current site, which only says “Not every program is available in every state”",
+  },
+  {
+    line: "term", slot: "secondary2", product: "Line of credit", rule: { kind: "excludes", states: ["VT", "ND", "SD"] }, citeKey: "Line of credit — CONTESTED",
+    source: "gokapital.com/business-line-of-credit, per lender_programs (2026-12-27)",
+  },
+  // Asset-Backed — "not published for asset-backed" → NO row.
+  // Gig
+  { line: "gig", slot: "primary", rule: { kind: "excludes", states: ["NY", "CA", "OR"] }, citeKey: "Excluded states" },
+  // Debt Relief — restructuring (primary): "still not published" → NO row. Bank refinance (secondary): all 50.
+  { line: "relief", slot: "secondary", rule: { kind: "all" }, citeKey: "States" },
+];

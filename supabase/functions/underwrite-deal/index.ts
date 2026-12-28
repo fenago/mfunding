@@ -41,7 +41,8 @@ import { tallyPadding } from "../_shared/paddingPolicy.ts";
 import { getPlaidSettings } from "../_shared/plaid.ts";
 import { loadMerchantIdentity } from "../_shared/merchantIdentity.ts";
 import { BANK_STATEMENTS_OVERWRITABLE_OR_FILTER } from "../_shared/positionsSource.ts";
-import { buildUnderwritingFit } from "../_shared/productFit/underwritingFit.ts";
+import { buildUnderwritingFit, UW_FIT_ENGINE } from "../_shared/productFit/underwritingFit.ts";
+import { readProgramStateGate, type ProgramStateRow } from "../_shared/programStateGate.ts";
 
 // ── PROVIDER-FAILURE PREDICATE ───────────────────────────────────────────────
 // Distinguishes "the AI provider is down / out of credit / misconfigured" from
@@ -4174,6 +4175,27 @@ Deno.serve(async (req) => {
         .eq("status", "live_vendor");
       const live = ((liveRows ?? []) as unknown as LenderRow[]).filter((l) => l.category != null);
 
+      // PER-PROGRAM state rules (lender_programs.excluded_states): [] = all states,
+      // [..] = excluded, NULL = not on file. The funder-level criteria below cannot
+      // carry a rule that belongs to one program (GoKapital's term loan is offered in
+      // 30 states; its MCA program funds Texas). An unreadable table is NOT "no rules":
+      // programStates stays null and the gate says so instead of passing silently.
+      let programStates: ProgramStateRow[] | null = null;
+      {
+        const { data: progRows, error: progErr } = await db
+          .from("lender_programs")
+          .select("lender_id, product_type, excluded_states, is_active");
+        if (progErr) console.error(`[underwrite-deal] lender_programs state rules unreadable for deal ${dealId}: ${progErr.message}`);
+        else
+          programStates = ((progRows ?? []) as Any[])
+            .filter((r) => r.is_active !== false)
+            .map((r) => ({
+              lender_id: String(r.lender_id),
+              product_type: String(r.product_type),
+              excluded_states: Array.isArray(r.excluded_states) ? (r.excluded_states as unknown[]).map((x) => String(x)) : null,
+            }));
+      }
+
       // Read the category payload exactly the way /admin/cheat-sheet does, so the
       // shortlist can never drift from what the closer sees on that page.
       const catOf = (l: LenderRow): Any => (l.category ?? {}) as Any;
@@ -4409,6 +4431,32 @@ Deno.serve(async (req) => {
             out.stateVerify = `⚠ verify merchant state before submitting — no merchant state on file, and this funder ${noFund}`;
             out.stateVerifyKind = "merchant";
             out.unverified.push("merchant state not recorded — their state restrictions unchecked");
+          }
+        }
+
+        // STATE, PER PROGRAM. The funder-level gate above is blind to a rule that belongs
+        // to one program. For the product(s) this funder is matched on: every one of
+        // them excludes the merchant's state → hard fail; one open or unknown program
+        // keeps the funder (so a term-loan rule never blocks the MCA program); nothing
+        // on file at either level → the same loud "confirm they fund <state>" note the
+        // funder-level unknown gets. See _shared/programStateGate.ts (unit-tested).
+        {
+          const ps = readProgramStateGate({
+            programs: programStates,
+            lenderId: l.id,
+            funderProducts: productsOf(l),
+            wanted: productSignals,
+            merchantState,
+            merchantStateConfidence,
+            funderCoverageKnown: rs.length > 0 || coverage === "all_50",
+          });
+          if (ps.hard) fail(ps.hard);
+          out.why.push(...ps.why);
+          // Don't repeat a verify-first note the funder-level gate already raised.
+          if (ps.stateVerify && !out.stateVerify) {
+            out.stateVerify = ps.stateVerify;
+            out.stateVerifyKind = ps.stateVerifyKind;
+            out.unverified.push(...ps.unverified);
           }
         }
 
@@ -5230,7 +5278,7 @@ Deno.serve(async (req) => {
     } catch (e) {
       const why = String(e instanceof Error ? e.message : e);
       console.error(`[underwrite-deal] product fit failed for deal ${dealId}: ${why}`);
-      productFit = { engine: "uwFit/v1", status: "unreadable", status_reason: `product fit could not be computed: ${why}`, rows: [], to_check: [] };
+      productFit = { engine: UW_FIT_ENGINE, status: "unreadable", status_reason: `product fit could not be computed: ${why}`, rows: [], to_check: [] };
     }
 
     // ---- Persist a new version ----

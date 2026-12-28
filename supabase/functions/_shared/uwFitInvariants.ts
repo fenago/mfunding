@@ -1,0 +1,104 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// Invariants every saved Product Fit (deal_underwriting.product_fit) must hold,
+// checked against the SAME run's metrics. Deliberately independent of the engine:
+// it reads only the saved snapshot JSON, the run's metrics and the lines.ts data,
+// so it can judge a v1 snapshot, a v2 snapshot, or one from an engine that does
+// not exist yet. Used by the tests and by scripts/uw-fit-sweep.ts (read-only).
+//
+//   1. amount_over_ceiling     — no line's amount may exceed what the run supports.
+//        advance lines: the best STRUCTURED figure the run printed (as-is scenario,
+//        affordability.max_advance_daily / _weekly). The engine quotes the tighter
+//        as-is figure, so this is the loosest bound the run itself could defend.
+//        credit lines:  metrics.max_affordable_advance (the run's broad ceiling).
+//   2. funder_excluded_by_run  — the recommended funder must not be in
+//        metrics.profile.excluded_note (a "deprioritized" entry is not an exclusion).
+//   3. state_violation         — the recommended funder must not be known (lines.ts
+//        STATE_COVERAGE) not to fund the merchant's state.
+// ─────────────────────────────────────────────────────────────────────────────
+import { LINES, STATE_COVERAGE, type FunderSlot, type ProductLine } from "./productFit/lines.ts";
+
+export type UwFitViolation = { rule: "amount_over_ceiling" | "funder_excluded_by_run" | "state_violation"; detail: string };
+
+type Snap = {
+  rows?: { id: string; funder?: string; verdict?: string; amount?: number | null }[];
+  recommendation?: { kind?: string; line_id?: string | null; funder?: string | null; amount?: number | null; product?: string | null };
+};
+
+const num = (v: unknown): number | null => {
+  if (v === null || v === undefined || v === "") return null;
+  const x = Number(v);
+  return Number.isFinite(x) ? x : null;
+};
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/** What the run supports, per kind of money. Null when the run printed no figure (then nothing is asserted). */
+export function runCeilings(metrics: Record<string, unknown>): { advance: number | null; credit: number | null } {
+  const aff = (metrics.affordability ?? null) as Record<string, unknown> | null;
+  const sc = Array.isArray(metrics.scenarios) ? (metrics.scenarios as { key?: string; max_affordable_advance?: unknown }[]) : [];
+  const asIs = num(sc.find((s) => s?.key === "as_is")?.max_affordable_advance);
+  const structured = [asIs, num(aff?.max_advance_daily), num(aff?.max_advance_weekly)].filter((x): x is number => x !== null);
+  const broad = num(metrics.max_affordable_advance);
+  return { advance: structured.length ? Math.max(...structured) : broad, credit: broad };
+}
+
+const SLOTS = ["primary", "secondary", "secondary2", "last"] as const;
+function slotsOf(line: ProductLine): { slot: (typeof SLOTS)[number]; f: FunderSlot }[] {
+  const out: { slot: (typeof SLOTS)[number]; f: FunderSlot }[] = [];
+  if (line.primary) out.push({ slot: "primary", f: line.primary });
+  if (line.secondary) out.push({ slot: "secondary", f: line.secondary });
+  if (line.secondary2) out.push({ slot: "secondary2", f: line.secondary2 });
+  if (line.lastResort) out.push({ slot: "last", f: line.lastResort });
+  return out;
+}
+
+export function checkUwFitInvariants(
+  snapshot: unknown,
+  metrics: unknown,
+  opts: { state?: string | null; product?: string | null } = {},
+): UwFitViolation[] {
+  const out: UwFitViolation[] = [];
+  const s = (snapshot ?? {}) as Snap;
+  const m = (metrics ?? {}) as Record<string, unknown>;
+  const rec = s.recommendation;
+  const profile = (m.profile ?? null) as Record<string, unknown> | null;
+  const state = String(profile?.merchant_state ?? opts.state ?? "").trim().toUpperCase() || null;
+  const ceil = runCeilings(m);
+  const vocabOf = (id: string | null | undefined) => LINES.find((l) => l.id === id)?.vocab ?? null;
+  // $1 of slack: the engine rounds DOWN, the run's figures carry cents.
+  const over = (amount: number | null | undefined, lineId: string | null | undefined, where: string) => {
+    if (amount === null || amount === undefined) return;
+    const v = vocabOf(lineId);
+    const c = v === "credit" ? ceil.credit : v === "advance" ? ceil.advance : null;
+    if (c !== null && amount > c + 1)
+      out.push({ rule: "amount_over_ceiling", detail: `${where}: ${lineId} at $${Math.round(amount)} exceeds the run's ${v} ceiling $${Math.round(c)}` });
+  };
+  if (rec && rec.kind !== "none") over(rec.amount, rec.line_id, "recommendation");
+  for (const r of s.rows ?? []) if (r.verdict && r.verdict !== "no") over(r.amount, r.id, "row");
+
+  if (!rec || !rec.funder || !rec.line_id || rec.kind === "none" || rec.kind === "relief") return out;
+  const line = LINES.find((l) => l.id === rec.line_id);
+  const hit = line ? slotsOf(line).find(({ f }) => norm(f.shortName ?? f.name) === norm(rec.funder!) || norm(f.name) === norm(rec.funder!)) : undefined;
+
+  const excluded = Array.isArray(profile?.excluded_note)
+    ? (profile!.excluded_note as { lender_id?: string; company_name?: string; reason?: string; deprioritized?: boolean }[])
+    : [];
+  const ex = excluded.find(
+    (e) => !e.deprioritized && ((hit && e.lender_id === hit.f.lenderId) || (e.company_name && norm(e.company_name) === norm(rec.funder!))),
+  );
+  if (ex) out.push({ rule: "funder_excluded_by_run", detail: `${rec.funder} is in this run's excluded_note: "${ex.reason ?? ""}"` });
+
+  if (hit && state) {
+    const product = rec.product ?? opts.product ?? null;
+    // Same row choice as the engine: the product's own row, else the slot-wide row.
+    const mine = STATE_COVERAGE.filter((c) => c.line === rec.line_id && c.slot === hit.slot);
+    const specific = mine.filter((c) => c.product && c.product === product);
+    const rows = specific.length ? specific : mine.filter((c) => !c.product);
+    for (const c of rows) {
+      if (c.rule.kind === "excludes" && [...c.rule.states, ...(c.rule.ours ?? [])].includes(state))
+        out.push({ rule: "state_violation", detail: `${rec.funder} excludes ${state} (${c.citeKey})` });
+      if (c.rule.kind === "only" && !c.rule.states.includes(state))
+        out.push({ rule: "state_violation", detail: `${rec.funder} ${c.product ?? ""} is offered in ${c.rule.states.length} states and ${state} is not one (${c.source ?? c.citeKey})`.replace(/\s+/g, " ") });
+    }
+  }
+  return out;
+}

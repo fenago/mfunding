@@ -11,6 +11,11 @@
 //
 // Language: the row/recommendation text is produced by the fit module, which keeps
 // "loan" off the advance lines. Nothing here shows commission or funder paper state.
+//
+// READING ORDER (uwFit/v2, 2026-12-27): the PATH first, then what to CONFIRM before
+// submitting, then anything else to check, then — secondary — what the pick already
+// passed and why every other line is not the pick. A v1 snapshot has none of the v2
+// lists; it renders the way it always did (headline, table, "To check").
 import type { UwFitSnapshot, UwFitVerdict } from "@/lib/underwritingFit";
 
 const VERDICT: Record<UwFitVerdict, { label: string; cls: string }> = {
@@ -27,6 +32,8 @@ const REC_CLS: Record<string, string> = {
 };
 
 const fmtK = (x: number) => (x >= 1000 ? `$${Math.round(x / 1000)}K` : `$${Math.round(x)}`);
+/** A ceiling is never rounded UP — $9,788 reads "$9.7K", not "$10K". */
+const fmtCeil = (x: number) => (x >= 1000 ? `$${Math.floor(x / 100) / 10}K` : `$${Math.floor(x)}`);
 
 export default function ProductFitSummary({ fit }: { fit: UwFitSnapshot | null | undefined }) {
   if (!fit) {
@@ -50,6 +57,16 @@ export default function ProductFitSummary({ fit }: { fit: UwFitSnapshot | null |
     );
   }
   const rec = fit.recommendation;
+  const confirm = rec.confirm ?? [];
+  const passed = rec.passed ?? [];
+  const ruledOut = rec.ruled_out ?? [];
+  const isV2 = rec.ruled_out !== undefined || rec.confirm !== undefined;
+  // v2 carries the picked funder's open requirements as `confirm`; the same items are
+  // also on to_check (for older readers) — don't print them twice.
+  const alsoCheck = confirm.length
+    ? fit.to_check.filter((t) => !(rec.funder && t.startsWith(`${rec.funder} needs `)) && !/^Confirm .+ funds /.test(t))
+    : fit.to_check;
+  const ceiling = rec.ceiling;
   return (
     <section className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden">
       <div className="px-4 pt-3 pb-2 flex flex-wrap items-baseline justify-between gap-2">
@@ -63,12 +80,77 @@ export default function ProductFitSummary({ fit }: { fit: UwFitSnapshot | null |
       <div className={`mx-4 mb-3 rounded-lg border px-3 py-2 ${REC_CLS[rec.kind] ?? REC_CLS.none}`}>
         <p className="text-sm font-semibold text-gray-900 dark:text-white">{rec.headline}</p>
         <p className="text-xs text-gray-700 dark:text-gray-300 mt-0.5">{rec.detail}</p>
+        {confirm.length > 0 && (
+          <div className="mt-2">
+            <p className="text-xs font-semibold text-gray-900 dark:text-white">Confirm before submitting</p>
+            <ul className="list-disc pl-5 mt-0.5 space-y-0.5">
+              {confirm.map((c, i) => (
+                <li key={i} className="text-xs text-gray-800 dark:text-gray-200">
+                  {c}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {ceiling && (ceiling.advance != null || ceiling.credit != null) && (
+          <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-2">
+            This run supports up to{" "}
+            {ceiling.advance != null && <>{fmtCeil(ceiling.advance)} as an advance</>}
+            {ceiling.advance != null && ceiling.credit != null && " · "}
+            {ceiling.credit != null && <>{fmtCeil(ceiling.credit)} as a loan or line of credit</>}
+            {ceiling.ask != null && <> · asked for {fmtK(ceiling.ask)}</>}. No amount here goes above that.
+          </p>
+        )}
       </div>
 
       {fit.basis.note && (
         <p className="mx-4 mb-2 text-xs text-amber-800 dark:text-amber-300">{fit.basis.note}</p>
       )}
 
+      {alsoCheck.length > 0 && (
+        <div className="px-4 pb-3">
+          <p className="text-xs font-semibold text-gray-700 dark:text-gray-200 mb-1">{confirm.length ? "Also check" : "To check"}</p>
+          <ul className="list-disc pl-5 space-y-0.5">
+            {alsoCheck.map((t, i) => (
+              <li key={i} className="text-xs text-gray-700 dark:text-gray-300">
+                {t}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {passed.length > 0 && (
+        <details className="mx-4 mb-2 text-xs">
+          <summary className="cursor-pointer text-gray-600 dark:text-gray-300">
+            What {rec.funder ?? "the pick"} already passes ({passed.length})
+          </summary>
+          <ul className="mt-1 space-y-0.5">
+            {passed.map((g, i) => (
+              <li key={i} className="text-gray-700 dark:text-gray-300">
+                <span className="font-medium">{g.label}</span> — {g.detail}
+                {g.cite && <span className="text-gray-400"> · source: {g.cite}</span>}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
+      {isV2 && ruledOut.length > 0 && (
+        <details className="mx-4 mb-2 text-xs">
+          <summary className="cursor-pointer text-gray-600 dark:text-gray-300">Why the other lines are not the pick ({ruledOut.length})</summary>
+          <ul className="mt-1 space-y-1">
+            {ruledOut.map((o) => (
+              <li key={o.line_id} className="text-gray-700 dark:text-gray-300">
+                <span className="font-medium">{o.line}</span>
+                {o.workable && <span className="ml-1 px-1 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">workable</span>} — {o.reason}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
+      <p className="px-4 pt-1 pb-1 text-[11px] font-semibold uppercase tracking-wide text-gray-400">Every product line</p>
       <div className="overflow-x-auto">
         <table className="w-full text-xs">
           <thead>
@@ -102,19 +184,6 @@ export default function ProductFitSummary({ fit }: { fit: UwFitSnapshot | null |
           </tbody>
         </table>
       </div>
-
-      {fit.to_check.length > 0 && (
-        <div className="px-4 py-3">
-          <p className="text-xs font-semibold text-gray-700 dark:text-gray-200 mb-1">To check</p>
-          <ul className="list-disc pl-5 space-y-0.5">
-            {fit.to_check.map((t, i) => (
-              <li key={i} className="text-xs text-gray-700 dark:text-gray-300">
-                {t}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
     </section>
   );
 }

@@ -1,0 +1,886 @@
+[
+ {
+  "id": "6c067702-03be-4175-9197-903645d99185",
+  "label": "tx-30k-ask-volatile",
+  "amount_requested": "30000",
+  "use_of_funds": "Working capital",
+  "monthly_revenue": null,
+  "annual_revenue": null,
+  "time_in_business": null,
+  "credit_score_range": null,
+  "address_state": "TX",
+  "industry": "Retail",
+  "other_docs": 0,
+  "metrics": {
+   "profile": {
+    "excluded_note": [
+     {
+      "reason": "does not fund HI, CA, TX, NY \u2014 merchant is in TX",
+      "lender_id": "2d0c17c7-a33e-4d14-8006-239eef12aedc",
+      "company_name": "Capital Express LLC"
+     },
+     {
+      "reason": "does not fund TX \u2014 merchant is in TX",
+      "lender_id": "9febee92-8e7b-48df-9a98-7d55a2a7759f",
+      "company_name": "Cobalt Funding Solutions"
+     },
+     {
+      "reason": "does not fund TX \u2014 merchant is in TX",
+      "lender_id": "8fcda541-76cb-4d61-91ea-762c570842fa",
+      "company_name": "Funderial ISO Program"
+     },
+     {
+      "reason": "does not fund CA, VA, TX \u2014 merchant is in TX",
+      "lender_id": "74792de1-ecbc-4d8b-b158-f91ef9fc8013",
+      "company_name": "Highland Hill Capital"
+     },
+     {
+      "reason": "does not fund TX, ND \u2014 merchant is in TX",
+      "lender_id": "ba3d03cc-6342-433d-a919-fb48cb009265",
+      "company_name": "True Advance Funding"
+     },
+     {
+      "reason": "$23,126/mo true revenue, they need $25,000",
+      "lender_id": "c15965db-d3c5-4424-b59d-adeb098d22fa",
+      "company_name": "Cashable"
+     },
+     {
+      "reason": "$23,126/mo true revenue, they need $60,000",
+      "lender_id": "076e426f-07e4-485c-a811-1803dd18b035",
+      "company_name": "FundKite"
+     },
+     {
+      "reason": "$23,126/mo true revenue, they need $100,000",
+      "lender_id": "c5a88bfa-86da-493f-b7d6-4968ec623c25",
+      "company_name": "Instafunders"
+     },
+     {
+      "reason": "$23,126/mo true revenue, they need $40,000",
+      "lender_id": "c5094486-c4bd-4c8a-8399-211efa2e4a48",
+      "company_name": "Instagreen Capital"
+     },
+     {
+      "reason": "$23,126/mo true revenue, they need $25,000",
+      "lender_id": "f73a9f64-d776-47a4-a0ac-b0a25a559faa",
+      "company_name": "United Capital Source"
+     }
+    ],
+    "merchant_state": "TX"
+   },
+   "nsf_total": 2,
+   "per_month": [
+    {
+     "month": "August 2026",
+     "source": "statement_pdf",
+     "nsf_count": 0,
+     "holdback_pct": 0,
+     "revenue_card": 0,
+     "deposit_count": 4,
+     "negative_days": 0,
+     "true_deposits": 28500,
+     "ending_balance": 1268.07,
+     "overdraft_fees": 0,
+     "mca_daily_debit": 0,
+     "avg_daily_deposits": 1357.14,
+     "revenue_cash_check": 28500,
+     "average_daily_balance": 1900,
+     "revenue_transfer_other": 658.85
+    },
+    {
+     "month": "September 2026",
+     "source": "statement_pdf",
+     "nsf_count": 0,
+     "holdback_pct": 0,
+     "revenue_card": 0,
+     "deposit_count": 1,
+     "negative_days": 0,
+     "true_deposits": 2639.25,
+     "ending_balance": 4151.31,
+     "overdraft_fees": 0,
+     "mca_daily_debit": 0,
+     "avg_daily_deposits": 125.68,
+     "revenue_cash_check": 2639.25,
+     "average_daily_balance": 1850,
+     "revenue_transfer_other": 2862.5
+    },
+    {
+     "month": "October 2026",
+     "source": "statement_pdf",
+     "nsf_count": 0,
+     "holdback_pct": 0,
+     "revenue_card": 0,
+     "deposit_count": 10,
+     "negative_days": 0,
+     "true_deposits": 14524.96,
+     "ending_balance": 980.08,
+     "overdraft_fees": 0,
+     "mca_daily_debit": 0,
+     "avg_daily_deposits": 691.66,
+     "revenue_cash_check": 13725,
+     "average_daily_balance": 3200,
+     "revenue_transfer_other": 2923.18
+    },
+    {
+     "month": "November 2026",
+     "source": "statement_pdf",
+     "nsf_count": 2,
+     "holdback_pct": 0,
+     "revenue_card": 0,
+     "deposit_count": 2,
+     "negative_days": 0,
+     "true_deposits": 46840.25,
+     "ending_balance": 31561.23,
+     "overdraft_fees": 60,
+     "mca_daily_debit": 0,
+     "avg_daily_deposits": 2230.49,
+     "revenue_cash_check": 48464,
+     "average_daily_balance": 12500,
+     "revenue_transfer_other": 799.52
+    }
+   ],
+   "scenarios": [
+    {
+     "key": "as_is",
+     "note": "True revenue $23,126/mo with $0/day existing debits netted out; revenue-bound.",
+     "label": "As-is (current verdict)",
+     "capacity_per_day": 110.12,
+     "affordable_vs_ask": {
+      "delta": -20211.56,
+      "status": "red"
+     },
+     "binding_constraint": "revenue",
+     "max_affordable_advance": 9788.44
+    },
+    {
+     "key": "revenue_all_real",
+     "note": "Credits the full $25,143/mo of reported deposits (no padding stripped); existing debits unchanged.",
+     "label": "If all stated revenue were real",
+     "capacity_per_day": 119.73,
+     "affordable_vs_ask": {
+      "delta": -19357.33,
+      "status": "red"
+     },
+     "binding_constraint": "revenue",
+     "max_affordable_advance": 10642.67
+    },
+    {
+     "key": "debt_restructured",
+     "note": "UPPER BOUND \u2014 assumes existing positions FULLY cleared; post-restructure reality lands between as-is and this.",
+     "label": "If existing positions were restructured (upper bound)",
+     "capacity_per_day": 110.12,
+     "affordable_vs_ask": {
+      "delta": -20211.56,
+      "status": "red"
+     },
+     "binding_constraint": "revenue",
+     "max_affordable_advance": 9788.44
+    },
+    {
+     "key": "both",
+     "note": "Absolute ceiling \u2014 full stated revenue AND zero existing debits; every real position lands below this.",
+     "label": "Both (absolute ceiling)",
+     "capacity_per_day": 119.73,
+     "affordable_vs_ask": {
+      "delta": -19357.33,
+      "status": "red"
+     },
+     "binding_constraint": "revenue",
+     "max_affordable_advance": 10642.67
+    }
+   ],
+   "affordability": {
+    "factor_rate": 1.35,
+    "conservative": {
+     "affordable_daily": false,
+     "affordable_weekly": false,
+     "max_advance_daily": 9540.44,
+     "max_daily_payment": 107.33,
+     "max_advance_weekly": 10017.32,
+     "max_weekly_payment": 520.13,
+     "monthly_revenue_basis": 22539.12
+    },
+    "balance_basis": 1850,
+    "affordable_daily": false,
+    "amount_requested": 30000,
+    "affordable_weekly": false,
+    "max_advance_daily": 9788.44,
+    "max_daily_payment": 110.12,
+    "term_weekly_weeks": 26,
+    "balance_buffer_pct": 50,
+    "max_advance_weekly": 10278.28,
+    "max_weekly_payment": 533.68,
+    "term_daily_biz_days": 120,
+    "existing_daily_debit": 0,
+    "monthly_revenue_basis": 23126.12,
+    "required_daily_payment": 337.5,
+    "required_weekly_payment": 1557.69,
+    "binding_constraint_daily": "revenue",
+    "binding_constraint_weekly": "revenue",
+    "max_payment_pct_of_revenue": 10,
+    "existing_monthly_debt_service": 0
+   },
+   "negative_days": 0,
+   "months_covered": 4,
+   "document_ledger": [
+    {
+     "month": "November 2026",
+     "detail": "5 deposit line(s), 2 debit line(s)",
+     "source": "statement_pdf",
+     "status": "analyzed",
+     "filename": "statement-1.pdf",
+     "account_last4": "0000"
+    },
+    {
+     "month": "October 2026",
+     "detail": "14 deposit line(s), 0 debit line(s)",
+     "source": "statement_pdf",
+     "status": "analyzed",
+     "filename": "statement-2.pdf",
+     "account_last4": "0000"
+    },
+    {
+     "month": "September 2026",
+     "detail": "3 deposit line(s), 0 debit line(s)",
+     "source": "statement_pdf",
+     "status": "analyzed",
+     "filename": "statement-3.pdf",
+     "account_last4": "0000"
+    },
+    {
+     "month": "August 2026",
+     "detail": "7 deposit line(s), 0 debit line(s)",
+     "source": "statement_pdf",
+     "status": "analyzed",
+     "filename": "statement-4.pdf",
+     "account_last4": "0000"
+    }
+   ],
+   "active_positions": [],
+   "debt_service_pct": 0,
+   "avg_daily_balance": 4862.5,
+   "est_open_positions": 0,
+   "collection_activity": {
+    "note": "No collection activity found in the 4 statement month(s) read \u2014 no debt-settlement servicer debits, garnishments, levies, judgments or collection-agency debits appeared in them. That is what these statements show; it is not a representation that none exists outside them.",
+    "items": [],
+    "types": [],
+    "detected": false,
+    "confidence": "low",
+    "months_read": 4,
+    "total_amount": 0,
+    "monthly_count": 0,
+    "ucc_corroboration": null,
+    "documents_unreadable": 0,
+    "months_with_activity": 0,
+    "settlement_servicers": []
+   },
+   "est_outstanding_low": 0,
+   "est_outstanding_mid": 0,
+   "worst_month_revenue": 2639.25,
+   "est_outstanding_high": 0,
+   "latest_statement_month": "November 2026",
+   "max_affordable_advance": 18170.9,
+   "latest_month_is_partial": false,
+   "true_avg_monthly_revenue": 23126.12,
+   "questionable_revenue_by_payer": [
+    {
+     "label": "payer-1",
+     "total": 2348,
+     "monthly": 587,
+     "payer_key": "payer-1",
+     "descriptors": [
+      {
+       "total": 2348,
+       "descriptor": "payer-1"
+      }
+     ]
+    }
+   ],
+   "conservative_avg_monthly_revenue": 22539.12,
+   "conservative_max_affordable_advance": 17708.9
+  }
+ },
+ {
+  "id": "2f012cee-ca12-4a70-aefd-b35acdd2947f",
+  "label": "tx-100k-ask-counter-wc",
+  "amount_requested": "100000",
+  "use_of_funds": "Working capital",
+  "monthly_revenue": "35000.00",
+  "annual_revenue": null,
+  "time_in_business": 108,
+  "credit_score_range": null,
+  "address_state": "TX",
+  "industry": null,
+  "other_docs": 0,
+  "metrics": {
+   "profile": {
+    "excluded_note": [
+     {
+      "reason": "does not fund HI, CA, TX, NY \u2014 merchant is in TX",
+      "lender_id": "2d0c17c7-a33e-4d14-8006-239eef12aedc",
+      "company_name": "Capital Express LLC"
+     },
+     {
+      "reason": "does not fund TX \u2014 merchant is in TX",
+      "lender_id": "9febee92-8e7b-48df-9a98-7d55a2a7759f",
+      "company_name": "Cobalt Funding Solutions"
+     },
+     {
+      "reason": "does not fund CA, VA, TX \u2014 merchant is in TX",
+      "lender_id": "74792de1-ecbc-4d8b-b158-f91ef9fc8013",
+      "company_name": "Highland Hill Capital"
+     },
+     {
+      "reason": "does not fund TX, ND \u2014 merchant is in TX",
+      "lender_id": "ba3d03cc-6342-433d-a919-fb48cb009265",
+      "company_name": "True Advance Funding"
+     },
+     {
+      "reason": "$23,875/mo true revenue, they need $25,000",
+      "lender_id": "c15965db-d3c5-4424-b59d-adeb098d22fa",
+      "company_name": "Cashable"
+     },
+     {
+      "reason": "$23,875/mo true revenue, they need $60,000",
+      "lender_id": "076e426f-07e4-485c-a811-1803dd18b035",
+      "company_name": "FundKite"
+     },
+     {
+      "reason": "$23,875/mo true revenue, they need $100,000",
+      "lender_id": "c5a88bfa-86da-493f-b7d6-4968ec623c25",
+      "company_name": "Instafunders"
+     },
+     {
+      "reason": "$23,875/mo true revenue, they need $40,000",
+      "lender_id": "c5094486-c4bd-4c8a-8399-211efa2e4a48",
+      "company_name": "Instagreen Capital"
+     },
+     {
+      "reason": "$23,875/mo true revenue, they need $25,000",
+      "lender_id": "f73a9f64-d776-47a4-a0ac-b0a25a559faa",
+      "company_name": "United Capital Source"
+     }
+    ],
+    "merchant_state": "TX"
+   },
+   "nsf_total": 13,
+   "per_month": [
+    {
+     "month": "March 2026",
+     "source": "statement_pdf",
+     "nsf_count": 0,
+     "holdback_pct": 0,
+     "revenue_card": 0,
+     "deposit_count": 5,
+     "negative_days": 0,
+     "true_deposits": 22511,
+     "ending_balance": 3084.39,
+     "overdraft_fees": 0,
+     "mca_daily_debit": 0,
+     "avg_daily_deposits": 1071.95,
+     "revenue_cash_check": 20911,
+     "average_daily_balance": 2919.36,
+     "revenue_transfer_other": 9100
+    },
+    {
+     "month": "April 2026",
+     "source": "statement_pdf",
+     "nsf_count": 0,
+     "holdback_pct": 7.46,
+     "revenue_card": 0,
+     "deposit_count": 10,
+     "negative_days": 0,
+     "true_deposits": 34499.78,
+     "ending_balance": 5776.37,
+     "overdraft_fees": 0,
+     "mca_daily_debit": 122.62,
+     "avg_daily_deposits": 1642.85,
+     "revenue_cash_check": 29000,
+     "average_daily_balance": 6626.07,
+     "revenue_transfer_other": 5499.78
+    },
+    {
+     "month": "May 2026",
+     "source": "statement_pdf",
+     "nsf_count": 2,
+     "holdback_pct": 0,
+     "revenue_card": 0,
+     "deposit_count": 9,
+     "negative_days": 0,
+     "true_deposits": 31616,
+     "ending_balance": 1448.7,
+     "overdraft_fees": 45,
+     "mca_daily_debit": 0,
+     "avg_daily_deposits": 1505.52,
+     "revenue_cash_check": 17216,
+     "average_daily_balance": 9539.03,
+     "revenue_transfer_other": 14400
+    },
+    {
+     "month": "June 2026",
+     "source": "statement_pdf",
+     "nsf_count": 5,
+     "holdback_pct": 0,
+     "revenue_card": 0,
+     "deposit_count": 8,
+     "negative_days": 1,
+     "true_deposits": 21390,
+     "ending_balance": 67.47,
+     "overdraft_fees": 112.5,
+     "mca_daily_debit": 0,
+     "avg_daily_deposits": 1018.57,
+     "revenue_cash_check": 17750,
+     "average_daily_balance": 2902.19,
+     "revenue_transfer_other": 3640
+    },
+    {
+     "month": "July 2026",
+     "source": "statement_pdf",
+     "nsf_count": 6,
+     "holdback_pct": 0,
+     "revenue_card": 0,
+     "deposit_count": 12,
+     "negative_days": 5,
+     "true_deposits": 9359.43,
+     "ending_balance": 183.72,
+     "overdraft_fees": 135,
+     "mca_daily_debit": 0,
+     "avg_daily_deposits": 445.69,
+     "revenue_cash_check": 4575,
+     "average_daily_balance": 349.41,
+     "revenue_transfer_other": 11498.12
+    }
+   ],
+   "scenarios": [
+    {
+     "key": "as_is",
+     "note": "True revenue $23,875/mo with $0/day existing debits netted out; revenue-bound.",
+     "label": "As-is (current verdict)",
+     "capacity_per_day": 113.69,
+     "affordable_vs_ask": {
+      "delta": -14894.22,
+      "status": "red"
+     },
+     "binding_constraint": "revenue",
+     "max_affordable_advance": 10105.78
+    },
+    {
+     "key": "revenue_all_real",
+     "note": "Credits the full $26,718/mo of reported deposits (no padding stripped); existing debits unchanged.",
+     "label": "If all stated revenue were real",
+     "capacity_per_day": 127.23,
+     "affordable_vs_ask": {
+      "delta": -13690.67,
+      "status": "red"
+     },
+     "binding_constraint": "revenue",
+     "max_affordable_advance": 11309.33
+    },
+    {
+     "key": "debt_restructured",
+     "note": "UPPER BOUND \u2014 assumes existing positions FULLY cleared; post-restructure reality lands between as-is and this.",
+     "label": "If existing positions were restructured (upper bound)",
+     "capacity_per_day": 113.69,
+     "affordable_vs_ask": {
+      "delta": -14894.22,
+      "status": "red"
+     },
+     "binding_constraint": "revenue",
+     "max_affordable_advance": 10105.78
+    },
+    {
+     "key": "both",
+     "note": "Absolute ceiling \u2014 full stated revenue AND zero existing debits; every real position lands below this.",
+     "label": "Both (absolute ceiling)",
+     "capacity_per_day": 127.23,
+     "affordable_vs_ask": {
+      "delta": -13690.67,
+      "status": "red"
+     },
+     "binding_constraint": "revenue",
+     "max_affordable_advance": 11309.33
+    }
+   ],
+   "affordability": {
+    "factor_rate": 1.35,
+    "conservative": null,
+    "balance_basis": 349.41,
+    "affordable_daily": false,
+    "amount_requested": 25000,
+    "affordable_weekly": false,
+    "max_advance_daily": 10105.78,
+    "max_daily_payment": 113.69,
+    "term_weekly_weeks": 26,
+    "balance_buffer_pct": 50,
+    "max_advance_weekly": 10611.27,
+    "max_weekly_payment": 550.97,
+    "term_daily_biz_days": 120,
+    "existing_daily_debit": 0,
+    "monthly_revenue_basis": 23875.24,
+    "required_daily_payment": 281.25,
+    "required_weekly_payment": 1298.08,
+    "binding_constraint_daily": "revenue",
+    "binding_constraint_weekly": "revenue",
+    "max_payment_pct_of_revenue": 10,
+    "existing_monthly_debt_service": 0
+   },
+   "negative_days": 6,
+   "months_covered": 5,
+   "document_ledger": [
+    {
+     "month": "May 2026",
+     "detail": "9 deposit line(s), 3 debit line(s)",
+     "source": "statement_pdf",
+     "status": "analyzed",
+     "filename": "statement-1.pdf",
+     "account_last4": "0000"
+    },
+    {
+     "month": "March 2026",
+     "detail": "9 deposit line(s), 0 debit line(s)",
+     "source": "statement_pdf",
+     "status": "analyzed",
+     "filename": "statement-2.pdf",
+     "account_last4": "0000"
+    },
+    {
+     "month": "June 2026",
+     "detail": "7 deposit line(s), 0 debit line(s)",
+     "source": "statement_pdf",
+     "status": "analyzed",
+     "filename": "statement-3.pdf",
+     "account_last4": "0000"
+    },
+    {
+     "month": "July 2026",
+     "detail": "15 deposit line(s), 1 debit line(s)",
+     "source": "statement_pdf",
+     "status": "analyzed",
+     "filename": "statement-4.pdf",
+     "account_last4": "0000"
+    },
+    {
+     "month": "April 2026",
+     "detail": "11 deposit line(s), 11 debit line(s)",
+     "source": "statement_pdf",
+     "status": "analyzed",
+     "filename": "statement-5.pdf",
+     "account_last4": "0000"
+    }
+   ],
+   "active_positions": [],
+   "debt_service_pct": 0,
+   "avg_daily_balance": 4467.21,
+   "est_open_positions": 0,
+   "collection_activity": {
+    "note": "No collection activity detected. 2 debit(s) carried collections-adjacent wording but read as ordinary business payments \u2014 not flagged.",
+    "items": [
+     {
+      "date": "5/7/2026",
+      "desc": "(description removed)",
+      "type": "judgment",
+      "month": "May 2026",
+      "amount": 8.85,
+      "source": "ai",
+      "confidence": "low"
+     },
+     {
+      "date": "5/7/2026",
+      "desc": "(description removed)",
+      "type": "judgment",
+      "month": "May 2026",
+      "amount": 300,
+      "source": "ai",
+      "confidence": "low"
+     }
+    ],
+    "types": [],
+    "detected": false,
+    "confidence": "low",
+    "total_amount": 0,
+    "monthly_count": 0,
+    "ucc_corroboration": null,
+    "months_with_activity": 0
+   },
+   "est_outstanding_low": 0,
+   "est_outstanding_mid": 0,
+   "worst_month_revenue": 9359.43,
+   "est_outstanding_high": 0,
+   "latest_statement_month": "July 2026",
+   "max_affordable_advance": 18759.4,
+   "latest_month_is_partial": true,
+   "true_avg_monthly_revenue": 23875.24,
+   "questionable_revenue_by_payer": null,
+   "conservative_avg_monthly_revenue": 23875.24,
+   "conservative_max_affordable_advance": 18759.4
+  }
+ },
+ {
+  "id": "bbc6bd5d-df03-4163-9813-0a82dae722f2",
+  "label": "fl-200k-ask-term",
+  "amount_requested": "200000",
+  "use_of_funds": "Working Capital",
+  "monthly_revenue": "150000.00",
+  "annual_revenue": null,
+  "time_in_business": null,
+  "credit_score_range": null,
+  "address_state": "FL",
+  "industry": "Artificial turf installation",
+  "other_docs": 0,
+  "metrics": {
+   "profile": {
+    "excluded_note": [],
+    "merchant_state": "FL"
+   },
+   "nsf_total": 0,
+   "per_month": [
+    {
+     "month": "May 2026",
+     "source": "statement_pdf",
+     "nsf_count": 0,
+     "holdback_pct": 0,
+     "revenue_card": 0,
+     "deposit_count": 7,
+     "negative_days": 0,
+     "true_deposits": 87309.03,
+     "ending_balance": 14938.39,
+     "overdraft_fees": 0,
+     "mca_daily_debit": 0,
+     "avg_daily_deposits": 4157.57,
+     "revenue_cash_check": 54869.17,
+     "average_daily_balance": 31270,
+     "revenue_transfer_other": 95568.11
+    },
+    {
+     "month": "June 2026",
+     "source": "statement_pdf",
+     "nsf_count": 0,
+     "holdback_pct": 0,
+     "revenue_card": 0,
+     "deposit_count": 7,
+     "negative_days": 7,
+     "true_deposits": 97450.94,
+     "ending_balance": 17505.64,
+     "overdraft_fees": 0,
+     "mca_daily_debit": 0,
+     "avg_daily_deposits": 4640.52,
+     "revenue_cash_check": 68418.95,
+     "average_daily_balance": 9174.65,
+     "revenue_transfer_other": 97062.78
+    },
+    {
+     "month": "July 2026",
+     "source": "statement_pdf",
+     "nsf_count": 0,
+     "holdback_pct": 0,
+     "revenue_card": 0,
+     "deposit_count": 7,
+     "negative_days": 0,
+     "true_deposits": 104858.83,
+     "ending_balance": 20667.75,
+     "overdraft_fees": 0,
+     "mca_daily_debit": 0,
+     "avg_daily_deposits": 4993.28,
+     "revenue_cash_check": 75314.37,
+     "average_daily_balance": 28243.9,
+     "revenue_transfer_other": 106609.09
+    },
+    {
+     "month": "August 2026",
+     "source": "statement_pdf",
+     "nsf_count": 0,
+     "holdback_pct": 0,
+     "revenue_card": 0,
+     "deposit_count": 7,
+     "negative_days": 5,
+     "true_deposits": 120038.22,
+     "ending_balance": 23944.23,
+     "overdraft_fees": 0,
+     "mca_daily_debit": 0,
+     "avg_daily_deposits": 5716.11,
+     "revenue_cash_check": 73009.89,
+     "average_daily_balance": 13903.5,
+     "revenue_transfer_other": 127108.78
+    },
+    {
+     "month": "September 2026",
+     "source": "statement_pdf",
+     "nsf_count": 0,
+     "holdback_pct": 0,
+     "revenue_card": 0,
+     "deposit_count": 7,
+     "negative_days": 4,
+     "true_deposits": 137449.07,
+     "ending_balance": 27518,
+     "overdraft_fees": 0,
+     "mca_daily_debit": 0,
+     "avg_daily_deposits": 6545.19,
+     "revenue_cash_check": 82371.54,
+     "average_daily_balance": 15545.23,
+     "revenue_transfer_other": 138175.85
+    }
+   ],
+   "scenarios": [
+    {
+     "key": "as_is",
+     "note": "True revenue $109,421/mo with $0/day existing debits netted out; revenue-bound.",
+     "label": "As-is (current verdict)",
+     "capacity_per_day": 521.05,
+     "affordable_vs_ask": {
+      "delta": -153684.44,
+      "status": "red"
+     },
+     "binding_constraint": "revenue",
+     "max_affordable_advance": 46315.56
+    },
+    {
+     "key": "revenue_all_real",
+     "note": "Credits the full $183,702/mo of reported deposits (no padding stripped); existing debits unchanged.",
+     "label": "If all stated revenue were real",
+     "capacity_per_day": 874.77,
+     "affordable_vs_ask": {
+      "delta": -122242.67,
+      "status": "red"
+     },
+     "binding_constraint": "revenue",
+     "max_affordable_advance": 77757.33
+    },
+    {
+     "key": "debt_restructured",
+     "note": "UPPER BOUND \u2014 assumes existing positions FULLY cleared; post-restructure reality lands between as-is and this.",
+     "label": "If existing positions were restructured (upper bound)",
+     "capacity_per_day": 521.05,
+     "affordable_vs_ask": {
+      "delta": -153684.44,
+      "status": "red"
+     },
+     "binding_constraint": "revenue",
+     "max_affordable_advance": 46315.56
+    },
+    {
+     "key": "both",
+     "note": "Absolute ceiling \u2014 full stated revenue AND zero existing debits; every real position lands below this.",
+     "label": "Both (absolute ceiling)",
+     "capacity_per_day": 874.77,
+     "affordable_vs_ask": {
+      "delta": -122242.67,
+      "status": "red"
+     },
+     "binding_constraint": "revenue",
+     "max_affordable_advance": 77757.33
+    }
+   ],
+   "affordability": {
+    "factor_rate": 1.35,
+    "conservative": null,
+    "balance_basis": 9174.65,
+    "affordable_daily": false,
+    "amount_requested": 200000,
+    "affordable_weekly": false,
+    "max_advance_daily": 46315.56,
+    "max_daily_payment": 521.05,
+    "term_weekly_weeks": 26,
+    "balance_buffer_pct": 50,
+    "max_advance_weekly": 48631.75,
+    "max_weekly_payment": 2525.11,
+    "term_daily_biz_days": 120,
+    "existing_daily_debit": 0,
+    "monthly_revenue_basis": 109421.22,
+    "required_daily_payment": 2250,
+    "required_weekly_payment": 10384.62,
+    "binding_constraint_daily": "revenue",
+    "binding_constraint_weekly": "revenue",
+    "max_payment_pct_of_revenue": 10,
+    "existing_monthly_debt_service": 0
+   },
+   "negative_days": 16,
+   "months_covered": 5,
+   "document_ledger": [
+    {
+     "month": "September 2026",
+     "detail": "11 deposit line(s), 0 debit line(s)",
+     "source": "statement_pdf",
+     "status": "analyzed",
+     "filename": "statement-1.pdf",
+     "account_last4": "0000"
+    },
+    {
+     "month": "September 2026",
+     "detail": "same statement as \"statement.pdf\" \u2014 deduplicated, not double-counted",
+     "source": "statement_pdf",
+     "status": "duplicate",
+     "filename": "statement-2.pdf",
+     "account_last4": "0000"
+    },
+    {
+     "month": "July 2026",
+     "detail": "11 deposit line(s), 0 debit line(s)",
+     "source": "statement_pdf",
+     "status": "analyzed",
+     "filename": "statement-3.pdf",
+     "account_last4": "0000"
+    },
+    {
+     "month": "May 2026",
+     "detail": "11 deposit line(s), 0 debit line(s)",
+     "source": "statement_pdf",
+     "status": "analyzed",
+     "filename": "statement-4.pdf",
+     "account_last4": "0000"
+    },
+    {
+     "month": "May 2026",
+     "detail": "same statement as \"statement.pdf\" \u2014 deduplicated, not double-counted",
+     "source": "statement_pdf",
+     "status": "duplicate",
+     "filename": "statement-5.pdf",
+     "account_last4": "0000"
+    },
+    {
+     "month": "June 2026",
+     "detail": "11 deposit line(s), 0 debit line(s)",
+     "source": "statement_pdf",
+     "status": "analyzed",
+     "filename": "statement-6.pdf",
+     "account_last4": "0000"
+    },
+    {
+     "month": "August 2026",
+     "detail": "11 deposit line(s), 0 debit line(s)",
+     "source": "statement_pdf",
+     "status": "analyzed",
+     "filename": "statement-7.pdf",
+     "account_last4": "0000"
+    }
+   ],
+   "active_positions": [],
+   "debt_service_pct": 0,
+   "avg_daily_balance": 19627.46,
+   "est_open_positions": 0,
+   "collection_activity": {
+    "note": "No collection activity found in the 5 statement month(s) read \u2014 no debt-settlement servicer debits, garnishments, levies, judgments or collection-agency debits appeared in them. That is what these statements show; it is not a representation that none exists outside them.",
+    "items": [],
+    "types": [],
+    "detected": false,
+    "confidence": "low",
+    "months_read": 5,
+    "total_amount": 0,
+    "monthly_count": 0,
+    "ucc_corroboration": null,
+    "documents_unreadable": 0,
+    "months_with_activity": 0,
+    "settlement_servicers": []
+   },
+   "est_outstanding_low": 0,
+   "est_outstanding_mid": 0,
+   "worst_month_revenue": 87309.03,
+   "est_outstanding_high": 0,
+   "latest_statement_month": "September 2026",
+   "max_affordable_advance": 85973.8,
+   "latest_month_is_partial": false,
+   "true_avg_monthly_revenue": 109421.22,
+   "questionable_revenue_by_payer": [],
+   "conservative_avg_monthly_revenue": 109421.22,
+   "conservative_max_affordable_advance": 85973.8
+  }
+ }
+]
