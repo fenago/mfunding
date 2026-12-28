@@ -5,8 +5,12 @@
 //     []     = funds every state (sourced)      NULL = not on file → "confirm"
 //     [..]   = states that program does not fund
 // This script SELECTs those rows and compares them, state by state, with what the
-// engine's copy would decide. Exit 1 on any difference. Run it after editing either
-// side (and before a deploy that touches product fit):
+// engine's copy would decide. Run it after editing either side; the deploy script
+// runs it as a gate before deploying underwrite-deal (scripts/deploy-edge-function.sh).
+//
+//   exit 0 = compared, no drift      exit 1 = DRIFT (a deploy must refuse)
+//   exit 2 = could NOT compare (no token, network, unreadable answer) — that is
+//            "unchecked", never "no drift"; the deploy script warns loudly on it.
 //
 //   SUPABASE_ACCESS_TOKEN=… deno run -A scripts/check-state-coverage-drift.ts
 //
@@ -16,7 +20,11 @@ import { LINES, STATE_COVERAGE, type StateCoverageRow } from "../supabase/functi
 
 const REF = "ehibjeonqpqskhcvizow";
 const TOKEN = Deno.env.get("SUPABASE_ACCESS_TOKEN");
-if (!TOKEN) throw new Error("SUPABASE_ACCESS_TOKEN is not set");
+const unreadable = (why: string): never => {
+  console.error(`UNCHECKED — state coverage could not be compared: ${why}`);
+  Deno.exit(2);
+};
+if (!TOKEN) unreadable("SUPABASE_ACCESS_TOKEN is not set");
 
 const US = "AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split(" ");
 
@@ -59,15 +67,21 @@ function engineRule(line: string, slot: Slot, product?: string) {
   );
 }
 
-const r = await fetch(`https://api.supabase.com/v1/projects/${REF}/database/query`, {
-  method: "POST",
-  headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json", "User-Agent": "curl/8" },
-  body: JSON.stringify({ query: "select lender_id, product_type, excluded_states from lender_programs" }),
-});
-const db = await r.json();
 // An unreadable answer is NOT "no drift".
-if (!r.ok || !Array.isArray(db)) throw new Error(`could not read lender_programs (${r.status}): ${JSON.stringify(db).slice(0, 200)}`);
-if (db.length === 0) throw new Error("lender_programs returned 0 rows — refusing to call that 'no drift'");
+let db: { lender_id: string; product_type: string; excluded_states: string[] | null }[] = [];
+try {
+  const r = await fetch(`https://api.supabase.com/v1/projects/${REF}/database/query`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json", "User-Agent": "curl/8" },
+    body: JSON.stringify({ query: "select lender_id, product_type, excluded_states from lender_programs" }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  db = await r.json();
+  if (!r.ok || !Array.isArray(db)) unreadable(`could not read lender_programs (${r.status}): ${JSON.stringify(db).slice(0, 200)}`);
+} catch (e) {
+  unreadable(`request failed: ${(e as Error).message}`);
+}
+if (db.length === 0) unreadable("lender_programs returned 0 rows — refusing to call that 'no drift'");
 
 let bad = 0, checked = 0;
 for (const m of MAP) {

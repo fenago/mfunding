@@ -43,11 +43,12 @@ Deno.test("Bigley (0468): no product fits, judged on conservative revenue, unrea
   ok(s.to_check.some((t) => /other document/.test(t)), "the unread 'other' file must be on the to-check list");
 });
 
-Deno.test("Flints (0497): Working Capital / Reliant at ~$20K; credit only-if; app mismatch on the list", () => {
+// $21K since the owner's ruling of 2026-12-28 (advance ceiling = the run's WEEKLY figure; it was $20K on the daily one).
+Deno.test("Flints (0497): Working Capital / Reliant at ~$21K; credit only-if; app mismatch on the list", () => {
   const s = fit("MF-2026-0497");
   ok(s.recommendation.kind === "line" && s.recommendation.line_id === "wc", `rec ${JSON.stringify(s.recommendation)}`);
   ok(/Reliant/.test(s.recommendation.funder ?? ""), `funder ${s.recommendation.funder}`);
-  ok(s.recommendation.amount === 20_000, `amount ${s.recommendation.amount}`);
+  ok(s.recommendation.amount === 21_000, `amount ${s.recommendation.amount}`);
   ok(row(s, "wc").verdict !== "no", "wc must be viable");
   ok(row(s, "term").verdict === "maybe" && /only if/.test(row(s, "term").note), `term ${JSON.stringify(row(s, "term"))}`);
   ok(s.to_check.some((t) => /Application says \$7\.7K\/mo/.test(t) && /2 accounts/.test(t)), "app-vs-statement + inter-account check");

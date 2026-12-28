@@ -85,6 +85,29 @@ for slug in "$@"; do
       || die "$slug imports _shared/productFit/, which is stale against src/. Run node scripts/sync-edge-product-fit.mjs, commit, push. Nothing was deployed."
   fi
 
+  # ── GATE 3c (underwrite-deal only): Product Fit's state gate reads a COPY of
+  #    lender_programs.excluded_states (STATE_COVERAGE in lines.ts). If the copy has
+  #    drifted from the database, the function would recommend a funder into a state
+  #    it does not fund. Read-only SELECT with the same SUPABASE_ACCESS_TOKEN GATE 5
+  #    uses — no new secret. DRIFT (exit 1) refuses. "Could not compare" (no token,
+  #    network; exit 2) is NOT a pass and NOT a refusal: it warns, like GATE 5, so a
+  #    network blip cannot block a deploy — run the script by hand in that case. ──
+  if [ "$slug" = "underwrite-deal" ]; then
+    set +e
+    NO_COLOR=1 deno run --allow-net --allow-env --allow-read scripts/check-state-coverage-drift.ts >/tmp/drift_"$slug".log 2>&1
+    DRIFT_RC=$?
+    set -e
+    if [ "$DRIFT_RC" -eq 0 ]; then
+      echo "state coverage: $(tail -1 /tmp/drift_"$slug".log)"
+    elif [ "$DRIFT_RC" -eq 1 ]; then
+      tail -25 /tmp/drift_"$slug".log >&2
+      die "$slug: STATE_COVERAGE in lines.ts has drifted from lender_programs.excluded_states. Reconcile, re-run the sync, commit, push. Nothing was deployed."
+    else
+      tail -3 /tmp/drift_"$slug".log >&2
+      echo "WARNING: state coverage was NOT compared with the database (see above) — deploying UNCHECKED. Run: deno run -A scripts/check-state-coverage-drift.ts" >&2
+    fi
+  fi
+
   # ── GATE 4: it must typecheck. `supabase functions deploy` will not do this. ──
   if [ -z "${SKIP_DENO_CHECK:-}" ]; then
     NO_COLOR=1 deno check --node-modules-dir=auto "supabase/functions/$slug/index.ts" >/tmp/dc_"$slug".log 2>&1 \

@@ -95,7 +95,7 @@ export default function ProductFitSummary({ fit }: { fit: UwFitSnapshot | null |
         {ceiling && (ceiling.advance != null || ceiling.credit != null) && (
           <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-2">
             This run supports up to{" "}
-            {ceiling.advance != null && <>{fmtCeil(ceiling.advance)} as an advance</>}
+            {ceiling.advance != null && <>{fmtCeil(ceiling.advance)} as an advance (on a weekly payment)</>}
             {ceiling.advance != null && ceiling.credit != null && " · "}
             {ceiling.credit != null && <>{fmtCeil(ceiling.credit)} as a loan or line of credit</>}
             {ceiling.ask != null && <> · asked for {fmtK(ceiling.ask)}</>}. No amount here goes above that.

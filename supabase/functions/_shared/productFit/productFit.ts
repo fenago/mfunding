@@ -159,8 +159,13 @@ export type FitInput = {
   /**
    * UNDERWRITING IS THE CEILING. When the input comes from an underwriting run
    * (revenueSource "verified"), no line may be sized above what that run supports:
-   *   · advance lines → `maxAffordableAdvance` (the run's as-is STRUCTURED figure —
-   *     its daily-debit capacity after the balance buffer; see verifiedMaxAdvance);
+   *   · advance lines → `maxAffordableAdvance` (the run's as-is STRUCTURED figure on
+   *     a WEEKLY payment, after the balance buffer; see verifiedMaxAdvance).
+   *     OWNER RULING 2026-12-28: weekly, not daily. The weekly figure is a little
+   *     higher and makes more deals placeable — on the Texas run that started this
+   *     hardening it is $10,278 against $9,788 daily, which clears a $10K funder
+   *     minimum the daily figure missed. A run with no weekly figure falls back to
+   *     the daily one (never to zero);
    *   · credit lines  → `creditCeiling` (the run's BROAD ceiling,
    *     metrics.max_affordable_advance: holdback-ceiling × revenue − existing debits
    *     over a 120-business-day term). The structured figure prices a short daily /
@@ -1258,21 +1263,25 @@ export function inputFromMetrics(m: Record<string, unknown>): Partial<FitInput> 
  * × revenue); the as-is scenario also applies the balance buffer, and on a merchant
  * with thin month-end balances that is the binding limit (Flints Trucking: $49K on
  * revenue, $20K once balances bind). Quoting the revenue-only figure would put a
- * number in front of the merchant the underwriter itself rejected. Lowest of the
- * figures present; null only when none is.
+ * number in front of the merchant the underwriter itself rejected. Lower of the
+ * revenue-only ceiling and the structured (weekly) figure; null only when neither is present.
  */
 export function verifiedMaxAdvance(m: Record<string, unknown>, basis: "as_is" | "conservative" = "as_is"): number | null {
   const aff = (m.affordability ?? null) as Record<string, unknown> | null;
+  // OWNER RULING 2026-12-28 — the structured figure is the WEEKLY one. The as-is
+  // scenario's own number is the DAILY figure (identical to affordability.
+  // max_advance_daily on every stored run that has both, checked 2026-12-28), so
+  // it is only the fallback when the run carries no weekly figure — then daily.
+  // A missing weekly figure is never read as zero.
   if (basis === "conservative") {
     const c = (aff?.conservative ?? null) as Record<string, unknown> | null;
-    const xs = [n(m.conservative_max_affordable_advance), n(c?.max_advance_daily)].filter((x): x is number => x !== null);
+    const xs = [n(m.conservative_max_affordable_advance), n(c?.max_advance_weekly) ?? n(c?.max_advance_daily)].filter((x): x is number => x !== null);
     return xs.length ? Math.max(0, Math.min(...xs)) : null;
   }
   const sc = Array.isArray(m.scenarios) ? (m.scenarios as { key?: string; max_affordable_advance?: unknown }[]) : [];
   const asIs = sc.find((s) => s?.key === "as_is");
-  const xs = [n(m.max_affordable_advance), n(asIs?.max_affordable_advance), asIs ? null : n(aff?.max_advance_daily)].filter(
-    (x): x is number => x !== null,
-  );
+  const structured = n(aff?.max_advance_weekly) ?? n(asIs?.max_affordable_advance) ?? n(aff?.max_advance_daily);
+  const xs = [n(m.max_affordable_advance), structured].filter((x): x is number => x !== null);
   return xs.length ? Math.max(0, Math.min(...xs)) : null;
 }
 

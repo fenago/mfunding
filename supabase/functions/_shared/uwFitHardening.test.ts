@@ -59,21 +59,37 @@ Deno.test("3G fixture (6c067702): not GoKapital, not $30K, no Texas violation", 
   ok(term.verdict === "no" || term.funder !== "GoKapital", `term row still offers GoKapital in TX: ${J(term)}`);
 });
 
-Deno.test("3G fixture: still says YES — a right-sized path, worded as a counter with confirm items", () => {
+// OWNER RULING 2026-12-28: the advance ceiling is the run's WEEKLY figure ($10,278 here),
+// not the daily one ($9,788). That clears Reliant's $10K minimum, so Working Capital opens.
+Deno.test("3G fixture: still says YES — Working Capital at the weekly ceiling, worded as a counter with confirm items", () => {
   const r = fx("6c067702-03be-4175-9197-903645d99185");
   const s = fit(r);
   const rec = s.recommendation;
-  ok(rec.kind === "line", `a workable line exists (Micro at the supported amount) — "none" is wrong here: ${J(rec)}`);
-  ok(rec.line_id === "micro" && /Bitty/.test(rec.funder ?? ""), `expected Micro / Bitty Advance, got ${J(rec)}`);
-  ok(rec.amount >= 9_000 && rec.amount <= 10_278, `amount ${rec.amount} should be the run's ~$9–10K`);
+  ok(rec.kind === "line", `a workable line exists — "none" is wrong here: ${J(rec)}`);
+  ok(rec.line_id === "wc" && /Reliant/.test(rec.funder ?? ""), `expected Working Capital / Reliant, got ${J(rec)}`);
+  ok(rec.amount === 10_000 && rec.amount <= r.metrics.affordability.max_advance_weekly, `amount ${rec.amount} should be $10K, under the weekly $10,278`);
   ok(/^Best path: /.test(rec.headline), `an unverified pick must read "Best path: …", got "${rec.headline}"`);
   ok(/\$30K/.test(rec.detail) && /counter/i.test(rec.detail), `detail must word it as a counter to the $30K ask: "${rec.detail}"`);
   const confirm: string[] = rec.confirm ?? [];
-  ok(confirm.some((c) => /12\+ months trading/i.test(c)), `confirm TIB: ${J(confirm)}`);
-  ok(confirm.some((c) => /credit 500\+/i.test(c)), `confirm credit: ${J(confirm)}`);
-  ok(confirm.some((c) => /Confirm Bitty Advance funds TX/.test(c)), `Bitty's state coverage is not on file — must be a confirm item, never a fail: ${J(confirm)}`);
-  ok(s.to_check.some((t: string) => /Bitty Advance funds TX/.test(t)), `state confirm also on to_check: ${J(s.to_check)}`);
+  ok(confirm.some((c) => /6\+ months trading/i.test(c)), `confirm TIB: ${J(confirm)}`);
+  ok(confirm.some((c) => /NSF/.test(c)), `confirm Reliant's NSF tolerance: ${J(confirm)}`);
+  ok(rec.alternatives[0]?.line_id === "micro" && rec.alternatives[0]?.funder === "Bitty Advance", `Micro / Bitty is the named fallback: ${J(rec.alternatives)}`);
   ok(!/\bloan\b/i.test(rec.headline + " " + rec.detail), "an advance line must never be called a loan");
+});
+
+Deno.test("3G fixture with NO weekly figure: falls back to the daily figure (never zero) — Micro / Bitty at ~$9K, state coverage a confirm item", () => {
+  const r = fx("6c067702-03be-4175-9197-903645d99185");
+  const { max_advance_weekly: _w, ...aff } = r.metrics.affordability;
+  const m = { ...r.metrics, affordability: aff };
+  const s = fit({ ...r, metrics: m });
+  const rec = s.recommendation;
+  ok(rec.kind === "line" && rec.line_id === "micro" && /Bitty/.test(rec.funder ?? ""), `expected Micro / Bitty Advance, got ${J(rec)}`);
+  ok(rec.amount === 9_000 && rec.ceiling.advance === 9788.44, `daily fallback: amount ${rec.amount}, ceiling ${J(rec.ceiling)}`);
+  const confirm: string[] = rec.confirm ?? [];
+  ok(confirm.some((c) => /12\+ months trading/i.test(c)) && confirm.some((c) => /credit 500\+/i.test(c)), `confirm TIB + credit: ${J(confirm)}`);
+  ok(confirm.some((c) => /Confirm Bitty Advance funds TX/.test(c)), `Bitty's state coverage is not on file — a confirm item, never a fail: ${J(confirm)}`);
+  ok(s.to_check.some((t: string) => /Bitty Advance funds TX/.test(t)), `state confirm also on to_check: ${J(s.to_check)}`);
+  ok(checkUwFitInvariants(s, m, { state: "TX" }).length === 0, "invariants");
 });
 
 Deno.test("3G fixture: shows its work — engine v2, gates passed (with cite) and gates unverified", () => {
@@ -82,12 +98,13 @@ Deno.test("3G fixture: shows its work — engine v2, gates passed (with cite) an
   const rec = s.recommendation;
   ok(Array.isArray(rec.passed) && rec.passed.length >= 2, `passed gates: ${J(rec.passed)}`);
   ok(rec.passed.every((g: any) => g.label && g.detail), "every passed gate carries what was compared");
-  ok(rec.passed.some((g: any) => g.cite && /Bitty/.test(g.cite)), `passed gates cite the funder's box row: ${J(rec.passed)}`);
+  ok(rec.passed.some((g: any) => g.cite && /Reliant/.test(g.cite)), `passed gates cite the funder's box row: ${J(rec.passed)}`);
+  ok(rec.passed.some((g: any) => /Funds every state/.test(g.label) && /TX/.test(g.detail)), `the state gate is among the passed ones: ${J(rec.passed)}`);
   ok(Array.isArray(rec.unverified) && rec.unverified.length >= 2, `unverified gates: ${J(rec.unverified)}`);
-  ok(rec.ceiling && rec.ceiling.advance <= 10_278 && rec.ceiling.credit <= 18_171, `ceilings: ${J(rec.ceiling)}`);
+  ok(rec.ceiling && rec.ceiling.advance === 10278.28 && rec.ceiling.credit <= 18_171, `ceilings: ${J(rec.ceiling)}`);
   // Why the others are out is carried, and the state failures name the state.
   const out: any[] = rec.ruled_out ?? [];
-  ok(out.some((o) => o.line_id === "term"), `term must be listed as ruled out: ${J(out)}`);
+  ok(out.some((o) => o.line_id === "term" && !o.workable), `term must be listed as ruled out: ${J(out)}`);
   ok(out.some((o) => o.line_id === "bridge" && /TX/.test(o.reason)), `bridge ruled out on TX: ${J(out)}`);
 });
 
@@ -154,21 +171,24 @@ Deno.test("YES — unknown TIB and credit do not block: the run as saved is a be
   ok(rec.amount <= runCeilings(r.metrics).credit!, `credit is capped at the run's broad ceiling: ${rec.amount}`);
   ok(rec.confirm.some((c: string) => /months trading/.test(c)) && rec.confirm.some((c: string) => /Credit 550\+/.test(c)), `confirm ${J(rec.confirm)}`);
   ok(/^Counter: the \$200K ask/.test(rec.detail) && /loan/.test(rec.detail), `a credit product uses lending words: "${rec.detail}"`);
-  ok(rec.alternatives.some((a: any) => a.line_id === "wc" && a.amount === 46_000), `advance fallback at the structured figure: ${J(rec.alternatives)}`);
+  ok(rec.alternatives.some((a: any) => a.line_id === "wc" && a.amount === 48_000), `advance fallback at the weekly structured figure: ${J(rec.alternatives)}`);
   ok(checkUwFitInvariants(s, r.metrics, { state: r.address_state }).length === 0, "invariants");
 });
 
 Deno.test("fall-through: when the run itself rules the pick out, the next workable line leads — not 'none'", () => {
   const r = fx("6c067702-03be-4175-9197-903645d99185");
+  const reliant = { lender_id: "9e82cb23-5bb0-4a19-980b-28bb67431151", company_name: "Reliant Funding", reason: "test: ruled out by the run" };
   const bitty = { lender_id: "46bcc237-2837-4316-8afc-6939542411e6", company_name: "Bitty Advance", reason: "test: ruled out by the run" };
-  const m = { ...r.metrics, profile: { ...r.metrics.profile, excluded_note: [...r.metrics.profile.excluded_note, bitty] } };
-  const s = fit({ ...r, metrics: m });
-  ok(s.recommendation.kind === "line" && s.recommendation.funder !== "Bitty Advance", `rec ${J(s.recommendation)}`);
-  ok(s.recommendation.line_id === "gig", `Gig is the remaining workable line at the supported amount: ${J(s.recommendation)}`);
-  ok(checkUwFitInvariants(s, m, { state: "TX" }).length === 0, "invariants");
+  const withOut = (xs: unknown[]) => ({ ...r.metrics, profile: { ...r.metrics.profile, excluded_note: [...r.metrics.profile.excluded_note, ...xs] } });
+  const s1 = fit({ ...r, metrics: withOut([reliant]) });
+  ok(s1.recommendation.kind === "line" && s1.recommendation.funder !== "Reliant Funding", `Reliant out → ${J(s1.recommendation)}`);
+  ok(checkUwFitInvariants(s1, withOut([reliant]), { state: "TX" }).length === 0, "invariants (Reliant out)");
+  const s2 = fit({ ...r, metrics: withOut([reliant, bitty]) });
+  ok(s2.recommendation.kind === "line" && !["Reliant Funding", "Bitty Advance"].includes(s2.recommendation.funder), `Reliant + Bitty out → ${J(s2.recommendation)}`);
+  ok(checkUwFitInvariants(s2, withOut([reliant, bitty]), { state: "TX" }).length === 0, "invariants (both out)");
   // A "deprioritized" entry is recorded by the matcher as NOT an exclusion — it must not knock a funder out.
-  const m2 = { ...r.metrics, profile: { ...r.metrics.profile, excluded_note: [{ ...bitty, deprioritized: true }] } };
-  ok(fit({ ...r, metrics: m2 }).recommendation.funder === "Bitty Advance", "deprioritized ≠ excluded");
+  const m3 = { ...r.metrics, profile: { ...r.metrics.profile, excluded_note: [{ ...reliant, deprioritized: true }] } };
+  ok(fit({ ...r, metrics: m3 }).recommendation.funder === "Reliant Funding", "deprioritized ≠ excluded");
 });
 
 Deno.test("'nothing fits' is the last resort and still names the closest path and what would open it", () => {
