@@ -488,3 +488,10 @@ verify_jwt = true
 # ghl-email-doc-sweep.
 [functions.ghl-doc-sweep]
 verify_jwt = false
+
+# ask: the owner's general chat over the business (setter performance, submissions,
+# product fit, a deal, a funder's rules). READ-ONLY; saves conversations to
+# ask_conversations / ask_messages. Streams text/event-stream. verify_jwt = true
+# PLUS an in-code role check: admin and super_admin only, everyone else 403.
+[functions.ask]
+verify_jwt = true
