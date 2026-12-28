@@ -111,6 +111,7 @@ const LenderCatalogPage = lazyWithReload(() => import("../pages/admin/LenderCata
 const FunderCheatSheetPage = lazyWithReload(() => import("../pages/admin/FunderCheatSheetPage.tsx"));
 const ProductLinesPage = lazyWithReload(() => import("../pages/admin/ProductLinesPage.tsx"));
 const ProductFitPage = lazyWithReload(() => import("../pages/admin/ProductFitPage.tsx"));
+const AskPage = lazyWithReload(() => import("../pages/admin/AskPage.tsx"));
 const EmailPage = lazyWithReload(() => import("../pages/admin/EmailPage.tsx"));
 const ColdEmailPlannerPage = lazyWithReload(() => import("../pages/admin/ColdEmailPlannerPage.tsx"));
 const UnitEconomicsVCFPage = lazyWithReload(() => import("../pages/admin/UnitEconomicsVCFPage.tsx"));
@@ -582,6 +583,19 @@ export const routes: RouteObject[] = [
                 path: "product-fit",
                 element: <AdminOnlyProtectedRoute />,
                 children: [{ index: true, element: <ProductFitPage /> }],
+              },
+              // Ask — the general read-only chat over the whole business. Owner
+              // decision 2026-12-28: admin + super_admin only. AdminOnlyProtectedRoute
+              // bounces closers/setters; it also admits `employee`, so AskPage
+              // checks the exact role itself. /admin/ask is a new chat;
+              // /admin/ask/:conversationId is a saved one.
+              {
+                path: "ask",
+                element: <AdminOnlyProtectedRoute />,
+                children: [
+                  { index: true, element: <AskPage /> },
+                  { path: ":conversationId", element: <AskPage /> },
+                ],
               },
               // How the Dialing Machine Works — the Lists → VibeReach → WAVV →
               // Revenue Playbook one-pager. Setters (role `closer`) read it as

@@ -13,15 +13,28 @@
 //
 // Supported: # / ## / ###, ---, - and * bullets, - [ ] / - [x] checkboxes,
 // 1. ordered lists, > blockquotes, | pipe tables |, and inline **bold**,
-// *italic*, `code`, [links](url).
+// *italic*, `code`, [links](url). With `underline` on (the Ask page only),
+// a literal <u>…</u> pair is rendered as an underline — still a text node; it is
+// off by default so a contract never has markup interpreted.
 
 import type { ReactNode } from "react";
 import { headingSlugger } from "@/lib/markdownAnchors";
 
 /** Inline tokens: **bold**, *italic*, `code`, [text](url). Text nodes only. */
-function inline(text: string): ReactNode[] {
-  const parts = text.split(/(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g);
+function inlineTokens(text: string, underline = false): ReactNode[] {
+  const parts = text.split(
+    underline
+      ? /(<u>[^<]+<\/u>|\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g
+      : /(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g,
+  );
   return parts.filter(Boolean).map((part, i) => {
+    if (underline && part.startsWith("<u>") && part.endsWith("</u>")) {
+      return (
+        <u key={i} className="underline decoration-2 underline-offset-2 font-semibold text-gray-900 dark:text-white">
+          {inlineTokens(part.slice(3, -4))}
+        </u>
+      );
+    }
     if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
       return (
         <strong key={i} className="font-semibold text-gray-900 dark:text-white">
@@ -75,11 +88,15 @@ const cells = (l: string) =>
 export default function MarkdownDoc({
   source,
   anchors = false,
+  underline = false,
 }: {
   source: string;
+  /** Render a literal <u>…</u> pair as an underline (Ask answers use at most one). */
+  underline?: boolean;
   /** Give h2/h3 stable ids so a table of contents can link into the page. */
   anchors?: boolean;
 }) {
+  const inline = (text: string) => inlineTokens(text, underline);
   const lines = source.split("\n");
   const blocks: ReactNode[] = [];
   const slug = headingSlugger();
