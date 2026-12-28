@@ -26,6 +26,8 @@ import { PlaybookStyles } from "@/components/admin/funder/playbook";
 import { LinkLine, Quoted } from "@/components/admin/funder/parts";
 import { FunderProgramBox } from "@/components/admin/funder/FunderProgramBox";
 import { FunderDisclosureStyles } from "@/components/admin/funder/styles";
+import { MarketplacesPanel } from "@/components/admin/products/MarketplacesPanel";
+import type { MarketplaceKind } from "@/components/admin/products/marketplaceCatalog";
 import {
   type ProductId as CanonicalProduct,
   PRODUCT_SOURCE_COLUMNS,
@@ -548,6 +550,15 @@ const MARKETPLACES: {
   },
 ];
 
+// Which marketplace product kinds (marketplaceCatalog.ts) belong on each credit tab.
+const MARKETPLACE_KINDS_BY_TAB: Record<Exclude<ProductId, "mca">, MarketplaceKind[]> = {
+  term_loan: ["term_loan"],
+  line_of_credit: ["line_of_credit"],
+  sba: ["sba"],
+  equipment: ["equipment"],
+  asset_backed: ["receivables", "real_estate"],
+};
+
 type ProductLenderRow = ContactFields & {
   id: string;
   company_name: string;
@@ -789,6 +800,9 @@ function ProductTabView({
           </div>
         </section>
       )}
+
+      {/* Loanable and Elite Funders — after the funders and after 1 West; not live until the setting says so. */}
+      <MarketplacesPanel kinds={MARKETPLACE_KINDS_BY_TAB[product]} />
 
       {/* WHAT THE PRODUCT NEEDS */}
       <section aria-labelledby={`req-${product}`}>
@@ -1208,6 +1222,7 @@ export default function FunderCheatSheetPage() {
 
         {tab === "mca" && (
           <>
+        <MarketplacesPanel kinds={["advance"]} />
         {error && <div className="err">{error}</div>}
         {profiles.error && (
           <div className={profiles.severity === "error" ? "err" : "warn"}>{profiles.error}</div>

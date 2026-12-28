@@ -52,6 +52,8 @@ import {
 } from "@/lib/productFit";
 import { LINES, BROKER_FILING, type BrokerRegistrations } from "@/components/admin/products/lines";
 import { buildOneWestBackup, type OneWestBackup } from "@/lib/oneWestBackup";
+import { buildOtherMarketplaces, type OtherMarketplaces } from "@/lib/otherMarketplaces";
+import type { MarketplacesLive } from "@/components/admin/products/marketplaceCatalog";
 
 // v2 (2026-12-27, hardening after the GoKapital-in-Texas run): the underwriting run
 // is the ceiling on every line's amount; a funder the same run ruled out cannot be
@@ -113,6 +115,11 @@ export type UwFitRecommendation = {
   /** 1 WEST IS ALWAYS THE BACKUP (owner, 2026-12-28): which 1 West product backs this file, the file against
    *  that product's minimums, the exact documents, what the underwriter weighs and how to send it. */
   one_west_backup?: OneWestBackup;
+  /** Other marketplaces that list this product (Loanable, Elite Funders) — shown AFTER the 1 West backup, and only
+   *  for a marketplace platform_settings.marketplaces_live says is live. ABSENT when none is live (the default), so a
+   *  snapshot is then exactly what it was before they existed. Present with `settings: "unreadable"` and no options
+   *  when the setting could not be read. They are never the recommendation, an alternative or the backup. */
+  other_marketplaces?: OtherMarketplaces;
 };
 
 export type UwFitSnapshot = {
@@ -153,6 +160,11 @@ export type UwFitContext = {
   brokerRegistrations?: BrokerRegistrations | null;
   /** The setting could not be read: a needed filing becomes a confirm item, not a block. */
   brokerRegistrationsUnread?: boolean;
+  /** Which marketplaces are live — the value of platform_settings.marketplaces_live. null/absent = none (the default). */
+  marketplacesLive?: MarketplacesLive | null;
+  /** The setting could not be read (or is malformed): nobody is shown, and the snapshot says so. Not the same as absent. */
+  marketplacesLiveUnread?: boolean;
+  marketplacesLiveUnreadReason?: string | null;
   now?: Date;
 };
 
@@ -750,6 +762,26 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
     brokerRegistrationsUnread: ctx.brokerRegistrationsUnread === true,
     today: now.toISOString().slice(0, 10),
   });
+
+  // ── Other marketplaces that list this product — after 1 West, and only when the setting says they are live ──
+  const others = buildOtherMarketplaces({
+    result: backupOn,
+    primary: recommendation.line_id ? { lineId: recommendation.line_id, product: recommendation.product ?? null } : null,
+    backupProductId: recommendation.one_west_backup.product_id,
+    state: backupOn.state,
+    monthsInBusiness: n(backupIn.monthsInBusiness),
+    monthlyRevenue: n(backupIn.monthlyRevenue),
+    creditScore: backupIn.creditScore ?? null,
+    ask: ctx.ask,
+    need: ctx.need ?? null,
+    brokerRegistrations: ctx.brokerRegistrations ?? null,
+    brokerRegistrationsUnread: ctx.brokerRegistrationsUnread === true,
+    today: now.toISOString().slice(0, 10),
+    marketplacesLive: ctx.marketplacesLive ?? null,
+    marketplacesLiveUnread: ctx.marketplacesLiveUnread === true,
+    marketplacesLiveUnreadReason: ctx.marketplacesLiveUnreadReason ?? null,
+  });
+  if (others) recommendation.other_marketplaces = others;
 
   return {
     engine: UW_FIT_ENGINE,

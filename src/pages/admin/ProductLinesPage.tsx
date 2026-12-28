@@ -30,6 +30,7 @@ import { PortalLogin, type CredState, type PortalCredRow } from "@/components/ad
 import { PosterHandout } from "@/components/admin/products/PosterHandout";
 import { LineFlowView } from "@/components/admin/products/LineFlowView";
 import { BigPicture } from "@/components/admin/products/BigPicture";
+import { MarketplacesPanel } from "@/components/admin/products/MarketplacesPanel";
 
 function Slot({
   slot,
@@ -525,6 +526,9 @@ function LineView({ line, creds }: { line: ProductLine; creds: CredState }) {
             <Slot slot={line.lastResort} creds={creds} allEmpty={allEmpty} last />
           </>
         ) : null}
+
+        {/* Loanable and Elite Funders: after the direct funders and after 1 West. Not live until the setting says so. */}
+        <MarketplacesPanel lineId={line.id} />
       </Sec>
 
       {line.calculator ? (

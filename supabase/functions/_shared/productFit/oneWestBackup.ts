@@ -21,7 +21,7 @@
 //   · if no product's known minimums are met, the backup is 1 West as a LEAD, said plainly.
 // Pure and deterministic. Part of the lockstep edge copy.
 // ─────────────────────────────────────────────────────────────────────────────
-import { BROKER_CLASS_WORDS, BROKER_STATE_NAMES, type BrokerRegistrations } from "./lines.ts";
+import { BROKER_CLASS_WORDS, BROKER_STATE_NAMES, type BrokerProductClass, type BrokerRegistrations } from "./lines.ts";
 import {
   ONE_WEST_CATALOG,
   ONE_WEST_GUIDE,
@@ -124,11 +124,16 @@ function boxFails(result: FitResult, productId: OneWestProductId): BackupCheck[]
     .map((g) => ({ label: g.label, status: "fail" as const, detail: g.detail, source: `our 1 West box${g.cite?.key ? ` (${g.cite.key})` : ""}` }));
 }
 
-function registrationCheck(a: OneWestBackupArgs, p: OneWestProduct, amount: number | null): BackupCheck | null {
-  if (!p.brokerClass) return null;
-  const words = BROKER_CLASS_WORDS[p.brokerClass];
+/** OUR broker-registration gate for one product class in one state. Exported so every marketplace is gated by the same code as 1 West. */
+export function brokerRegistrationCheck(
+  a: Pick<OneWestBackupArgs, "state" | "brokerRegistrations" | "brokerRegistrationsUnread" | "today">,
+  brokerClass: BrokerProductClass | null,
+  amount: number | null,
+): BackupCheck | null {
+  if (!brokerClass) return null;
+  const words = BROKER_CLASS_WORDS[brokerClass];
   if (!a.state) return { label: `Broker registration for ${words}`, status: "confirm", detail: "the merchant's state is not known", source: "state law (our registrations)" };
-  const row = brokerFilingRow(a.state, p.brokerClass);
+  const row = brokerFilingRow(a.state, brokerClass);
   if (!row) return null;
   const where = BROKER_STATE_NAMES[a.state] ?? a.state;
   const src = `${row.cite} — read from the statute 2026-12-28, not yet confirmed by counsel`;
@@ -136,7 +141,7 @@ function registrationCheck(a: OneWestBackupArgs, p: OneWestProduct, amount: numb
     return { label: `Licence question: brokering ${words} in ${a.state}`, status: "confirm", detail: `Confirm with counsel that brokering ${words} in ${where} needs no licence`, source: src };
   if (row.upTo && amount !== null && (row.upTo.inclusive ? amount > row.upTo.amount : amount >= row.upTo.amount))
     return { label: `No broker filing in ${a.state} at this size`, status: "pass", detail: `about ${money(amount)} is above the ${money(row.upTo.amount)} threshold`, source: src };
-  if (isBrokerRegistered(a.brokerRegistrations, a.state, p.brokerClass, a.today))
+  if (isBrokerRegistered(a.brokerRegistrations, a.state, brokerClass, a.today))
     return { label: `Registered to broker ${words} in ${a.state}`, status: "pass", detail: "registration on file", source: src };
   if (a.brokerRegistrationsUnread)
     return { label: `Registered to broker ${words} in ${a.state}`, status: "confirm", detail: `Confirm we are registered to broker ${words} in ${where} — our registrations could not be read just now`, source: src };
@@ -254,7 +259,7 @@ function judge(a: OneWestBackupArgs, p: OneWestProduct): Judged {
     for (const h of a.result.hardStops.filter((x) => x.scope === "advance"))
       checks.push({ label: "No hard stop on a new advance", status: "fail", detail: h.title, source: "our hard stops" });
 
-  const reg = registrationCheck(a, p, amount);
+  const reg = brokerRegistrationCheck(a, p.brokerClass, amount);
   if (reg) checks.push(reg);
 
   return { p, checks, warnings, fails: checks.filter((c) => c.status === "fail"), amount };

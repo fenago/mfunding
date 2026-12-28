@@ -18,6 +18,7 @@
 // lists; it renders the way it always did (headline, table, "To check").
 import type { UwFitSnapshot, UwFitVerdict } from "@/lib/underwritingFit";
 import type { OneWestBackup } from "@/lib/oneWestBackup";
+import type { OtherMarketplaces } from "@/lib/otherMarketplaces";
 
 const CHECK_CLS: Record<string, string> = {
   pass: "text-emerald-700 dark:text-emerald-300",
@@ -131,6 +132,90 @@ function OneWestBackupBlock({ b }: { b: OneWestBackup }) {
   );
 }
 
+/** Other marketplaces that list this product — only ever rendered AFTER the 1 West backup, and only when the
+ *  saved fit carries the block (a marketplace was live when the run happened, or the live setting could not be read). */
+function OtherMarketplacesBlock({ o }: { o: OtherMarketplaces }) {
+  const h = "text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mt-2";
+  const li = "text-xs text-gray-800 dark:text-gray-200";
+  return (
+    <div className="mx-4 mb-3 rounded-lg border border-dashed border-gray-300 dark:border-gray-600 px-3 py-2">
+      <p className="text-sm font-semibold text-gray-900 dark:text-white">{o.heading}</p>
+      <p className="text-xs text-gray-700 dark:text-gray-300 mt-0.5">After 1 West, never instead of it or of a direct funder. {o.caution}</p>
+      {o.flag && (
+        <p className="mt-1 text-xs rounded border border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-200 px-2 py-1" role="status">
+          {o.flag}
+        </p>
+      )}
+      {o.settings === "read" && o.options.length === 0 && <p className={`${li} mt-1`}>None to offer on this file.</p>}
+      {o.options.map((x) => (
+        <div key={x.product_id} className="mt-2 rounded border border-gray-200 dark:border-gray-700 px-2 py-1.5">
+          <p className="text-xs font-semibold text-gray-900 dark:text-white">
+            {x.marketplace} — {x.our_name}
+            {x.our_name.toLowerCase() !== x.product.toLowerCase() ? ` (${x.marketplace} calls it “${x.product}”)` : ""}
+          </p>
+          <p className={li}>{x.routing}</p>
+          {x.cautions.map((c, i) => (
+            <p key={i} className="mt-1 text-xs rounded border border-red-300 bg-red-50 text-red-900 dark:border-red-700 dark:bg-red-900/30 dark:text-red-200 px-2 py-1">
+              {c}
+            </p>
+          ))}
+          <p className="text-[11px] text-gray-600 dark:text-gray-400 mt-1">
+            {x.marketplace} prints: {x.facts.amount} · {x.facts.term} · {x.facts.payment} · closes in {x.facts.close_time} · minimums: {x.facts.minimums} ({x.source})
+          </p>
+          <p className={h}>Minimums check</p>
+          <ul className="mt-0.5 space-y-0.5">
+            {x.minimums.map((c, i) => (
+              <li key={i} className={li}>
+                <span className={`font-semibold ${CHECK_CLS[c.status]}`}>{CHECK_WORD[c.status]}:</span> {c.label} — {c.detail}
+              </li>
+            ))}
+          </ul>
+          <p className={h}>Documents</p>
+          {x.documents ? (
+            <ul className="list-disc pl-5 mt-0.5 space-y-0.5">
+              {x.documents.map((d, i) => (
+                <li key={i} className={li}>
+                  {d.ours}
+                  {d.ours.toLowerCase() !== d.printed.toLowerCase() ? ` (${x.marketplace} prints: “${d.printed}”)` : ""}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className={li}>{x.documents_note}</p>
+          )}
+          <p className={h}>How to send</p>
+          <ul className="list-disc pl-5 mt-0.5 space-y-0.5">
+            {x.how_to_send.map((s, i) => (
+              <li key={i} className={li}>
+                {s}
+              </li>
+            ))}
+          </ul>
+          <p className={`${li} mt-1`}>
+            <span className="font-semibold">Who works the merchant:</span> {x.who_works_merchant}
+          </p>
+        </div>
+      ))}
+      {o.not_shown.length > 0 && (
+        <details className="mt-2">
+          <summary className="text-[11px] text-gray-600 dark:text-gray-400 cursor-pointer">Not offered on this file ({o.not_shown.length})</summary>
+          <ul className="list-disc pl-5 mt-0.5 space-y-0.5">
+            {o.not_shown.map((n, i) => (
+              <li key={i} className={li}>
+                <span className="font-semibold">
+                  {n.marketplace}
+                  {n.product ? ` — ${n.product}` : ""}:
+                </span>{" "}
+                {n.reason}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
 const VERDICT: Record<UwFitVerdict, { label: string; cls: string }> = {
   fits: { label: "Fits", cls: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300" },
   maybe: { label: "Maybe", cls: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300" },
@@ -227,6 +312,7 @@ export default function ProductFitSummary({ fit }: { fit: UwFitSnapshot | null |
       </div>
 
       {rec.one_west_backup && <OneWestBackupBlock b={rec.one_west_backup} />}
+      {rec.other_marketplaces && <OtherMarketplacesBlock o={rec.other_marketplaces} />}
 
       {fit.basis.note && (
         <p className="mx-4 mb-2 text-xs text-amber-800 dark:text-amber-300">{fit.basis.note}</p>

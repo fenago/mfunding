@@ -44,6 +44,7 @@ import { BANK_STATEMENTS_OVERWRITABLE_OR_FILTER } from "../_shared/positionsSour
 import { buildUnderwritingFit, UW_FIT_ENGINE } from "../_shared/productFit/underwritingFit.ts";
 import { readProgramStateGate, type ProgramStateRow } from "../_shared/programStateGate.ts";
 import { BROKER_REGISTRATIONS_SETTING_KEY, type BrokerRegistrations } from "../_shared/productFit/lines.ts";
+import { MARKETPLACES_LIVE_SETTING_KEY, parseMarketplacesLive } from "../_shared/productFit/marketplaceCatalog.ts";
 
 // ── PROVIDER-FAILURE PREDICATE ───────────────────────────────────────────────
 // Distinguishes "the AI provider is down / out of credit / misconfigured" from
@@ -5266,7 +5267,16 @@ Deno.serve(async (req) => {
       const { data: regRow, error: regErr } = await db.from("platform_settings").select("value").eq("key", BROKER_REGISTRATIONS_SETTING_KEY).maybeSingle();
       if (regErr) console.error(`[underwrite-deal] broker_registrations unreadable for deal ${dealId}: ${regErr.message}`);
       const regVal = (regRow as { value?: unknown } | null)?.value;
+      // Which marketplaces (Loanable, Elite Funders) are live (platform_settings.marketplaces_live).
+      // Row absent = none live. A FAILED or malformed read is not that: nobody is shown
+      // and the saved fit says the setting could not be read.
+      const { data: mktRow, error: mktErr } = await db.from("platform_settings").select("value").eq("key", MARKETPLACES_LIVE_SETTING_KEY).maybeSingle();
+      const mkt = parseMarketplacesLive(mktRow as { value?: unknown } | null, mktErr);
+      if (mkt.status === "unreadable") console.error(`[underwrite-deal] marketplaces_live unreadable for deal ${dealId}: ${mkt.reason}`);
       productFit = buildUnderwritingFit({
+        marketplacesLive: mkt.live,
+        marketplacesLiveUnread: mkt.status === "unreadable",
+        marketplacesLiveUnreadReason: mkt.reason,
         brokerRegistrations: !regErr && regVal && typeof regVal === "object" && !Array.isArray(regVal) ? (regVal as BrokerRegistrations) : null,
         brokerRegistrationsUnread: !!regErr,
         metrics: metricsOut,

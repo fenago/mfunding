@@ -8,6 +8,7 @@
 // change). Only the newest row per deal is touched: older versions stay as they were,
 // unless --row=<deal_underwriting.id> names one (repeatable) — then exactly those rows.
 import { buildUnderwritingFit } from "../supabase/functions/_shared/productFit/underwritingFit.ts";
+import { parseMarketplacesLive } from "../supabase/functions/_shared/productFit/marketplaceCatalog.ts";
 
 const REF = "ehibjeonqpqskhcvizow";
 const TOKEN = Deno.env.get("SUPABASE_ACCESS_TOKEN");
@@ -56,12 +57,20 @@ const regRows = await sql(`select value from platform_settings where key = 'brok
 const brokerRegistrations = regRows[0]?.value && typeof regRows[0].value === "object" ? regRows[0].value : null;
 console.log(`broker registrations: ${brokerRegistrations ? JSON.stringify(brokerRegistrations) : "none on file (registered nowhere)"}`);
 
+// Which marketplaces are live — the same setting the edge function reads. A malformed
+// value stops the backfill rather than being taken for "nobody is live".
+const mktRows = await sql(`select value from platform_settings where key = 'marketplaces_live'`);
+const mkt = parseMarketplacesLive(mktRows.length ? mktRows[0] : null);
+if (mkt.status === "unreadable") throw new Error(`marketplaces_live: ${mkt.reason}`);
+console.log(`marketplaces live setting: ${mkt.live ? JSON.stringify(mkt.live) : "no row (none live)"}`);
+
 let wrote = 0, skipped = 0;
 for (const r of rows) {
   if (r.has_fit && !force) { skipped++; continue; }
   const num = (v: unknown) => (v === null || v === undefined || v === "" ? null : Number(v));
   const fit = buildUnderwritingFit({
     brokerRegistrations,
+    marketplacesLive: mkt.live,
     metrics: r.metrics, ask: num(r.amount_requested), useOfFunds: r.use_of_funds,
     stated: { monthlyRevenue: num(r.monthly_revenue), annualRevenue: num(r.annual_revenue), monthsInBusiness: num(r.time_in_business), creditScore: r.credit_score_range, state: r.state, industry: r.industry },
     otherDocs: { count: Number(r.other_docs), names: [] },
