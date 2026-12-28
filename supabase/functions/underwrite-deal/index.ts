@@ -5282,7 +5282,7 @@ Deno.serve(async (req) => {
         },
         otherDocs: otherErr
           ? null
-          : { count: (otherRows ?? []).length, names: ((otherRows ?? []) as Any[]).map((r) => String(r.filename ?? "")).slice(0, 5) },
+          : { count: (otherRows ?? []).length, names: ((otherRows ?? []) as Any[]).map((r) => String(r.filename ?? "")).slice(0, 40) },
       }) as unknown as Record<string, unknown>;
     } catch (e) {
       const why = String(e instanceof Error ? e.message : e);

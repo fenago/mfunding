@@ -17,6 +17,119 @@
 // passed and why every other line is not the pick. A v1 snapshot has none of the v2
 // lists; it renders the way it always did (headline, table, "To check").
 import type { UwFitSnapshot, UwFitVerdict } from "@/lib/underwritingFit";
+import type { OneWestBackup } from "@/lib/oneWestBackup";
+
+const CHECK_CLS: Record<string, string> = {
+  pass: "text-emerald-700 dark:text-emerald-300",
+  fail: "text-red-700 dark:text-red-300",
+  confirm: "text-amber-700 dark:text-amber-300",
+};
+const CHECK_WORD: Record<string, string> = { pass: "Met", fail: "Not met", confirm: "Confirm" };
+const DOC_WORD: Record<string, string> = { on_file: "On file", possible: "May be on file", needed: "Needed" };
+
+/** 1 West is always the backup (owner, 2026-12-28): product, minimums check, documents, what the underwriter weighs, how to send. */
+function OneWestBackupBlock({ b }: { b: OneWestBackup }) {
+  const h = "text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mt-2";
+  const li = "text-xs text-gray-800 dark:text-gray-200";
+  return (
+    <div className="mx-4 mb-3 rounded-lg border border-sky-200 bg-sky-50/60 dark:border-sky-800 dark:bg-sky-900/20 px-3 py-2">
+      <p className="text-sm font-semibold text-gray-900 dark:text-white">{b.headline}</p>
+      <p className="text-xs text-gray-700 dark:text-gray-300 mt-0.5">{b.why}</p>
+      {b.facts && (
+        <p className="text-[11px] text-gray-600 dark:text-gray-400 mt-1">
+          1 West says: {b.facts.amount} · {b.facts.term} · {b.facts.repayment} · collateral: {b.facts.collateral} · funds {b.facts.time_to_fund}
+          {b.source ? ` (${b.source.sheet} sheet, Updated ${b.source.updated})` : ""}
+        </p>
+      )}
+      {b.minimums.length > 0 && (
+        <>
+          <p className={h}>Minimums check</p>
+          <ul className="mt-0.5 space-y-0.5">
+            {b.minimums.map((c, i) => (
+              <li key={i} className={li}>
+                <span className={`font-semibold ${CHECK_CLS[c.status]}`}>{CHECK_WORD[c.status]}:</span> {c.label} — {c.detail}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {b.contested.filter((c) => c.field !== "How to submit").map((c, i) => (
+        <p key={i} className="mt-1 text-xs rounded border border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-200 px-2 py-1">
+          <span className="font-semibold">1 West's sheets disagree on {c.field.toLowerCase()}:</span>{" "}
+          {c.values.map((v) => `${v.value} (${v.source})`).join(" vs ")}. {c.note}
+        </p>
+      ))}
+      {b.readiness.length > 0 && (
+        <>
+          <p className={h}>Ready to submit?</p>
+          <ul className="mt-0.5 space-y-0.5">
+            {b.readiness.map((c, i) => (
+              <li key={i} className={li}>
+                <span className={`font-semibold ${CHECK_CLS[c.status]}`}>{CHECK_WORD[c.status]}:</span> {c.label} — {c.detail}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {b.documents.length > 0 && (
+        <>
+          <p className={h}>Documents for a full submission</p>
+          <ul className="mt-0.5 space-y-0.5">
+            {b.documents.map((d, i) => (
+              <li key={i} className={li}>
+                <span className={`font-semibold ${d.status === "on_file" ? CHECK_CLS.pass : d.status === "possible" ? CHECK_CLS.confirm : "text-gray-600 dark:text-gray-300"}`}>
+                  {DOC_WORD[d.status]}:
+                </span>{" "}
+                {d.doc}
+                {d.evidence ? ` — ${d.evidence}` : ""}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {b.one_west_says?.weighs && (
+        <>
+          <p className={h}>1 West says — {b.one_west_says.weighs.title.toLowerCase()}</p>
+          <p className={li}>“{b.one_west_says.weighs.text}”</p>
+        </>
+      )}
+      {b.one_west_says && (
+        <>
+          <p className={h}>1 West says — not a fit for</p>
+          <ul className="list-disc pl-5 mt-0.5 space-y-0.5">
+            {b.one_west_says.not_a_fit_for.map((x, i) => (
+              <li key={i} className={`${li} ${b.warnings.includes(x) ? "font-semibold text-red-700 dark:text-red-300" : ""}`}>
+                {x}
+                {b.warnings.includes(x) ? " — this file matches" : ""}
+              </li>
+            ))}
+          </ul>
+          <p className="text-[11px] text-gray-600 dark:text-gray-400 mt-1">1 West says — send us this deal for: {b.one_west_says.send_us_for.join(" · ")}</p>
+        </>
+      )}
+      <p className={h}>How to send</p>
+      <p className={li}>{b.how_to_send.text}</p>
+      {b.how_to_send.one_west_says && <p className={li}>1 West says: “{b.how_to_send.one_west_says}”</p>}
+      {(b.passed_over.length > 0 || b.not_cleared.length > 0) && (
+        <details className="mt-2">
+          <summary className="text-[11px] text-gray-600 dark:text-gray-400 cursor-pointer">Why not 1 West's other products</summary>
+          <ul className="list-disc pl-5 mt-0.5 space-y-0.5">
+            {b.passed_over.map((o, i) => (
+              <li key={i} className={li}>
+                <span className="font-semibold">{o.product}:</span> {o.reason}
+              </li>
+            ))}
+            {b.not_cleared.map((o, i) => (
+              <li key={`n${i}`} className={li}>
+                <span className="font-semibold">{o.product}:</span> {o.reason}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
 
 const VERDICT: Record<UwFitVerdict, { label: string; cls: string }> = {
   fits: { label: "Fits", cls: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300" },
@@ -112,6 +225,8 @@ export default function ProductFitSummary({ fit }: { fit: UwFitSnapshot | null |
           </p>
         )}
       </div>
+
+      {rec.one_west_backup && <OneWestBackupBlock b={rec.one_west_backup} />}
 
       {fit.basis.note && (
         <p className="mx-4 mb-2 text-xs text-amber-800 dark:text-amber-300">{fit.basis.note}</p>

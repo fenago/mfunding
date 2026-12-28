@@ -164,7 +164,10 @@ Deno.test("YES — a clean file inside what the run supports gets its FULL ask, 
   ok(rec.kind === "line" && rec.amount === 60_000, `full ask expected: ${J(rec)}`);
   ok(!/^Best path/.test(rec.headline) && !/Counter/.test(rec.detail), `nothing to confirm and nothing to counter: "${rec.headline}" / "${rec.detail}"`);
   ok(/Every recorded requirement passes/.test(rec.detail), `detail "${rec.detail}"`);
-  ok(rec.confirm.length === 0 && rec.passed.length >= 4, `confirm ${J(rec.confirm)} passed ${rec.passed.length}`);
+  // Every requirement of the funder passes. The one thing left is not about the merchant: 1 West's Dec 2026
+  // guide no longer lists a term loan, so which product it goes in as is a question for 1 West — the path stays.
+  ok(rec.unverified.length === 0 && rec.passed.length >= 4, `unverified ${J(rec.unverified)} passed ${rec.passed.length}`);
+  ok(rec.funder === "1 West" && J(rec.confirm) === J(["1 West's Dec 2026 guide lists no term loan; confirm with Mike Bernier which product this goes in as"]), `confirm ${J(rec.confirm)}`);
   ok(s.rows.find((x: any) => x.id === rec.line_id).verdict === "fits", "row says Fits");
 });
 
@@ -356,4 +359,174 @@ Deno.test("no-fit: no 'No product fits' answer leaves the closest path empty —
     }
   }
   ok(none >= 10, `expected a real spread of no-fit answers, got ${none}`);
+});
+
+// ── 1 West is always the backup (owner, 2026-12-28) ─────────────────────────
+// Facts: productFit/oneWestCatalog.ts — 1 West's eight partner product sheets.
+
+const backupOf = (s: any) => s.recommendation.one_west_backup;
+// A clean file: $60K/mo, every month over $10K, 5 months of statements, no stops.
+const CLEAN = (() => {
+  const r = fx("fl-200k-ask-term");
+  return r;
+})();
+
+Deno.test("backup: every answer carries a non-empty 1 West backup — every fixture, every gated state, with and without room", () => {
+  let n = 0;
+  const kinds = new Set<string>();
+  for (const r of [...FX, ...OLD]) {
+    for (const st of [r.address_state, "TX", "CA", "ND", "VT", "MO", null]) {
+      const m: Record<string, any> = { ...r.metrics, profile: { ...(r.metrics.profile ?? {}), merchant_state: st } };
+      for (const zero of [false, true]) {
+        const mm = zero ? { ...m, max_affordable_advance: 0, scenarios: [{ key: "as_is", max_affordable_advance: 0 }], affordability: { ...(m.affordability ?? {}), max_advance_daily: 0, max_advance_weekly: 0 } } : m;
+        const s = fit({ ...r, address_state: st, metrics: mm });
+        if (s.status !== "ok") continue;
+        n++;
+        const b = backupOf(s);
+        ok(b && b.kind && b.headline && b.why && b.how_to_send?.text, `${r.label} in ${st}${zero ? " ($0)" : ""}: no backup block — ${J(b)}`);
+        kinds.add(b.kind);
+        ok(b.product_id !== "home_equity", "home equity is never the backup");
+        ok(b.not_cleared.some((x: any) => x.product_id === "home_equity" && /Not cleared to offer/.test(x.reason)), "home equity shows as not cleared to offer");
+        if (b.kind === "product") ok(b.documents.length >= 3 && b.minimums.every((c: any) => c.status !== "fail") && b.readiness.length === 1, `${r.label} in ${st}: product backup incomplete — ${J(b)}`);
+        const bad = checkUwFitInvariants(s, mm, { state: st }).filter((v) => v.rule === "no_one_west_backup" || v.rule === "backup_violation");
+        ok(bad.length === 0, `${r.label} in ${st}: ${J(bad)}`);
+      }
+    }
+  }
+  ok(n >= 50 && kinds.has("product") && kinds.has("lead"), `expected a real spread, got ${n} answers of kinds ${[...kinds]}`);
+});
+
+Deno.test("backup: an advance recommendation is backed by 1 West's working-capital product, with its four documents and the contested FICO shown both ways", () => {
+  // California: our term line is closed by the loan filing, so an advance leads — the plainest advance pick on a clean file.
+  const ca = { ...CLEAN, address_state: "CA", metrics: { ...CLEAN.metrics, profile: { ...CLEAN.metrics.profile, merchant_state: "CA" } } };
+  const pick = fit(ca, { monthsInBusiness: 48 });
+  const b = backupOf(pick);
+  ok(pick.recommendation.line_id === "wc" && !/1 West/.test(pick.recommendation.funder), `the test needs a non-1 West advance pick: ${J(pick.recommendation.headline)}`);
+  ok(b.kind === "product" && b.product_id === "working_capital" && b.role === "backup" && b.our_words === "advance", `backup ${J([b.kind, b.product_id, b.role, b.why])}`);
+  ok(J(b.documents.map((d: any) => d.doc)) === J(["Signed business application", "Last 4 months of business bank statements", "Voided business check", "Government-issued photo ID"]), `docs ${J(b.documents)}`);
+  ok(b.documents.find((d: any) => /bank statements/.test(d.doc)).status === "on_file", "the statements this run read are on file");
+  ok(b.documents.filter((d: any) => d.status === "needed").length === 3, "the engine was told of no other documents — the rest are listed as needed");
+  const fico = b.minimums.find((c: any) => /FICO/.test(c.label));
+  ok(fico.status === "confirm" && /500\+/.test(fico.detail) && /550\+/.test(fico.detail), `FICO unknown → confirm, with both of 1 West's figures: ${J(fico)}`);
+  const c = b.contested.find((x: any) => x.field === "Minimum FICO");
+  ok(J(c.values.map((v: any) => v.value).sort()) === J(["500", "550"]), `contested FICO carries both: ${J(c)}`);
+  ok(/Sizing rule of thumb/.test(b.one_west_says.weighs.title) && /125% of monthly revenue/.test(b.one_west_says.weighs.text), "what 1 West says about sizing, quoted");
+  ok(b.how_to_send.route === "Package" && /Notes for 1West/.test(b.how_to_send.text) && /partnersubs@1west\.com/.test(b.how_to_send.one_west_says), `how to send: ${J(b.how_to_send)}`);
+  ok(b.readiness[0].status === "pass" && /No statements, no submission/.test(b.readiness[0].detail), `the statement rule is a readiness item: ${J(b.readiness)}`);
+  ok(!/\bloan\b/i.test(b.why + b.headline + b.how_to_send.text), "an advance is never called a loan in our own words");
+});
+
+Deno.test("backup: a FICO between 1 West's two figures is a confirm item, never a decline; under both is a known fail", () => {
+  const mid = backupOf(fit({ ...CLEAN, amount_requested: "40000" }, { monthsInBusiness: 48, creditScore: "520" }));
+  const fico = mid.minimums.find((c: any) => /FICO/.test(c.label));
+  ok(mid.product_id === "working_capital" && fico.status === "confirm" && /between 1 West's two figures/.test(fico.detail), `520: ${J([mid.product_id, fico])}`);
+  const low = backupOf(fit({ ...CLEAN, amount_requested: "40000" }, { monthsInBusiness: 48, creditScore: "480" }));
+  ok(low.product_id !== "working_capital" && /under 500/.test(low.passed_over.find((o: any) => o.product_id === "working_capital").reason), `480: ${J([low.kind, low.product_id, low.passed_over[0]])}`);
+});
+
+Deno.test("backup: a B2B file at 2+ years gets Accounts Receivable Financing with its five documents and what the underwriter weighs", () => {
+  const s = fit(CLEAN, { monthsInBusiness: 30 }, { need: { b2bInvoices: true } });
+  const b = backupOf(s);
+  ok(b.kind === "product" && b.product_id === "receivables", `backup ${J([b.kind, b.product_id, b.passed_over])}`);
+  ok(J(b.documents.map((d: any) => d.doc)) === J(["A/R aging report", "Business debt schedule", "2 years of business tax returns", "Interim YTD P&L and balance sheet", "Last 4 months of business bank statements"]), `docs ${J(b.documents)}`);
+  ok(/Client creditworthiness matters most/.test(b.one_west_says.weighs.text), "what underwriters weigh, quoted");
+  ok(b.how_to_send.one_west_says === "Send the deal and docs to your partner contact.", `channel as the sheet prints it: ${J(b.how_to_send)}`);
+  // B2B not known → receivables is not picked, and the block says to ask.
+  const unknown = backupOf(fit(CLEAN, { monthsInBusiness: 30 }));
+  ok(unknown.product_id !== "receivables" && /ask if it invoices other businesses/.test(unknown.passed_over.find((o: any) => o.product_id === "receivables").reason), `unknown B2B: ${J(unknown.passed_over)}`);
+  // B2B but under 2 years → a KNOWN fact matches 1 West's "not a fit for" line: hard stop on that product.
+  const young = backupOf(fit(CLEAN, { monthsInBusiness: 14 }, { need: { b2bInvoices: true } }));
+  ok(young.product_id !== "receivables" && /2\+ years in business: 14 months < 24/.test(young.passed_over.find((o: any) => o.product_id === "receivables").reason), `under 2 years: ${J(young.passed_over)}`);
+});
+
+Deno.test("backup: a file under 6 months in business gets '1 West as a Lead', said plainly", () => {
+  const s = fit(CLEAN, { monthsInBusiness: 4 });
+  const b = backupOf(s);
+  ok(b.kind === "lead" && b.how_to_send.route === "Lead" && /1 West as a Lead/.test(b.why), `backup ${J([b.kind, b.headline, b.why])}`);
+  ok(b.passed_over.some((o: any) => o.product_id === "working_capital" && /4 months < 6/.test(o.reason)) && b.passed_over.some((o: any) => o.product_id === "line_of_credit" && /4 months < 6/.test(o.reason)), `why each product is out: ${J(b.passed_over)}`);
+});
+
+Deno.test("backup: a Texas file's backup is not an advance while we are unregistered — it falls to the next 1 West product Texas allows, else a Lead; California gates the line of credit instead", () => {
+  const tx = { ...CLEAN, address_state: "TX", amount_requested: "40000", metrics: { ...CLEAN.metrics, profile: { ...CLEAN.metrics.profile, merchant_state: "TX" } } };
+  const b = backupOf(fit(tx, { monthsInBusiness: 48 }));
+  ok(b.our_words !== "advance" && b.product_id !== "working_capital", `unregistered TX backup must not be an advance: ${J([b.kind, b.product_id])}`);
+  ok(/Tex\. Fin\. Code ch\. 398/.test(b.passed_over.find((o: any) => o.product_id === "working_capital").reason), `the reason is the filing: ${J(b.passed_over)}`);
+  // On this file the recommendation is already 1 West's line of credit (Texas does not gate loans), so nothing is left but a Lead — with the referral caution.
+  ok(b.kind === "lead" && /a referral does not clear a filing we do not hold/.test(b.why), `falls through to a Lead with the caution: ${J([b.kind, b.why])}`);
+  // A B2B Texas file: receivables is not an advance and has no Texas filing row — it becomes the backup.
+  const ar = backupOf(fit(tx, { monthsInBusiness: 48 }, { need: { b2bInvoices: true } }));
+  ok(ar.kind === "product" && ar.product_id === "receivables" && ar.our_words === "credit", `B2B Texas: ${J([ar.kind, ar.product_id])}`);
+  const reg = backupOf(fit(tx, { monthsInBusiness: 48 }, TX_REG));
+  ok(reg.passed_over.every((o: any) => !(o.product_id === "working_capital" && /not registered/.test(o.reason))), `with the filing held the gate is gone: ${J(reg.passed_over)}`);
+  // California gates 1 West's loan products, not its advance.
+  const ca = { ...CLEAN, address_state: "CA", metrics: { ...CLEAN.metrics, profile: { ...CLEAN.metrics.profile, merchant_state: "CA" } } };
+  const cb = backupOf(fit(ca, { monthsInBusiness: 48 }));
+  ok(cb.product_id !== "line_of_credit", `CA: a 1 West line of credit is gated: ${J([cb.kind, cb.product_id])}`);
+  const loc = [...cb.passed_over, ...(cb.product_id ? [] : [])].find((o: any) => o.product_id === "line_of_credit");
+  ok(!loc || /Cal\. Fin\. Code § 22100|recommendation already goes to 1 West/.test(loc.reason), `CA line of credit reason: ${J(loc)}`);
+});
+
+Deno.test("backup: when the recommendation is itself 1 West, the backup is the NEXT 1 West product (or a Lead) and says which", () => {
+  const s = fit(CLEAN, { monthsInBusiness: 48 });
+  ok(s.recommendation.funder === "1 West" && s.recommendation.line_id === "term", `needs the 1 West term pick: ${J(s.recommendation.headline)}`);
+  const b = backupOf(s);
+  ok(b.role === "next_1_west_product" && b.product_id !== "line_of_credit", `role/product ${J([b.role, b.product_id])}`);
+  ok(/^If this falls through/.test(b.headline), `headline says which: "${b.headline}"`);
+  ok(b.passed_over.some((o: any) => o.product_id === "line_of_credit" && /recommendation already goes to 1 West/.test(o.reason)), `the picked product is named as taken: ${J(b.passed_over)}`);
+});
+
+Deno.test("backup: home equity is in the catalog as facts and is never a recommendation or a backup", async () => {
+  const { ONE_WEST_CATALOG } = await import("./productFit/oneWestCatalog.ts");
+  const he = ONE_WEST_CATALOG.find((p) => p.id === "home_equity")!;
+  ok(he.offer === "not_cleared" && he.minFico === 620 && he.docs.length === 5, "facts recorded");
+  ok(ONE_WEST_CATALOG.length === 7 && ONE_WEST_CATALOG.filter((p) => p.offer === "cleared").length === 6, "seven products, six offerable");
+  // Even a merchant who asks for exactly that never gets it.
+  const s = fit({ ...CLEAN, use_of_funds: "home equity line of credit against my house" }, { monthsInBusiness: 48 });
+  ok(backupOf(s).product_id !== "home_equity" && !/home equity/i.test(s.recommendation.headline + backupOf(s).headline), "never offered");
+});
+
+// ── Asset-Backed after 1 West's Nov 2026 sheets (receivables from $10K; B2B is the gate) ──
+
+Deno.test("asset-backed: the floor is $10K for receivables, 2+ years, and a file not known to be B2B gets a confirm item — never the recommendation by default", async () => {
+  const { evaluateProductFit, ASSET_MIN } = await import("./productFit/productFit.ts");
+  ok(ASSET_MIN === 10_000, "floor from 1 West's Accounts Receivable Financing sheet");
+  // Nothing else can work here (New York is not gated; revenue is fine; every advance funder is ruled out by a $0 ceiling).
+  const base = { monthlyRevenue: 60_000, revenueSource: "verified" as const, ask: 40_000, monthsInBusiness: 36, creditScore: "600", state: "FL", maxAffordableAdvance: 0, creditCeiling: 0, worstMonthRevenue: 40_000, avgDailyBalance: 9_000, today: "2026-12-27" };
+  const unknown = evaluateProductFit(base);
+  const a = unknown.ranked.find((l) => l.id === "asset")!;
+  const gate = a.funders[0].gates.find((g) => g.label === "B2B with unpaid invoices")!;
+  ok(a.verdict === "fits_if" && gate.status === "unknown" && /invoice other businesses/.test(gate.ask ?? ""), `B2B unknown → confirm: ${J([a.verdict, gate])}`);
+  ok(a.funders[0].gates.some((g) => /^Size \$10K/.test(g.label) && g.status === "pass"), `a $40K ask is inside the new range: ${J(a.funders[0].gates.map((g) => g.label))}`);
+  ok(unknown.best === null && unknown.catchAll !== null, `…but it is not the recommendation by default: best=${unknown.best?.id}`);
+  const yes = evaluateProductFit({ ...base, b2bInvoices: true });
+  ok(yes.best?.id === "asset" && yes.best.product === "Receivables financing", `known B2B → it leads: ${yes.best?.id}`);
+  const young = evaluateProductFit({ ...base, b2bInvoices: true, monthsInBusiness: 14 });
+  ok(young.ranked.find((l) => l.id === "asset")!.verdict === "no", "under 2 years is a known fail (1 West: not a fit for 'Under 2 years in business')");
+  const no = evaluateProductFit({ ...base, b2bInvoices: false });
+  ok(no.ranked.find((l) => l.id === "asset")!.verdict === "no", "not B2B → out");
+  // Commercial property is the other route: $100K floor.
+  const prop = evaluateProductFit({ ...base, ask: 400_000, commercialProperty: true });
+  ok(prop.best?.id === "asset" && prop.best.product === "Commercial real estate loan", `property route: ${prop.best?.id} ${prop.best?.product}`);
+  ok(evaluateProductFit({ ...base, ask: 40_000, commercialProperty: true }).ranked.find((l) => l.id === "asset")!.verdict === "no", "property under $100K is out");
+});
+
+Deno.test("asset-backed on a saved run: B2B not known → the question is on the to-check list and the line is not the pick; known B2B at 2+ years → it can lead", () => {
+  const r = fx("tx-100k-ask-counter-wc");
+  const s = fit(r, { monthsInBusiness: 36 });
+  ok(s.recommendation.line_id !== "asset", `not the recommendation by default: ${J(s.recommendation.headline)}`);
+  ok(s.rows.find((x: any) => x.id === "asset").verdict === "maybe", "the row stays in the table as a maybe");
+  ok(s.to_check.some((t: string) => /invoices other businesses \(B2B\)/.test(t)), `the B2B question is asked: ${J(s.to_check)}`);
+  const b2b = fit(r, { monthsInBusiness: 36 }, { need: { b2bInvoices: true } });
+  ok(b2b.recommendation.line_id === "asset" && b2b.recommendation.product === "Receivables financing", `known B2B → it leads: ${J(b2b.recommendation.headline)}`);
+  const bk = b2b.recommendation.one_west_backup;
+  ok(bk.role === "next_1_west_product" && bk.product_id !== "receivables", `and its backup is a DIFFERENT 1 West product or a Lead: ${J([bk.kind, bk.product_id])}`);
+});
+
+Deno.test("contested FICO in the engine's own 1 West working-capital slot: 520 is a question for 1 West, 480 fails both figures", async () => {
+  const { evaluateProductFit } = await import("./productFit/productFit.ts");
+  const slot = (score: string) => evaluateProductFit({ monthlyRevenue: 40_000, revenueSource: "stated", ask: 20_000, monthsInBusiness: 24, creditScore: score, state: "FL", today: "2026-12-27" })
+    .ranked.find((l) => l.id === "wc")!.funders.find((f) => /1 West/.test(f.name))!.gates.find((g) => /^Credit/.test(g.label))!;
+  ok(slot("520").status === "unknown" && /500\+/.test(slot("520").detail) && /550\+/.test(slot("520").detail), `520: ${J(slot("520"))}`);
+  ok(slot("480").status === "fail", `480: ${J(slot("480"))}`);
+  ok(slot("600").status === "pass", `600: ${J(slot("600"))}`);
 });

@@ -70,7 +70,11 @@ export const RULE_MICRO_REVENUE_CEILING = 25_000;
 /** Debt service above this share of revenue is "crushing" → Relief is worth raising. */
 export const RULE_RELIEF_DEBT_SERVICE = 0.4;
 /** Asset-backed floor and cap — 1 West Partner Guide, asset-backed column ($100K – $10M). */
-export const ASSET_MIN = 100_000;
+/** The Asset-Backed line's floor. 1 West's Accounts Receivable Financing sheet (Updated Nov 2026) starts at
+ *  $10K — the line was $100K+ until 2026-12-28, when that sheet was filed. Commercial property still starts at $100K. */
+export const ASSET_MIN = 10_000;
+export const ASSET_PROPERTY_MIN = 100_000;
+export const ASSET_PROPERTY_MAX = 20_000_000;
 export const ASSET_MAX = 10_000_000;
 /** Statements whose latest month is older than this are stale for a submission. */
 export const RULE_STALE_STATEMENT_DAYS = 45;
@@ -157,6 +161,11 @@ export type FitInput = {
    *  never PASSES the gate — 1 West publishes no collateral list, so a named
    *  asset is still "confirm with 1 West". `false` fails the asset line. */
   hasAssetToPledge?: boolean | null;
+  /** Asset-backed, receivables route: is the business B2B with unpaid invoices? null = not known → a confirm
+   *  item, and Asset-Backed is then never the recommendation by default. */
+  b2bInvoices?: boolean | null;
+  /** Asset-backed, property route: is there commercial property to buy or borrow against? */
+  commercialProperty?: boolean | null;
   /**
    * UNDERWRITING IS THE CEILING. When the input comes from an underwriting run
    * (revenueSource "verified"), no line may be sized above what that run supports:
@@ -280,6 +289,8 @@ export type FitResult = {
   /** Set when NO line fits: send the file to 1 West as a Lead. Null otherwise,
    *  and null when a debt-settlement hard stop forbids any send. */
   catchAll: CatchAll | null;
+  /** The merchant's state as the engine normalised it (2-letter), or null when not known. */
+  state: string | null;
   /** What the underwriting run supports, per kind of money (null on a stated call — nothing to cap against). */
   ceilings: { advance: number | null; credit: number | null };
   /** Deterministic credit-shape cautions from the run's own metrics. */
@@ -693,6 +704,17 @@ function oneWest(ctx: Ctx, line: ProductLine, lineId: LineId, reach: Range | nul
     gateMin("6+ months trading", ctx.tib, 6, " mo", cite(lineId, slot, "Time in business"), "How long have you been in business?"),
     gateCredit(ctx, 550, cite(lineId, slot, "Credit")),
   ];
+  // CONTESTED by 1 West's own sheets (oneWestCatalog.ts): the Unsecured Working Capital sheet (Nov 2026) prints
+  // 500+, the Partner Guide (Dec 2026) and their rep say 550+. On the advance lanes a score of 500–549 is
+  // therefore a question for 1 West, never a decline; under 500 fails both.
+  if ((lineId === "wc" || lineId === "bridge") && g[1].status === "fail" && ctx.credit && ctx.credit.high >= 500) {
+    g[1] = {
+      ...g[1],
+      status: "unknown",
+      detail: `score is between 1 West's two figures: 500+ (Unsecured Working Capital sheet, Updated Nov 2026) vs 550+ (Partner Guide, Updated Dec 2026)`,
+      ask: "Ask 1 West which FICO floor applies to working capital — their sheets say 500+ and 550+",
+    };
+  }
   const worst = n(ctx.i.worstMonthRevenue);
   // "Must EXCEED $10,000 every month" — strictly greater, so the floor is $10,001.
   const revG = gateMin("Over $10K every month", worst ?? ctx.rev, 10_001, "$", cite(lineId, slot, "Revenue"), "What are your monthly deposits?");
@@ -841,30 +863,47 @@ function buildTerm(ctx: Ctx, line: ProductLine, cred: Range | null): Built {
 }
 
 /**
- * Asset-backed (1 West, PRIMARY). Not sized off cash flow: a loan secured by an
- * asset over 1–30 years is sized by the asset and the lender, neither of which
- * we know — so the line carries no reach and no payment estimate, and the
- * amount gate tests the ASK against the $100K–$10M column.
+ * Asset-backed (1 West, PRIMARY). Not sized off cash flow: credit secured by an
+ * asset is sized by the asset and the lender, neither of which we know — so the
+ * line carries no reach and no payment estimate, and the amount gate tests the ASK.
+ *
+ * Two routes, from 1 West's Nov 2026 product sheets (oneWestCatalog.ts), which
+ * replaced the single "$100K–$10M, collateral not published" column on 2026-12-28:
+ *   · RECEIVABLES (default): $10K–$10M, 2+ years, $10K+/mo, 550+ FICO, and a B2B
+ *     business with unpaid invoices. This is lending AGAINST receivables, not
+ *     invoice factoring (1 West's rep said no to factoring, 2026-10-23).
+ *   · COMMERCIAL PROPERTY (only when we are told there is one): $100K–$20M+; the
+ *     sheet gives equity / collateral minimums and calls credit flexible.
+ * B2B not known → a confirm item; evaluateProductFit then never makes this line
+ * the recommendation by default (assetConfirmed).
  */
 function buildAsset(ctx: Ctx, line: ProductLine): Built {
-  const band = cite("asset", "primary", "Minimum qualification");
+  const src = (key: string, text: string): Cite => ({ line: "asset", funder: "1 West", key, text });
+  const b2b = ctx.i.b2bInvoices ?? (ctx.i.hasAssetToPledge === false ? false : null);
+  if (ctx.i.commercialProperty === true && b2b !== true) {
+    const re = src("Real Estate Financing sheet (Updated Nov 2026)", "$100K to $20M+ per deal · Equity: 50% or more or Down Payment · Collateral: Eligible Real Estate · Credit: Flexible, Program Specific");
+    const g: Gate[] = [
+      gateAmount(ctx, null, ASSET_PROPERTY_MIN, ASSET_PROPERTY_MAX, re, ""),
+      { label: "Commercial property", status: "pass", detail: "there is commercial property (1 West: commercial only, all 50 states)", cite: re },
+      { label: "Equity 50%+ or a down payment", status: "unknown", detail: "1 West's sheet asks for 50% or more equity, or a down payment", ask: "How much equity or down payment is there? Confirm the amount with 1 West before quoting", cite: re },
+    ];
+    return { product: "Commercial real estate loan", reach: null, funders: [funder(ctx, line, "primary", g, null, "Commercial real estate loan")] };
+  }
+  const ar = src("Accounts Receivable Financing sheet (Updated Nov 2026)", "$10K to $10M per deal · 2+ years in business · $10K+ monthly revenue · 550+ FICO · Not a fit for: No receivables or creditworthy clients · Under 2 years in business");
   const g: Gate[] = [
-    gateAmount(ctx, null, ASSET_MIN, ASSET_MAX, cite("asset", "primary", "Funding"), ""),
-    gateMin("$100K+/yr revenue", ctx.rev === null ? null : ctx.rev * 12, 100_000, "$", band, "What are your annual sales?"),
-    gateMin("6+ months trading", ctx.tib, 6, " mo", band, "How long have you been in business?"),
-    gateCredit(ctx, 550, band),
-    gateMin("$1,000 avg daily balance", n(ctx.i.avgDailyBalance), 1_000, "$", band, "What's your typical daily balance?"),
+    gateAmount(ctx, null, ASSET_MIN, ASSET_MAX, ar, ""),
+    gateMin("$10K+/mo revenue", ctx.rev, 10_000, "$", ar, "What are your monthly sales?"),
+    gateMin("24+ months trading", ctx.tib, 24, " mo", ar, "How long have you been in business?"),
+    gateCredit(ctx, 550, ar),
   ];
-  const collateral = cite("asset", "primary", "Collateral types");
-  const has = ctx.i.hasAssetToPledge;
   g.push(
-    has === false
-      ? { label: "Asset to pledge", status: "fail", detail: "no business asset to secure the loan", cite: collateral }
-      : has === true
-        ? { label: "Asset to pledge", status: "unknown", detail: "asset named — 1 West publishes no collateral list; confirm with 1 West before promising", ask: "Confirm with 1 West that this asset qualifies", cite: collateral }
-        : { label: "Asset to pledge", status: "unknown", detail: "collateral types not published", ask: "Is there a business asset you could pledge to secure the loan?", cite: collateral },
+    b2b === false
+      ? { label: "B2B with unpaid invoices", status: "fail", detail: "no receivables to fund against", cite: ar }
+      : b2b === true
+        ? { label: "B2B with unpaid invoices", status: "pass", detail: "the business invoices other businesses — 1 West will want the A/R aging report", cite: ar }
+        : { label: "B2B with unpaid invoices", status: "unknown", detail: "not known whether the business invoices other businesses", ask: "Does the business invoice other businesses, and is there an A/R aging report?", cite: ar },
   );
-  return { product: "Asset-backed loan", reach: null, funders: [funder(ctx, line, "primary", g, null, "Asset-backed loan")] };
+  return { product: "Receivables financing", reach: null, funders: [funder(ctx, line, "primary", g, null, "Receivables financing")] };
 }
 
 function buildGig(ctx: Ctx, line: ProductLine, adv: Range | null): Built {
@@ -1170,8 +1209,13 @@ export function evaluateProductFit(input: FitInput): FitResult {
   });
   ranked.forEach((l, idx) => (l.rank = idx + 1));
   const viable = ranked.filter((l) => l.verdict === "fits" || l.verdict === "fits_if");
-  const best = viable[0] ?? null;
-  const runnerUp = viable[1] ?? null;
+  // Asset-Backed is never the recommendation BY DEFAULT: receivables financing needs a B2B business with
+  // invoices, and property needs a property. Until one of those is known the line stays in the table as
+  // "confirm", and the recommendation goes to the next workable line (or to "nothing fits", which names it).
+  const assetConfirmed = input.b2bInvoices === true || input.commercialProperty === true;
+  const leadable = viable.filter((l) => l.id !== "asset" || assetConfirmed);
+  const best = leadable[0] ?? null;
+  const runnerUp = leadable[1] ?? null;
 
   const reality = realityCheck(ctx, adv, multiple);
   const askTheMerchant = best
@@ -1206,6 +1250,7 @@ export function evaluateProductFit(input: FitInput): FitResult {
     sayToMerchant: sayTo(best, ctx, reality, stops, catchAll),
     askTheMerchant,
     catchAll,
+    state: ctx.state,
     ceilings: { advance: advCeil, credit: credCeil },
     creditCautions: cautions.map((c) => c.text),
     creditShaped,

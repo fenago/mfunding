@@ -258,7 +258,7 @@ async function recommendAssetBacked(db: any, dealId: string, deal: Lender, cust:
   }
   const { data: progs, error: pErr } = await db
     .from("lender_programs")
-    .select("lender_id, approval_min, approval_max, min_credit_score, annual_revenue_required, time_in_business_months, min_daily_balance, term_text, cost_of_capital, time_to_approve")
+    .select("*")
     .eq("product_type", "asset_backed").eq("is_active", true)
     .in("lender_id", carriers.map((l) => l.id));
   if (pErr) return json({ error: `could not load asset-backed programs: ${pErr.message}` }, 502);
@@ -273,23 +273,51 @@ async function recommendAssetBacked(db: any, dealId: string, deal: Lender, cust:
   const recommendations = carriers.map((l) => {
     const p = progOf.get(l.id) ?? null;
     const dq: string[] = [];
+    // Every line below is read from the program ROW. The row changed on 2026-12-28 (1 West's
+    // Nov 2026 Accounts Receivable Financing sheet), and the sentences that used to be typed
+    // here ("collateral types are NOT published", "no document list is published") stopped
+    // being true the same day. A field the row does not carry is said to be unrecorded.
+    const txt = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
+    const details = p && Array.isArray(p.important_details) ? (p.important_details as unknown[]).map((x) => String(x)).filter(Boolean) : [];
+    const docWords: string[] = [];
+    if (p) {
+      if (p.doc_bank_statement_months != null) docWords.push(`${p.doc_bank_statement_months} months of business bank statements`);
+      if (p.doc_ar_aging === "required") docWords.push("A/R aging report");
+      const years = (p.doc_tax_returns as { business_years?: number } | null)?.business_years;
+      if (years != null) docWords.push(`${years} years of business tax returns`);
+      else if (p.doc_tax_financials === "required") docWords.push("tax returns / financials");
+      for (const x of Array.isArray(p.doc_extras) ? (p.doc_extras as unknown[]) : []) docWords.push(String(x).replace(/_/g, " "));
+      if (p.doc_application === true) docWords.push("application");
+      if (p.doc_voided_check === true) docWords.push("voided check");
+      if (p.doc_photo_id === true) docWords.push("photo ID");
+    }
+    const docNote = p ? txt(p.doc_conditions) : null;
     const watch: string[] = [
-      "Collateral types are NOT published — confirm with 1 West that the borrower's asset qualifies before promising anything.",
-      "No document list is published for asset-backed — ask 1 West what the file needs beyond the application and 4 months of statements.",
+      docWords.length || docNote
+        ? `Documents (program row): ${docWords.join(" · ")}${docWords.length && docNote ? ". " : ""}${docNote ?? ""}`
+        : "The program row lists no documents — ask 1 West what the file needs.",
+      ...(details.length
+        ? details.map((d) => `Program row: ${d}`)
+        : ["The program row records no collateral or product detail — confirm with 1 West what secures this file before promising anything."]),
       "We are paid a share of 1 West's compensation, which is unknown — quote no commission figure.",
     ];
+    if (p && txt(p.payment_frequency)) watch.push(`Repayment (program row): ${txt(p.payment_frequency)}.`);
     const reasons: string[] = ["Our only funder for asset-backed lending — PRIMARY on this line (owner ruling 2026-12-06)."];
     if (!p) {
       watch.unshift("No active asset-backed program row on file for this funder — criteria unrecorded.");
     } else {
-      reasons.push(`Partner Guide: ${money(p.approval_min)}–${money(p.approval_max)}, ${p.term_text ?? "term unrecorded"}, ${p.time_to_approve ?? "timeline unrecorded"}.`);
+      reasons.push(`Program row${txt(p.program_name) ? ` “${txt(p.program_name)}”` : ""}: ${money(p.approval_min)}–${money(p.approval_max)}, ${p.term_text ?? "term unrecorded"}, ${p.time_to_approve ?? "timeline unrecorded"}.`);
       const chk = (label: string, have: number | null, need: number | null, fmt: (n: number) => string) => {
         if (need == null) return;
         if (have == null) watch.push(`${label}: not on file — 1 West's minimum is ${fmt(need)}; verify.`);
         else if (have < need) dq.push(`${label} ${fmt(have)} is below 1 West's minimum ${fmt(need)}`);
       };
       chk("Amount requested", ask, p.approval_min != null ? Number(p.approval_min) : null, (n) => money(n)!);
-      chk("Annual revenue", monthly != null ? monthly * 12 : null, p.annual_revenue_required != null ? Number(p.annual_revenue_required) : null, (n) => money(n)!);
+      // The row may carry a MONTHLY floor, an ANNUAL one, or both — test whichever it has, each in its own unit.
+      // The row carries a MONTHLY floor since 2026-12-28 (annual_revenue_required still holds the
+      // old $100K/yr figure): the monthly floor decides when it is set; the annual one only when it is not.
+      if (p.monthly_revenue_required != null) chk("Monthly revenue", monthly, Number(p.monthly_revenue_required), (n) => money(n)!);
+      else chk("Annual revenue", monthly != null ? monthly * 12 : null, p.annual_revenue_required != null ? Number(p.annual_revenue_required) : null, (n) => money(n)!);
       chk("Time in business", months, p.time_in_business_months != null ? Number(p.time_in_business_months) : null, (n) => `${n} mo`);
       chk("Credit", ficoLow, p.min_credit_score != null ? Number(p.min_credit_score) : null, (n) => String(n));
       if (p.min_daily_balance != null) watch.push(`Average daily balance must be ${money(p.min_daily_balance)}+ (1 West minimum) — check the statements.`);
@@ -314,7 +342,7 @@ async function recommendAssetBacked(db: any, dealId: string, deal: Lender, cust:
 
   const qualifying = recommendations.filter((r) => r.qualifies).length;
   const summary = qualifying
-    ? "Asset-backed loan: 1 West is the only funder on this line. Confirm the collateral with 1 West before promising anything — collateral types are not published."
+    ? "Asset-backed financing: 1 West is the only funder on this line. Check the file against the program row below (minimums, documents, collateral) before promising anything."
     : "Asset-backed loan: the merchant misses 1 West's published minimum on this line. No line fits → send to 1 West as a Lead (up to 25%). Salesperson: Dr. Ernesto Lee; tracking ID: our deal number.";
 
   const { error: wErr } = await db.from("deals").update({

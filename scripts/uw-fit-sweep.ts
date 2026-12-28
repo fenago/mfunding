@@ -54,6 +54,8 @@ const QUERY = `
   order by d.deal_number, u.version, u.created_at`;
 
 let rows: any[];
+let noFit = 0;
+const backups: Record<string, number> = {};
 let cached = false;
 if (cacheArg) {
   try {
@@ -92,6 +94,12 @@ for (const r of rows) {
     continue;
   }
   computed++;
+  if (fit.status === "ok") {
+    if (fit.recommendation.kind === "none") noFit++;
+    const b = fit.recommendation.one_west_backup;
+    const k = !b ? "MISSING" : b.kind === "product" ? `product: ${b.product}` : b.kind === "lead" ? "1 West as a Lead" : "none (hard stop)";
+    backups[k] = (backups[k] ?? 0) + 1;
+  }
   const opts = { state, product: productOf(r.use_of_funds) };
   const nv = fit.status === "ok" ? checkUwFitInvariants(fit, r.metrics, opts) : [];
   if (nv.length) {
@@ -115,6 +123,7 @@ for (const r of rows) {
 }
 console.log(`${rows.length} stored runs with metrics${cached ? " (from cache)" : ""} · recomputed ${computed} · engine threw ${threw}`);
 console.log(`recomputed snapshots violating an invariant: ${newViol}`);
+console.log(`recomputed answers that are "No product fits": ${noFit} · 1 West backup on every recomputed answer: ${JSON.stringify(backups)}`);
 console.log(`runs with a STORED product_fit: ${withStored} · stored snapshots violating an invariant: ${storedViol} ${JSON.stringify(byRule)}`);
 console.log(`stored recommendations that would CHANGE (kind / line / funder / amount): ${changed}`);
 if (viols.length) console.log("\nviolations:\n  " + viols.join("\n  "));

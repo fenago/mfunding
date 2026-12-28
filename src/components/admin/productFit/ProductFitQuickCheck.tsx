@@ -184,7 +184,7 @@ export default function ProductFitQuickCheck({
       behindOnPayments: triBool(form.behind),
       bankAccount: form.bank || null,
       soleProp1099: triBool(form.soleProp),
-      hasAssetToPledge: triBool(form.asset),
+      b2bInvoices: triBool(form.asset),
       industry: deal?.customer?.industry ?? null,
       // Industry on list leads is scrambled — it can flag, never decide.
       industryTrusted: false,
@@ -328,7 +328,7 @@ export default function ProductFitQuickCheck({
               <TriSelect value={form.settlement} onChange={(v) => set("settlement", v)} />
             </Field>
             {(num(form.ask) ?? 0) >= ASSET_MIN && (
-              <Field label="Business asset to pledge?" hint="asset-backed, $100K+ — 1 West decides what counts">
+              <Field label="B2B with unpaid invoices?" hint="asset-backed: 1 West receivables financing, $10K+, 2+ years">
                 <TriSelect value={form.asset} onChange={(v) => set("asset", v)} />
               </Field>
             )}

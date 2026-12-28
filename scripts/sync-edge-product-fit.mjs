@@ -25,12 +25,16 @@ const OUT = "supabase/functions/_shared/productFit";
 const FILES = [
   { src: "src/components/admin/funder/bittyIndustries.ts", out: "bittyIndustries.ts" },
   { src: "src/components/admin/products/lines.ts", out: "lines.ts" },
+  { src: "src/components/admin/products/oneWestCatalog.ts", out: "oneWestCatalog.ts" },
+  { src: "src/lib/oneWestBackup.ts", out: "oneWestBackup.ts" },
   { src: "src/lib/productFit.ts", out: "productFit.ts" },
   { src: "src/lib/underwritingFit.ts", out: "underwritingFit.ts" },
 ];
 const ALIAS = {
   "@/components/admin/funder/bittyIndustries": "./bittyIndustries.ts",
   "@/components/admin/products/lines": "./lines.ts",
+  "@/components/admin/products/oneWestCatalog": "./oneWestCatalog.ts",
+  "@/lib/oneWestBackup": "./oneWestBackup.ts",
   "@/lib/productFit": "./productFit.ts",
   "@/lib/underwritingFit": "./underwritingFit.ts",
 };

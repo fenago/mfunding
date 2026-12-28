@@ -18,7 +18,7 @@
 import { LINES, STATE_COVERAGE, BROKER_FILING, brokerClassOf, type BrokerRegistrations, type FunderSlot, type ProductLine } from "./productFit/lines.ts";
 
 export type UwFitViolation = {
-  rule: "amount_over_ceiling" | "funder_excluded_by_run" | "state_violation" | "registration_violation" | "no_closest_path";
+  rule: "amount_over_ceiling" | "funder_excluded_by_run" | "state_violation" | "registration_violation" | "no_closest_path" | "no_one_west_backup" | "backup_violation";
   detail: string;
 };
 
@@ -28,6 +28,10 @@ type Snap = {
   recommendation?: {
     kind?: string; line_id?: string | null; funder?: string | null; amount?: number | null; product?: string | null;
     closest?: { line?: string; funder?: string; opens?: string[] } | null;
+    one_west_backup?: {
+      kind?: string; product_id?: string | null; our_words?: string | null; why?: string; headline?: string;
+      documents?: unknown[]; minimums?: { status?: string }[]; how_to_send?: { route?: string; text?: string };
+    } | null;
   };
 };
 
@@ -107,6 +111,28 @@ export function checkUwFitInvariants(
   // 5. A no-fit answer names the closest path and what would open it (owner's rule).
   if (s.status === "ok" && rec && rec.kind === "none" && !(rec.closest && rec.closest.line && rec.closest.funder && (rec.closest.opens ?? []).length > 0))
     out.push({ rule: "no_closest_path", detail: "\"No product fits\" names no closest path / what would open it" });
+
+  // 6. 1 WEST IS ALWAYS THE BACKUP (owner, 2026-12-28): every answer carries the block, and it is never
+  //    Home Equity, never a product with a failed minimum, never an advance in a state whose advance
+  //    filing we do not hold. Written independently of the engine's own picking.
+  if (s.status === "ok" && rec) {
+    const b = rec.one_west_backup;
+    if (!b || !b.kind || !b.headline || !b.why || !b.how_to_send?.text) out.push({ rule: "no_one_west_backup", detail: "the recommendation carries no 1 West backup block" });
+    else {
+      if (b.product_id === "home_equity") out.push({ rule: "backup_violation", detail: "Home Equity is not cleared to offer and may never be the backup" });
+      if (b.kind === "product") {
+        if (!(b.documents ?? []).length) out.push({ rule: "backup_violation", detail: "a product backup lists no documents" });
+        if ((b.minimums ?? []).some((c) => c.status === "fail")) out.push({ rule: "backup_violation", detail: "the backup product has a failed minimum" });
+        if (b.how_to_send?.route !== "Package") out.push({ rule: "backup_violation", detail: "a product backup must be sent as a Package" });
+        const cls = b.our_words === "advance" ? "advance" : b.product_id === "sba" ? "sba" : b.product_id === "equipment" ? "equipment" : b.product_id === "receivables" ? null : "loan";
+        const today = opts.today ?? new Date().toISOString().slice(0, 10);
+        const on = state && cls ? (opts.registrations?.[state] as Record<string, { registered_on?: string | null }> | undefined)?.[cls]?.registered_on : null;
+        const row = state && cls ? BROKER_FILING.find((r) => r.state === state && r.product === cls && r.status === "filing_needed" && !r.upTo) : null;
+        if (row && !(typeof on === "string" && on.slice(0, 10) <= today))
+          out.push({ rule: "backup_violation", detail: `backup ${b.product_id} (${cls}) in ${state} needs a broker filing we do not hold (${row.cite})` });
+      }
+    }
+  }
 
   if (!rec || !rec.funder || !rec.line_id || rec.kind === "none" || rec.kind === "relief") return out;
   const line = LINES.find((l) => l.id === rec.line_id);

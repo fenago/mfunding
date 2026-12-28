@@ -599,15 +599,15 @@ function ONE_WEST_SLOT(lane: "advance" | "credit" | "asset" = "advance"): Funder
     box: [
       ...(asset
       ? [
-          { k: "Funding", v: "$100,000 – $10,000,000 — 1 West Partner Guide, asset-backed column" },
-          { k: "Time to fund", v: "2 – 4 weeks — same source" },
-          { k: "Term", v: "1 – 30 years, monthly payments — same source" },
-          { k: "Minimum qualification", v: "$100K/yr annual gross revenue · 6+ months in business · 550+ FICO · $1,000 average daily balance" },
+          { k: "Funding", v: "Receivables financing: $10,000 – $10,000,000 (1 West Accounts Receivable Financing sheet, Updated Nov 2026). Commercial real estate: $100,000 – $20,000,000+ (Real Estate Financing sheet, Updated Nov 2026). Before those sheets were filed on 2026-12-28 this line was recorded as $100K – $10M" },
+          { k: "Time to fund", v: "Receivables: about 2 weeks after docs are in. Real estate: 2 – 3 weeks — same sheets" },
+          { k: "Term", v: "Receivables: no minimum, tied to invoices (Net 30 to 120), repaid as invoices pay. Real estate: 1 – 30 years, interest-only options — same sheets" },
+          { k: "Minimum qualification", v: "Receivables — 1 West says: 2+ years in business · $10K+ monthly revenue · 550+ FICO, and it is not a fit for “No receivables or creditworthy clients” or “Under 2 years in business”. This is lending against receivables, NOT invoice factoring (their rep said no to factoring, 2026-10-23). Real estate — 1 West says: Equity: 50% or more or Down Payment · Collateral: Eligible Real Estate · Credit: Flexible, Program Specific" },
           { k: "Ideal", v: "$250K+/yr · 2+ years · 600+ FICO · $2,500 average daily balance" },
           { k: "Premium", v: "$500K+/yr · 5+ years · 650+ FICO · $5,000 average daily balance" },
           { k: "⚠ One band for all eight products", v: "The guide prints ONE qualification band beneath all eight products, not one per product. It is the door into 1 West, not an asset-backed credit box — the lender that picks the file up will have its own" },
-          { k: "Collateral types", v: "not published — ask 1 West (Mike Bernier, mike@1west.com, (516) 272-2110)", missing: true },
-          { k: "Documents required", v: "not published — 1 West prints no document list for asset-backed", missing: true },
+          { k: "Collateral types", v: "Receivables: unpaid client invoices. Real estate: the property, 1st or 2nd lien, commercial only. Anything else — ask 1 West (Mike Bernier, mike@1west.com, (516) 272-2110)" },
+          { k: "Documents required", v: "Receivables — 1 West says: A/R aging report · Business debt schedule · 2 years of business tax returns · Interim YTD P&L and balance sheet · Last 4 months of business bank statements. Real estate — 1 West says: 1003 application · Personal financial statement · Real estate schedule · 2 years of business tax returns · Last 4 months of business bank statements" },
           { k: "Excluded states / industries", v: "not published for asset-backed", missing: true },
         ]
       : credit
@@ -1634,10 +1634,10 @@ const ASSET: ProductLine = {
   tab: "Asset-Backed",
   name: "Momentum Asset-Backed Lending",
   vocab: "credit",
-  range: "$100,000 – $10,000,000",
-  tagline: "Larger, longer asset-backed credit, placed through 1 West. Which assets count is not published.",
+  range: "$10,000 – $10,000,000 (receivables) · $100,000+ (commercial property)",
+  tagline: "Credit secured by the business's unpaid invoices or by commercial property, placed through 1 West.",
   whoFor:
-    "An established business that needs $100,000 or more, can wait 2–4 weeks, and wants a term of up to 30 years with monthly payments. At 1 West's minimum: $100K/yr annual gross revenue, 6+ months trading, 550+ FICO and a $1,000 average daily balance. Which assets count as collateral is NOT published, so the asset question goes to 1 West before anything is promised.",
+    "Two kinds of file, both from 1 West's Nov 2026 product sheets. (1) A B2B business, 2+ years old, with unpaid client invoices that needs $10,000 or more: receivables financing, about 2 weeks, repaid as the invoices pay. 1 West says the minimums are 2+ years in business, $10K+ monthly revenue and 550+ FICO, and that client creditworthiness matters most. It is lending against receivables, not invoice factoring. (2) A business buying, renovating or borrowing against COMMERCIAL property, $100,000 or more: 2–3 weeks, 1–30 years, equity of 50% or more or a down payment. Not known whether the business invoices other businesses? Ask before offering this line.",
   warning: {
     tone: "warn",
     title: "One funder, never used for this product, and we do not know what it pays",
@@ -1648,13 +1648,13 @@ const ASSET: ProductLine = {
   noSecondary:
     "1 West is the only funder in our network with an asset-backed product, per the owner's decision of 2026-12-06. No second funder is listed rather than padding the slot with one that cannot take the file.",
   checklist: [
-    { id: "a-amt", group: "Qualify on the call", label: "They need $100,000 or more", hard: true, why: "The bottom of 1 West's asset-backed range ($100K – $10M, Partner Guide). Under $100K, it is not this line." },
-    { id: "a-band", group: "Qualify on the call", label: "$100K+/yr revenue, 6+ months trading, 550+ FICO, $1,000+ average daily balance", hard: true, why: "1 West's MINIMUM band. Ideal is $250K / 2+ years / 600 / $2,500; Premium is $500K / 5+ years / 650 / $5,000. The guide prints one band for all eight products, so the lender that takes an asset-backed file may want more." },
-    { id: "a-asset", group: "Qualify on the call", label: "You know what asset they would put up — and you have promised NOTHING about whether it qualifies", hard: true, why: "1 West publishes no list of accepted collateral. Write down what the borrower has and ask 1 West (Mike Bernier, mike@1west.com, (516) 272-2110). If the asset is the owner's HOME, stop — 1 West sells a separate home equity line, which is consumer credit and we do not place it." },
+    { id: "a-amt", group: "Qualify on the call", label: "They need $10,000 or more against invoices, or $100,000 or more against commercial property", hard: true, why: "1 West's Accounts Receivable Financing sheet starts at $10K and its Real Estate Financing sheet at $100K (both Updated Nov 2026). Receivables financing needs a B2B business with unpaid invoices and 2+ years in business — ask before you offer it." },
+    { id: "a-band", group: "Qualify on the call", label: "Receivables: 2+ years in business, $10K+ monthly revenue, 550+ FICO. Property: 50%+ equity or a down payment", hard: true, why: "1 West's minimums to submit, from the Accounts Receivable Financing and Real Estate Financing sheets (Updated Nov 2026). 1 West says receivables financing is not a fit for “No receivables or creditworthy clients” or “Under 2 years in business”." },
+    { id: "a-asset", group: "Qualify on the call", label: "You know what secures it: unpaid B2B invoices (get the A/R aging report) or a commercial property", hard: true, why: "1 West says of receivables: “Client creditworthiness matters most. Stable or growing income and a clean A/R report make the strongest file.” Residential property is not a fit for their real-estate product. Any other kind of collateral: ask 1 West (Mike Bernier, mike@1west.com) before promising anything." },
     { id: "a-time", group: "Qualify on the call", label: "The borrower understands this takes 2–4 weeks", hard: true, why: "1 West's published time to fund for asset-backed. It is not same-day money." },
     { id: "a-lang", group: "Qualify on the call", label: "You are using LENDING language", why: "This is credit. Loan, borrower, term, collateral, APR are all correct here — never on the advance lines." },
     { id: "a-lop", group: "Decide", label: "Package if they will give documents; Lead if they won't", hard: true, why: "Package = the full file and 50% of 1 West's compensation. Lead = business plus one contact, up to 25%, and 1 West does the rest. A Lead still reaches 1 West's whole lender pool, and a later Package for the same merchant may be a duplicate — check 1 West's Deals list first." },
-    { id: "a-docs", group: "Collect", label: "Signed application and 4 months of business bank statements — then ask 1 West what else", hard: true, why: "1 West publishes NO document list for asset-backed. Application + 4 months is what their reps told us for the brokered route on MCA files; an asset-backed lender will almost certainly want evidence of the asset too (inferred) — ask before you tell the borrower the file is complete." },
+    { id: "a-docs", group: "Collect", label: "Receivables: A/R aging report, business debt schedule, 2 years of business tax returns, interim YTD P&L and balance sheet, last 4 months of business bank statements", hard: true, why: "1 West's docs-to-submit list on the Accounts Receivable Financing sheet (Updated Nov 2026). For commercial property the sheet lists: 1003 application, personal financial statement, real estate schedule, 2 years of business tax returns, last 4 months of business bank statements. Every 1 West deal needs at least 4 months of statements: “No statements, no submission.”" },
     { id: "a-ssn", group: "Collect", label: "Owner's SSN", why: "1 West's reps required it on brokered files. It is optional on our own form." },
     { id: "a-consent", group: "Before you submit", label: "The owner agreed to be contacted by 1 West and its lenders, and the deal records how, when and on which number", hard: true, why: "The Lead form makes US confirm that consent — calls, texts and email from 1 West and its lending partners — and say we can prove it. Record the date, the channel (signed application or the call), the mobile number and who took it. Never tick that box on an assumption." },
     { id: "a-notes", group: "Before you submit", label: "\u201CYour salesperson\u201D = Dr. Ernesto Lee · \u201CYour tracking ID\u201D = our MF- deal number", hard: true, why: ONE_WEST_NOTES_RULE },

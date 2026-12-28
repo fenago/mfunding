@@ -53,6 +53,7 @@ import {
   type LineId,
 } from "./productFit.ts";
 import { LINES, BROKER_FILING, type BrokerRegistrations } from "./lines.ts";
+import { buildOneWestBackup, type OneWestBackup } from "./oneWestBackup.ts";
 
 // v2 (2026-12-27, hardening after the GoKapital-in-Texas run): the underwriting run
 // is the ceiling on every line's amount; a funder the same run ruled out cannot be
@@ -111,6 +112,9 @@ export type UwFitRecommendation = {
   closest?: { line_id: LineId; line: string; funder: string; opens: string[] } | null;
   /** What this underwriting run supports — no amount above is over these. */
   ceiling?: { advance: number | null; credit: number | null; ask: number | null };
+  /** 1 WEST IS ALWAYS THE BACKUP (owner, 2026-12-28): which 1 West product backs this file, the file against
+   *  that product's minimums, the exact documents, what the underwriter weighs and how to send it. */
+  one_west_backup?: OneWestBackup;
 };
 
 export type UwFitSnapshot = {
@@ -145,6 +149,8 @@ export type UwFitContext = {
   };
   /** Documents on file NOT typed as bank statements (so the run did not read them). */
   otherDocs?: { count: number; names: string[] } | null;
+  /** Facts about the NEED that no bank statement shows — they pick the 1 West backup product. null/absent = not known → "confirm". */
+  need?: { b2bInvoices?: boolean | null; equipmentInvoice?: boolean | null; commercialProperty?: boolean | null } | null;
   /** OUR broker registrations — the value of platform_settings.broker_registrations. null/absent = registered nowhere. */
   brokerRegistrations?: BrokerRegistrations | null;
   /** The setting could not be read: a needed filing becomes a confirm item, not a block. */
@@ -341,6 +347,8 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
     useOfFunds: normalizeUseOfFunds(ctx.useOfFunds ?? null),
     industry: st.industry ?? null,
     industryTrusted: false,
+    b2bInvoices: ctx.need?.b2bInvoices ?? null,
+    commercialProperty: ctx.need?.commercialProperty ?? null,
     brokerRegistrations: ctx.brokerRegistrations ?? null,
     brokerRegistrationsUnread: ctx.brokerRegistrationsUnread === true,
     today: now.toISOString().slice(0, 10),
@@ -457,7 +465,7 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
   const assetWorkable = viable(firm.ranked.find((l) => l.id === "asset")?.verdict ?? "no");
   const assetNote = (amount: number | null) =>
     best && best.id !== "asset" && assetWorkable && (firmPick.assetAlt || (ctx.ask !== null && (amount ?? 0) < ctx.ask))
-      ? ` If they have a business asset to pledge, ${lineName("asset")} (1 West) could reach the full ask — confirm the asset with 1 West first.`
+      ? ` If the business invoices other businesses (B2B, 2+ years), ${lineName("asset")} (1 West receivables financing, from $10K) could reach the full ask — ask, and get the A/R aging report.`
       : "";
   // ── Showing the work (v2) ──
   const leadOf = (l: LineFit) => l.funders.find((f) => f.verdict !== "no") ?? null;
@@ -515,7 +523,16 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
     const open = gates.filter((g) => g.status === "unknown");
     const shown = {
       product: l.product,
-      confirm: Array.from(new Set(open.map(confirmItem))),
+      confirm: Array.from(
+        new Set([
+          ...open.map(confirmItem),
+          // 1 West's Dec 2026 Partner Guide lists Working Capital, Line of Credit, Equipment, SBA, Receivables,
+          // Real Estate and Home Equity — no term loan. The path stays; which product it goes in as is a question.
+          ...(l.id === "term" && lead && /1\s*West/.test(lead.name) && /term loan/i.test(l.product)
+            ? ["1 West's Dec 2026 guide lists no term loan; confirm with Mike Bernier which product this goes in as"]
+            : []),
+        ]),
+      ),
       passed: gates.filter((g) => g.status === "pass").map((g) => ({ label: g.label, detail: g.detail, cite: g.cite ? `${g.cite.funder} — ${g.cite.key}` : null })),
       unverified: open.map((g) => ({ label: g.label, detail: g.detail })),
       cautions: l.vocab === "credit" ? l.cautions : [],
@@ -669,6 +686,12 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
       basisNote +
         (opensUp ? (source === "application" ? " If the statements are right, the “only if” rows open up." : " If they are real, the “only if” rows open up.") : ""),
     );
+  // Asset-Backed is never the recommendation by default (receivables financing needs a B2B business with
+  // invoices). When nothing known rules it out, the question is put on the list instead.
+  if (recommendation.line_id !== "asset" && ctx.need?.b2bInvoices == null && assetWorkable)
+    toCheck.push(
+      `Ask whether the business invoices other businesses (B2B). If it does and has traded 2+ years, ${lineName("asset")} through 1 West (receivables financing, $10K–$10M) is open — get the A/R aging report.`,
+    );
   const ledger = Array.isArray(m.document_ledger) ? (m.document_ledger as { status?: string; filename?: string; account_last4?: string | null }[]) : [];
   const errored = ledger.filter((r) => r.status === "error");
   if (errored.length)
@@ -708,6 +731,27 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
     toCheck.push(`Latest statement is ${v.latestStatementMonth} (${ageDays} days old) — get a fresh month before submitting.`);
   if (m.latest_month_is_partial === true && v.latestStatementMonth)
     toCheck.push(`${v.latestStatementMonth} is a partial month — a full statement will firm up the numbers.`);
+
+  // ── 1 West is always the backup ──
+  const backupOn = recommendation.kind === "line_if" ? full : firm;
+  const backupIn = recommendation.kind === "line_if" ? fullInput : firmInput;
+  recommendation.one_west_backup = buildOneWestBackup({
+    result: backupOn,
+    primary: recommendation.funder ? { lineId: recommendation.line_id, funder: recommendation.funder, product: recommendation.product ?? null } : null,
+    state: backupOn.state,
+    monthsInBusiness: n(backupIn.monthsInBusiness),
+    monthlyRevenue: n(backupIn.monthlyRevenue),
+    creditScore: backupIn.creditScore ?? null,
+    ask: ctx.ask,
+    useOfFunds: backupIn.useOfFunds ?? null,
+    useText: ctx.useOfFunds ?? null,
+    need: ctx.need ?? null,
+    monthsRead: n(backupIn.monthsRead),
+    otherDocNames: ctx.otherDocs ? (ctx.otherDocs.count === 0 ? [] : ctx.otherDocs.names.length ? ctx.otherDocs.names : null) : null,
+    brokerRegistrations: ctx.brokerRegistrations ?? null,
+    brokerRegistrationsUnread: ctx.brokerRegistrationsUnread === true,
+    today: now.toISOString().slice(0, 10),
+  });
 
   return {
     engine: UW_FIT_ENGINE,
