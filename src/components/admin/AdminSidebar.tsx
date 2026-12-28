@@ -57,6 +57,7 @@ import {
   ClockIcon,
   QueueListIcon,
   ScaleIcon,
+  SparklesIcon,
 } from "@heroicons/react/24/outline";
 import { useUserProfile } from "../../context/UserProfileContext";
 import { useRenewalsAccess, useCloserLens } from "../../hooks/useCloserSplits";
@@ -144,6 +145,12 @@ const navGroups: NavGroup[] = [
     title: "Daily",
     items: [
       { name: "Revenue Playbook", path: "/admin/playbooks", icon: MapIcon, roles: OPS },
+      // Ask — the general read-only chat over the whole business (setters,
+      // submissions, product fit, funders). admin + super_admin ONLY: canSee()
+      // gates it on the exact role, because `employee` is folded into "admin"
+      // for nav purposes and must NOT see it. The route + the edge function
+      // enforce the same audience.
+      { name: "Ask", path: "/admin/ask", icon: SparklesIcon, roles: ADMIN },
       // ── TEXT MESSAGES: REMOVED FROM THE MENU (owner, 2026-09-22) ──────────
       // "Please remove text messaging from the menu. I don't want to show it for
       // anybody." Both the inbox and the System → Text Message Administration
@@ -462,6 +469,9 @@ export default function AdminSidebar() {
     // capability flag, so this must bypass the pure-setter lock below. Handled
     // first and exclusively — its `roles` array is irrelevant.
     if (item.path === "/admin/processor") return isSuperAdmin || isProcessor;
+    // Ask: admin + super_admin by EXACT role (not the employee→admin fold), and
+    // regardless of the closer lens — an admin with a closer row is still an admin.
+    if (item.path === "/admin/ask") return profile?.role === "admin" || profile?.role === "super_admin";
     // SETTERS ARE LOCKED TO THE PLAYBOOK. A pure setter carries role === "closer"
     // exactly; the Revenue Playbook is their ONLY screen (they open a merchant
     // from a contact deep link and work the steps there), so nothing else renders
