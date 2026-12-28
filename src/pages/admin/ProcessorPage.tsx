@@ -128,8 +128,8 @@ const BUCKETS: {
   },
   {
     key: "ready_submit",
-    label: "GO · run AI Underwriter",
-    hint: "QA passed GO — owner runs the AI Underwriter",
+    label: "GO · run Product Fit",
+    hint: "QA passed GO — owner runs Product Fit",
     ring: "border-emerald-500 text-emerald-700 dark:text-emerald-300",
     dot: "text-emerald-600 dark:text-emerald-400",
   },

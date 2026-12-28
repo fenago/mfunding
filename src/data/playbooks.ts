@@ -175,7 +175,7 @@ const MCA_CLOSE_STEPS: PlaybookStep[] = [
       "Get the stips + last 4 months of bank statements via the secure 'Bank Statements & Documents Upload' link.",
       "Review what's in via Admin → Doc Review (/admin/documents) and the deal's Documents tab.",
       "Move Status → Docs Collected, then → Bank Statements as items arrive. The Sequence A email cadence chases anything missing.",
-      "Statements in? Run the Internal AI underwriter below — it reads the statements and gives you the affordability verdict, revenue-padding read, red flags, and funder fit BEFORE you burn submissions.",
+      "Statements in? Run Product Fit below — it reads the statements and gives you the product recommendation, the affordability verdict, revenue-padding read, red flags, and funder fit BEFORE you burn submissions.",
       "ASK FOR THE DATE — don't leave it open-ended. Get them to name a day for the statements, then type it into “Statements promised by” below. That date is your chase clock: My Day flags the deal the moment it slips.",
       "PORTAL SHORTCUT: if the merchant has portal access (check the Portal chip in the context bar), send their sign-in link and say: 'fastest way is your portal — my.mfunding.net; snap photos right from your phone, no attachments.' The email upload link keeps working too.",
     ],

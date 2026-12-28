@@ -27,8 +27,8 @@ const STATUS_CHIP: Record<PlaidItemStatus, { label: string; cls: string }> = {
 // "no statements".
 const STATEMENTS_LINE: Record<PlaidStatementsStatus, { text: string; cls: string }> = {
   filed: { text: "Statement PDFs pulled from the bank are on the deal's documents.", cls: "text-emerald-700 dark:text-emerald-300" },
-  none_returned: { text: "The bank returned no statements — ask the merchant for PDF statements (transactions still feed underwriting).", cls: "text-amber-700 dark:text-amber-300" },
-  unsupported: { text: "This bank doesn't provide statements through Plaid — ask the merchant for PDF statements (transactions still feed underwriting).", cls: "text-amber-700 dark:text-amber-300" },
+  none_returned: { text: "The bank returned no statements — ask the merchant for PDF statements (transactions still feed Product Fit).", cls: "text-amber-700 dark:text-amber-300" },
+  unsupported: { text: "This bank doesn't provide statements through Plaid — ask the merchant for PDF statements (transactions still feed Product Fit).", cls: "text-amber-700 dark:text-amber-300" },
   error: { text: "Pulling statements FAILED — retry Pull now; this is not the same as the bank having none.", cls: "text-red-600 dark:text-red-400" },
   disabled: { text: "Statement pulls are switched off in Plaid settings.", cls: "text-gray-500" },
 };

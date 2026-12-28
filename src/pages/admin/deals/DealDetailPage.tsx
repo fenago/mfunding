@@ -376,7 +376,7 @@ export default function DealDetailPage() {
 
   const tabs = [
     { id: "overview", label: "Overview" },
-    { id: "underwriting", label: "Underwriting" },
+    { id: "underwriting", label: "Product Fit" },
     { id: "submissions", label: `Submissions (${submissions.length})` },
     { id: "documents", label: `Documents (${documents.length})` },
     { id: "activity", label: `Activity (${activities.length})` },

@@ -79,7 +79,7 @@ export function useUnderwritingSummaries(dealIds: string[], enabled = true) {
     if (!enabled) {
       // Not asked for — that is not an answer either. Callers that gate on a
       // capability flag must not see an empty map and conclude "no runs".
-      setState({ kind: "unreadable", why: "underwriting history was not checked on this surface" });
+      setState({ kind: "unreadable", why: "Product Fit history was not checked on this surface" });
       return;
     }
     if (ids.length === 0) {
@@ -101,7 +101,7 @@ export function useUnderwritingSummaries(dealIds: string[], enabled = true) {
         // whole map: the deals in it would otherwise come back as "never run".
         setState({
           kind: "unreadable",
-          why: chunk.kind === "unreadable" ? chunk.why : "the underwriting history read did not complete",
+          why: chunk.kind === "unreadable" ? chunk.why : "the Product Fit history read did not complete",
         });
         return;
       }

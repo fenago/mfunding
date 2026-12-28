@@ -230,7 +230,7 @@ export default function DocumentReviewPage() {
                         dealByCustomer.kind === "unreadable" ? (
                           <span
                             className="text-[10px] text-amber-600 dark:text-amber-400"
-                            title={`Couldn't resolve this merchant's deal — ${dealByCustomer.why}. Open the merchant to underwrite.`}
+                            title={`Couldn't resolve this merchant's deal — ${dealByCustomer.why}. Open the merchant to run Product Fit.`}
                           >
                             ⚠ no deal link
                           </span>

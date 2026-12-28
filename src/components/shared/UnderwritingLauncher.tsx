@@ -21,7 +21,12 @@
 //    deal that has already been underwritten is an invitation to spend tokens
 //    twice — the owner's explicit concern. The caller hands down a UWVerdict
 //    (see useUnderwritingSummaries); a run that exists says "View", a verdict we
-//    could not READ says neither "View" nor "Run", just "AI Underwriter".
+//    could not READ says neither "View" nor "Run", just "Product Fit".
+//
+// RENAMED ON SCREEN 2026-12-28 (owner): every label here says "Product Fit" —
+// staff click this button by habit, and the recommendation is what it now opens
+// on. The file, component and props keep their names; it is the same one panel
+// and the same one statement read.
 //
 // ③ A ZERO FROM ONE STORE IS NOT A ZERO, SO NO STORE'S ZERO HIDES THE BUTTON.
 //    Statements live in `customer_documents` (app uploads), on the merchant's
@@ -42,7 +47,7 @@ import type { UWVerdict } from "@/hooks/useUnderwritingSummaries";
 /** Which tab the panel opens on. Mirrors AIUnderwritingPanel's own TabKey; a
  *  control placed beside the funder picker should land on "funders", because
  *  that is why the reader clicked it. */
-export type UnderwritingTab = "decision" | "risks" | "funders" | "submission" | "working";
+export type UnderwritingTab = "fit" | "decision" | "risks" | "funders" | "submission" | "working";
 
 // LAZY, not static. The launcher now sits on every row of the processor board and
 // the chase queue; a static import would make all of them fetch the panel's
@@ -117,14 +122,15 @@ export default function UnderwritingLauncher({
 }: {
   dealId: string;
   /** From useUnderwritingSummaries().verdictFor(dealId). Omit only where no batch
-   *  read is possible — the control then says "AI Underwriter" and resolves
+   *  read is possible — the control then says "Product Fit" and resolves
    *  everything on click, which is honest but less informative. */
   verdict?: UWVerdict;
   statements?: StatementEvidence;
   merchantName?: string | null;
   size?: "xs" | "sm";
   className?: string;
-  /** Open the panel on a specific tab. Omit for "Decision" (can we fund it). */
+  /** Open the panel on a specific tab. Omit for "Product Fit" (the recommendation);
+   *  any other key opens Statement analysis on that sub-tab. */
   initialTab?: UnderwritingTab;
   /** Called when the modal closes, so a list can refresh its verdict chips. */
   onRan?: () => void;
@@ -144,23 +150,23 @@ export default function UnderwritingLauncher({
 
   const label =
     v.kind === "has"
-      ? "View underwriting"
+      ? "View Product Fit"
       : v.kind === "none"
-        ? "Run underwriting"
+        ? "Run Product Fit"
         // NOT "Run": we do not know whether a paid run already exists, and
         // inviting one is how the same statements get underwritten twice.
-        : "AI Underwriter";
+        : "Product Fit";
 
   const title =
     v.kind === "has"
-      ? `AI underwriting v${v.summary.version ?? "?"} ran ${relDay(v.summary.createdAt)} — open it (no new tokens spent)`
+      ? `Product Fit v${v.summary.version ?? "?"} ran ${relDay(v.summary.createdAt)} — open it (no new tokens spent)`
       : v.kind === "none"
         ? statements.kind === "present"
-          ? "Claude reads the bank statements and returns affordability, risk and funder fit (~1 min)"
+          ? "Claude reads the bank statements and returns the product recommendation, with affordability, risk and funder fit behind it (~1 min)"
           : statements.kind === "none_in_docs"
-            ? `No statements in ${statements.where} — the underwriter still searches the merchant's whole VibeReach contact set and any connected bank feed, and says so plainly if it finds nothing.`
-            : "Claude reads the bank statements and returns affordability, risk and funder fit. It also searches the merchant's VibeReach contact and any connected bank feed, so statements that never reached this app still count."
-        : `Couldn't check whether this deal has already been underwritten — ${v.why}. This is NOT "never underwritten"; open it to see.`;
+            ? `No statements in ${statements.where} — Product Fit still searches the merchant's whole VibeReach contact set and any connected bank feed, and says so plainly if it finds nothing.`
+            : "Claude reads the bank statements and returns the product recommendation, with affordability, risk and funder fit behind it. It also searches the merchant's VibeReach contact and any connected bank feed, so statements that never reached this app still count."
+        : `Couldn't check whether Product Fit has already been run on this deal — ${v.why}. This is NOT "never run"; open it to see.`;
 
   const pad = size === "xs" ? "px-1.5 py-0.5 text-[10px]" : "px-2 py-1 text-[11px]";
   const tone =
@@ -204,7 +210,7 @@ export default function UnderwritingLauncher({
               <div className="min-w-0">
                 <h3 className="text-base font-bold text-gray-900 dark:text-white flex items-center gap-2">
                   <SparklesIcon className="w-5 h-5 text-ocean-blue shrink-0" />
-                  AI Underwriter
+                  Product Fit
                   {merchantName && (
                     <span className="font-normal text-gray-500 dark:text-gray-400 truncate">· {merchantName}</span>
                   )}
@@ -215,17 +221,17 @@ export default function UnderwritingLauncher({
                 {statements.kind === "present" && (
                   <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
                     {statements.count != null ? `${statements.count} bank statement${statements.count === 1 ? "" : "s"}` : "Bank statements"}
-                    {statements.where ? ` in ${statements.where}` : ""} · the underwriter also searches VibeReach and any connected bank feed
+                    {statements.where ? ` in ${statements.where}` : ""} · Product Fit also searches VibeReach and any connected bank feed
                   </p>
                 )}
                 {statements.kind === "unknown" && (
                   <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
-                    Statements may be in this app, on the merchant's VibeReach contact, or in a connected bank feed — the underwriter searches all three.
+                    Statements may be in this app, on the merchant's VibeReach contact, or in a connected bank feed — Product Fit searches all three.
                   </p>
                 )}
                 {statements.kind === "none_in_docs" && (
                   <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-0.5">
-                    No statements in {statements.where} — the underwriter still searches every VibeReach contact
+                    No statements in {statements.where} — Product Fit still searches every VibeReach contact
                     this merchant is known by, plus any connected bank feed.
                   </p>
                 )}

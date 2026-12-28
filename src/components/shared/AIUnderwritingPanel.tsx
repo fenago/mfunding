@@ -36,10 +36,11 @@ interface Props {
    */
   embedded?: boolean;
   /**
-   * Which tab opens. Defaults to "decision" — "can we fund it" is always the
-   * first question. A caller that already knows why the reader is here should say
-   * so: the control beside the funder picker opens on "funders", because she
-   * clicked it to choose a funder, not to re-read the capacity.
+   * Which tab opens. Defaults to "fit" — Product Fit, the recommendation, is the
+   * first thing under the always-visible zone (owner, 2026-12-28). Any other key
+   * opens "Statement analysis" on that sub-tab. A caller that already knows why
+   * the reader is here should say so: the control beside the funder picker opens
+   * on "funders", because she clicked it to choose a funder.
    */
   initialTab?: TabKey;
 }
@@ -182,7 +183,7 @@ function ContextEditor({ dealId, canEdit }: { dealId: string; canEdit: boolean }
     if (loading || !saved.trim()) return null;
     return (
       <div className="bg-white dark:bg-gray-800 rounded-xl p-4 border border-gray-200 dark:border-gray-700">
-        <div className="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-1">Context for the underwriter</div>
+        <div className="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-1">Context for Product Fit</div>
         <p className="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap">{saved}</p>
       </div>
     );
@@ -191,8 +192,8 @@ function ContextEditor({ dealId, canEdit }: { dealId: string; canEdit: boolean }
   return (
     <div className="bg-white dark:bg-gray-800 rounded-xl p-4 border border-gray-200 dark:border-gray-700">
       <div className="flex items-center justify-between mb-2">
-        <label className="text-sm font-semibold text-gray-900 dark:text-white">Context for the underwriter</label>
-        <span className="text-xs text-gray-400">Factored into the AI read — never overrides the statements</span>
+        <label className="text-sm font-semibold text-gray-900 dark:text-white">Context for Product Fit</label>
+        <span className="text-xs text-gray-400">Factored into the statement read — never overrides the statements</span>
       </div>
       <textarea
         value={value}
@@ -217,7 +218,7 @@ function ContextEditor({ dealId, canEdit }: { dealId: string; canEdit: boolean }
           </span>
         )}
         {dirty && !saving && (
-          <span className="text-xs text-gray-400">Unsaved — re-run underwriting after saving to apply</span>
+          <span className="text-xs text-gray-400">Unsaved — re-run Product Fit after saving to apply</span>
         )}
         {err && <span className="text-xs text-red-600 dark:text-red-400">{err}</span>}
       </div>
@@ -225,7 +226,7 @@ function ContextEditor({ dealId, canEdit }: { dealId: string; canEdit: boolean }
   );
 }
 
-export default function AIUnderwritingPanel({ dealId, embedded = false, initialTab = "decision" }: Props) {
+export default function AIUnderwritingPanel({ dealId, embedded = false, initialTab = "fit" }: Props) {
   const { isAdmin, isSuperAdmin } = useUserProfile();
   // PROCESSORS RUN UNDERWRITING TOO. Packaging a file — statements in, funder
   // fit out — is the processor's job, and the edge function has permitted them
@@ -262,7 +263,7 @@ export default function AIUnderwritingPanel({ dealId, embedded = false, initialT
       setStuck(await getStuckUnderwritingAttempts(dealId));
       if (selectLatest || !selectedId) setSelectedId(rows[0]?.id ?? null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load underwriting");
+      setError(e instanceof Error ? e.message : "Failed to load Product Fit");
     } finally {
       setLoading(false);
     }
@@ -281,7 +282,7 @@ export default function AIUnderwritingPanel({ dealId, embedded = false, initialT
       await runUnderwriting(dealId, "manual");
       await load(true);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Underwriting failed. Check that bank statements are uploaded.");
+      setError(e instanceof Error ? e.message : "Product Fit failed. Check that bank statements are uploaded.");
       setErrorCode((e as { code?: string } | null)?.code ?? null);
     } finally {
       setRunning(false);
@@ -322,12 +323,12 @@ export default function AIUnderwritingPanel({ dealId, embedded = false, initialT
       <div className="rounded-lg border border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-900/20 px-4 py-3">
         <p className="text-sm text-red-800 dark:text-red-200">
           <strong>
-            {n} underwriting {n === 1 ? "attempt" : "attempts"} started and never reported
+            {n} Product Fit {n === 1 ? "run" : "runs"} started and never reported
           </strong>{" "}
           — the oldest {mins === 1 ? "a minute" : `${mins} minutes`} ago
           {docs != null ? ` on ${docs} document${docs === 1 ? "" : "s"}` : ""}. A run that stops
           responding for more than {Math.round(ATTEMPT_STUCK_SECONDS / 60)} minutes was cut off by
-          the request timeout, not still working: it saved nothing and produced no verdict, so there
+          the request timeout, not still working: it saved nothing and produced no recommendation, so there
           is no result to wait for.
         </p>
         <p className="text-xs text-red-700 dark:text-red-300 mt-1">
@@ -354,11 +355,11 @@ export default function AIUnderwritingPanel({ dealId, embedded = false, initialT
         {stuckBanner}
         <div className="bg-white dark:bg-gray-800 rounded-xl p-10 border border-gray-200 dark:border-gray-700 text-center">
         <SparklesIcon className="w-12 h-12 text-ocean-blue/60 mx-auto mb-4" />
-        <h3 className="font-semibold text-gray-900 dark:text-white mb-1">No AI underwriting yet</h3>
+        <h3 className="font-semibold text-gray-900 dark:text-white mb-1">No Product Fit yet</h3>
         <p className="text-sm text-gray-500 dark:text-gray-400 max-w-md mx-auto mb-6">
-          Claude reads the deal's bank statements and returns an affordability + risk read —
-          true revenue after padding, safe daily debit capacity, and the max advance this
-          merchant can support.
+          Claude reads the deal's bank statements, checks the merchant against every product
+          line and recommends one — with the statement analysis behind it: true revenue after
+          padding, safe daily debit capacity, and the max advance this merchant can support.
         </p>
         {error && errorCode === "no_statements" ? (
           <NoStatementsNotice message={error} />
@@ -376,12 +377,12 @@ export default function AIUnderwritingPanel({ dealId, embedded = false, initialT
               ) : (
                 <>
                   <SparklesIcon className="w-4 h-4" />
-                  Run underwriting
+                  Run Product Fit
                 </>
               )}
             </button>
           ) : (
-            <p className="text-xs text-gray-400">Ask an admin to run underwriting on this deal.</p>
+            <p className="text-xs text-gray-400">Ask an admin to run Product Fit on this deal.</p>
           )}
           <DealAssistant dealId={dealId} placement="button" buttonLabel="Ask about this file" />
         </div>
@@ -397,7 +398,7 @@ export default function AIUnderwritingPanel({ dealId, embedded = false, initialT
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <h3 className="font-semibold text-gray-900 dark:text-white flex items-center gap-2">
-            <SparklesIcon className="w-5 h-5 text-ocean-blue" /> AI Underwriter
+            <SparklesIcon className="w-5 h-5 text-ocean-blue" /> Product Fit
           </h3>
           {history.length > 1 && (
             <select
@@ -436,7 +437,7 @@ export default function AIUnderwritingPanel({ dealId, embedded = false, initialT
               ) : (
                 <>
                   <ArrowPathIcon className="w-4 h-4" />
-                  Re-run
+                  Re-run Product Fit
                 </>
               )}
             </button>
@@ -454,7 +455,16 @@ export default function AIUnderwritingPanel({ dealId, embedded = false, initialT
 
       <ContextEditor dealId={dealId} canEdit={canRun} />
 
-      {current && <ResultView r={current} embedded={embedded} initialTab={initialTab} />}
+      {current && (
+        <ResultView
+          r={current}
+          embedded={embedded}
+          initialTab={initialTab}
+          canRun={canRun}
+          running={running}
+          onRun={run}
+        />
+      )}
     </div>
   );
 }
@@ -463,7 +473,7 @@ export default function AIUnderwritingPanel({ dealId, embedded = false, initialT
 function NoStatementsNotice({ message }: { message: string }) {
   return (
     <div className="text-left rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 px-4 py-3 mb-4">
-      <p className="text-sm font-semibold text-amber-900 dark:text-amber-200">No bank statements on file — nothing to underwrite yet</p>
+      <p className="text-sm font-semibold text-amber-900 dark:text-amber-200">No bank statements on file — nothing to read yet</p>
       <p className="text-xs text-amber-800 dark:text-amber-300 mt-1">{message}</p>
     </div>
   );
@@ -489,7 +499,21 @@ function NoStatementsNotice({ message }: { message: string }) {
 // unconditionally, because a red flag behind a tab nobody opens is a red flag
 // that does not exist. The tabs only ever fold things that are safe to not see.
 
-type TabKey = "decision" | "risks" | "funders" | "submission" | "working";
+//
+// ─────────────────── Product Fit takes the front, 2026-12-28 ──────────────────
+// Owner: staff are conditioned to click the AI underwriter and nobody opens
+// Product Fit — so Product Fit takes the underwriter's place on every surface.
+// Two levels now:
+//
+//   Product Fit          → the recommendation, then every line and why. DEFAULT.
+//   Statement analysis   → the five tabs above, unchanged, as sub-tabs.
+//
+// Nothing was deleted and THE RULE ABOVE IS UNTOUCHED: the always-visible zone
+// still renders above BOTH tab bars, unconditionally.
+
+/** The second level — everything the statement read produced, as it was. */
+type AnalysisTab = "decision" | "risks" | "funders" | "submission" | "working";
+type TabKey = "fit" | AnalysisTab;
 
 /** Semantic tone, kept separate from the brand accent on purpose: ocean-blue is
  *  "this is interactive", these three are "this is good / watch it / this kills
@@ -837,17 +861,72 @@ function CriticalFlags({ flags }: { flags: UWFlag[] }) {
   );
 }
 
-/** The tab bar. Counts and alert dots on the tabs themselves, so she can tell
- *  there are six risks without opening Risks. */
+/** The top level: Product Fit (default) | Statement analysis. The analysis tab
+ *  carries the risk count, so a reader on Product Fit can still see there are
+ *  six risks one click away. (Deal-breakers are above both bars regardless.) */
+function TopTabs({
+  onFit, setFit, setAnalysis, analysisCount,
+}: {
+  onFit: boolean;
+  setFit: () => void;
+  setAnalysis: () => void;
+  analysisCount: { n: number | null; alert: boolean };
+}) {
+  const cls = (active: boolean) =>
+    `inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-bold rounded-t-lg border-b-2 transition-colors ${
+      active
+        ? "border-ocean-blue text-ocean-blue bg-ocean-blue/5 dark:bg-ocean-blue/10"
+        : "border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200"
+    }`;
+  return (
+    <div role="tablist" className="flex flex-wrap gap-1 border-b border-gray-200 dark:border-gray-700 -mb-px">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={onFit}
+        title="The recommendation — which product line, which funder, how much, what to confirm"
+        onClick={setFit}
+        className={cls(onFit)}
+      >
+        <SparklesIcon className="w-4 h-4" /> Product Fit
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={!onFit}
+        title="What the statements show — capacity, risks, funders, submission copy and the working tables"
+        onClick={setAnalysis}
+        className={cls(!onFit)}
+      >
+        Statement analysis
+        {analysisCount.n != null && analysisCount.n > 0 && (
+          <span
+            className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
+              analysisCount.alert
+                ? "bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-300"
+                : "bg-gray-200 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
+            }`}
+            title="Risks found in the statements"
+          >
+            {analysisCount.n}
+          </span>
+        )}
+      </button>
+    </div>
+  );
+}
+
+/** The sub-tab bar inside Statement analysis. Counts and alert dots on the tabs
+ *  themselves, so she can tell there are six risks without opening Risks. */
 function TabBar({
   tab, setTab, counts,
 }: {
-  tab: TabKey;
-  setTab: (t: TabKey) => void;
-  counts: Record<TabKey, { n: number | null; alert: boolean }>;
+  tab: AnalysisTab;
+  setTab: (t: AnalysisTab) => void;
+  counts: Record<AnalysisTab, { n: number | null; alert: boolean }>;
 }) {
-  const TABS: { key: TabKey; label: string; hint: string }[] = [
-    { key: "decision", label: "Decision", hint: "Capacity, affordability and the plays that make it work" },
+  const TABS: { key: AnalysisTab; label: string; hint: string }[] = [
+    { key: "decision", label: "Capacity", hint: "Capacity, affordability and the plays that make it work" },
     { key: "risks", label: "Risks", hint: "What will kill this deal — worst first" },
     { key: "funders", label: "Funders", hint: "Who buys this file, and who is knocked out" },
     { key: "submission", label: "Submission", hint: "What to say when you send it" },
@@ -869,7 +948,7 @@ function TabBar({
             aria-selected={active}
             title={t.hint}
             onClick={() => setTab(t.key)}
-            className={`inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold rounded-t-lg border-b-2 transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-t-lg border-b-2 transition-colors ${
               active
                 ? "border-ocean-blue text-ocean-blue bg-ocean-blue/5 dark:bg-ocean-blue/10"
                 : "border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200"
@@ -951,7 +1030,7 @@ function NoParagraph({
     return (
       <TabEmpty
         what="No submission paragraph on this run."
-        why="This run predates the submission writer, so it will never have one. Re-run underwriting only if you want a fresh read of the file — the absence here is not a failure."
+        why="This run predates the submission writer, so it will never have one. Re-run Product Fit only if you want a fresh read of the file — the absence here is not a failure."
       />
     );
   }
@@ -1681,11 +1760,16 @@ function TabEmpty({ what, why }: { what: string; why: string }) {
 }
 
 function ResultView({
-  r, embedded = false, initialTab = "decision",
+  r, embedded = false, initialTab = "fit", canRun = false, running = false, onRun,
 }: {
   r: DealUnderwriting;
   embedded?: boolean;
   initialTab?: TabKey;
+  /** The panel's existing re-run control, handed down so the Product Fit tab can
+   *  offer it on a run that has no saved fit. Same function, same gate. */
+  canRun?: boolean;
+  running?: boolean;
+  onRun?: () => void;
 }) {
   const m = (r.metrics ?? {}) as Partial<UWMetrics>;
   const flags = r.flags ?? [];
@@ -1716,9 +1800,19 @@ function ResultView({
     });
 
   // ── Tab routing ────────────────────────────────────────────────────────────
-  // "decision" always opens first: the reader's first question is always "can we
-  // fund this and for how much", and she should never have to click to start.
-  const [tab, setTab] = useState<TabKey>(initialTab);
+  // Product Fit opens first (owner, 2026-12-28): the recommendation is what she
+  // came for, and she should never have to click to reach it. "Statement
+  // analysis" remembers the sub-tab she was last on.
+  const [tab, setTabRaw] = useState<TabKey>(initialTab);
+  const [lastAnalysis, setLastAnalysis] = useState<AnalysisTab>(initialTab === "fit" ? "decision" : initialTab);
+  const setTab = (t: TabKey) => {
+    setTabRaw(t);
+    if (t !== "fit") setLastAnalysis(t);
+  };
+  // The saved recommendation, when this run has a usable one. Read, never
+  // recomputed — and only ever QUOTED in the header, beside the statement read.
+  const fit = r.product_fit ?? null;
+  const fitRec = fit && fit.status === "ok" ? fit.recommendation : null;
   const [submissionCopied, setSubmissionCopied] = useState(false);
   const copySubmission = async (text: string) => {
     if (!text) return;
@@ -1767,7 +1861,7 @@ function ResultView({
     criticalCount + warnCount + (collectionsLive ? 1 : 0) + fraudChecks +
     ((m.negative_days ?? 0) > 0 ? 1 : 0) + ((m.nsf_total ?? 0) > 0 ? 1 : 0);
   const funderCount = m.profile?.recommended_funders?.length ?? null;
-  const tabCounts: Record<TabKey, { n: number | null; alert: boolean }> = {
+  const tabCounts: Record<AnalysisTab, { n: number | null; alert: boolean }> = {
     decision: { n: null, alert: false },
     risks: { n: riskCount, alert: criticalCount > 0 || collectionsLive || fraudChecks > 0 },
     funders: { n: funderCount, alert: false },
@@ -1783,7 +1877,7 @@ function ResultView({
           exist. */}
       <div className={`rounded-xl border ${embedded ? "p-4" : "p-5"} ${verdictTone(r.affordability_rating, r.risk_rating)}`}>
         <div className="flex flex-wrap items-center gap-3">
-          <span className="text-sm font-semibold uppercase tracking-wide">Verdict</span>
+          <span className="text-sm font-semibold uppercase tracking-wide">Statement read</span>
           {r.affordability_rating && (
             <span className={`px-2.5 py-1 text-xs font-semibold rounded-full capitalize ${RATING_BADGE[r.affordability_rating]}`}>
               {r.affordability_rating}
@@ -1811,7 +1905,7 @@ function ResultView({
         {/* The two numbers the whole panel exists to produce. */}
         <div className={`grid gap-5 mt-4 ${embedded ? "" : "sm:grid-cols-2"}`}>
           <div>
-            <div className="text-xs opacity-80">Max affordable advance</div>
+            <div className="text-xs opacity-80">Max affordable advance — what the statements support</div>
             <div className="text-2xl font-bold leading-tight">
               {money(m.max_affordable_advance)}
               <span className="text-sm font-normal opacity-70"> vs {money(m.amount_requested)} requested</span>
@@ -1840,6 +1934,30 @@ function ResultView({
             padding={m.padding_total}
           />
         </div>
+
+        {/* ── The recommendation, QUOTED beside the statement read ────────────
+            Two different answers live on this panel and they must not read as
+            one: the figure above is what the statements can AFFORD; the Product
+            Fit recommendation is which LINE to place it on (and roughly what
+            that line places). Both are saved on the run — nothing here is
+            computed. Labelled, so "the ask fits" over a Debt Relief
+            recommendation reads as two facts, not a contradiction. */}
+        {fitRec && (
+          <div className="mt-4 pt-3 border-t border-current/15">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <span className="text-xs font-semibold uppercase tracking-wide opacity-80">Product Fit recommendation</span>
+              <span className="text-sm font-bold">{fitRec.headline}</span>
+            </div>
+            {fitRec.amount != null && m.max_affordable_advance != null &&
+              Math.round(fitRec.amount) !== Math.round(m.max_affordable_advance) && (
+              <p className="mt-1 text-[11px] opacity-80">
+                Two different figures: <span className="font-bold">{money(m.max_affordable_advance)}</span> is the
+                most the statements can afford; <span className="font-bold">~{money(fitRec.amount)}</span> is
+                roughly what the recommended line could place. Quote the recommendation, not the ceiling.
+              </p>
+            )}
+          </div>
+        )}
 
         {/* Coverage of the read, in the same breath as the verdict it qualifies. */}
         <div className="mt-4 pt-3 border-t border-current/15">
@@ -1870,21 +1988,104 @@ function ResultView({
       {m.provenance && <CrossCheckBanner provenance={m.provenance} />}
 
       {/* ═══ THE TABS — everything that is safe not to see at a glance ════════ */}
-      <TabBar tab={tab} setTab={setTab} counts={tabCounts} />
+      <TopTabs
+        onFit={tab === "fit"}
+        setFit={() => setTab("fit")}
+        setAnalysis={() => setTab(lastAnalysis)}
+        analysisCount={tabCounts.risks}
+      />
 
-      {/* ① DECISION — capacity, affordability, the plays, and the shape of the money */}
+      {/* ⓪ PRODUCT FIT — the default. The recommendation, then every line and
+          why it fits or doesn't. Saved on the run by underwrite-deal; read,
+          never recomputed. */}
+      {tab === "fit" && (
+        <div className="space-y-3 pt-1">
+          {fit ? (
+            <>
+              <ProductFitSummary fit={fit} />
+              {/* A fit that could not be worked out is not "nothing fits" — the
+                  summary says so; the way out is the same re-run control. */}
+              {fit.status !== "ok" && canRun && onRun && (
+                <button
+                  type="button"
+                  onClick={onRun}
+                  disabled={running}
+                  className="px-3 py-2 text-sm font-medium text-ocean-blue border border-ocean-blue rounded-lg hover:bg-blue-50 dark:hover:bg-blue-900/20 inline-flex items-center gap-2 disabled:opacity-60"
+                >
+                  <ArrowPathIcon className={`w-4 h-4 ${running ? "animate-spin" : ""}`} />
+                  {running ? "Claude is reading… ~1 min" : "Re-run Product Fit"}
+                </button>
+              )}
+            </>
+          ) : (
+            /* ── OLDER RUN: no fit was ever saved on it ─────────────────────────
+               This must not look like "nothing fits". It is the absence of a
+               check, said plainly, with the existing re-run control beside it. */
+            <div className="rounded-xl border-2 border-dashed border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 p-4">
+              <p className="text-sm font-bold text-amber-900 dark:text-amber-200">
+                No Product Fit on this run (v{r.version} · {new Date(r.created_at).toLocaleDateString()})
+              </p>
+              <ul className="mt-1.5 space-y-1 text-xs text-amber-800 dark:text-amber-300">
+                <li className="flex gap-2">
+                  <span className="shrink-0">▸</span>
+                  <span>
+                    This run was saved before Product Fit existed, so the merchant was{" "}
+                    <span className="font-bold">never checked</span> against the product lines.
+                  </span>
+                </li>
+                <li className="flex gap-2">
+                  <span className="shrink-0">▸</span>
+                  <span>
+                    <u className="decoration-2 underline-offset-2 font-bold">This does not mean nothing fits.</u>
+                  </span>
+                </li>
+                <li className="flex gap-2">
+                  <span className="shrink-0">▸</span>
+                  <span>The statement read from this run is still here — under Statement analysis.</span>
+                </li>
+              </ul>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                {canRun && onRun ? (
+                  <button
+                    type="button"
+                    onClick={onRun}
+                    disabled={running}
+                    className="px-3 py-2 text-sm font-semibold text-white bg-ocean-blue rounded-lg hover:bg-ocean-blue/90 inline-flex items-center gap-2 disabled:opacity-60"
+                  >
+                    <ArrowPathIcon className={`w-4 h-4 ${running ? "animate-spin" : ""}`} />
+                    {running ? "Claude is reading the statements… ~1 min" : "Re-run to get Product Fit (re-reads the statements, ~1 min)"}
+                  </button>
+                ) : (
+                  <span className="text-xs text-amber-800 dark:text-amber-300">
+                    Ask an admin to re-run Product Fit on this deal.
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setTab(lastAnalysis)}
+            className="text-xs font-semibold text-ocean-blue hover:underline"
+          >
+            See the statement analysis behind this →
+          </button>
+        </div>
+      )}
+
+      {/* ═══ STATEMENT ANALYSIS — the second level. Everything the statement read
+          produced, in the five sub-tabs it always had. Nothing removed. ═══════ */}
+      {tab !== "fit" && <TabBar tab={tab} setTab={setTab} counts={tabCounts} />}
+
+      {/* ① CAPACITY — capacity, affordability, the plays, and the shape of the money */}
       {tab === "decision" && (
         <div className="space-y-4 pt-1">
-          {/* Product fit FIRST — every line checked, the recommendation, what to
-              check. Saved on the run by underwrite-deal; read, never recomputed. */}
-          <ProductFitSummary fit={r.product_fit} />
-
           {m.affordability ? (
             <AffordabilitySection a={m.affordability} />
           ) : (
             <TabEmpty
               what="No affordability block on this run."
-              why="This run predates the affordability model — re-run underwriting to get max daily/weekly payment and the advance each supports."
+              why="This run predates the affordability model — re-run Product Fit to get max daily/weekly payment and the advance each supports."
             />
           )}
 
@@ -2204,7 +2405,7 @@ function ResultView({
           ) : (
             <TabEmpty
               what="No funder shortlist on this run."
-              why="This run predates the merchant profiler — re-run underwriting to get the paper tier and the gated funder shortlist."
+              why="This run predates the merchant profiler — re-run Product Fit to get the paper tier and the gated funder shortlist."
             />
           )}
         </div>
@@ -2253,13 +2454,13 @@ function ResultView({
           {r.ai_narrative ? (
             <div className="bg-blue-50/50 dark:bg-blue-900/10 rounded-xl p-5 border border-blue-100 dark:border-blue-900/40">
               <h4 className="font-semibold text-gray-900 dark:text-white flex items-center gap-2 mb-3">
-                <SparklesIcon className="w-4 h-4 text-ocean-blue" /> Underwriter&apos;s read
+                <SparklesIcon className="w-4 h-4 text-ocean-blue" /> The full statement read
               </h4>
               <NarrativeText text={r.ai_narrative} />
             </div>
           ) : (
             <TabEmpty
-              what="No underwriter narrative on this run."
+              what="No statement-read narrative on this run."
               why="The judge pass produces this. If the run is recent and this is empty, the judge call failed — re-run rather than reading the absence as 'nothing to say'."
             />
           )}

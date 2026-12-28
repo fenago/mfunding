@@ -97,8 +97,8 @@ const DOCTRINE: Doctrine[] = [
         <strong className="font-semibold text-gray-900 dark:text-white">2–3× inflated</strong>. No
         number leaves your mouth until deposits are <strong className="font-semibold text-gray-900 dark:text-white">verified</strong> —
         Plaid link or statements in hand. The <strong className="font-semibold text-gray-900 dark:text-white">Documents</strong>{" "}
-        step collects them; the <strong className="font-semibold text-gray-900 dark:text-white">AI
-        Underwriter</strong> reads them and prints the true monthly revenue after padding is stripped.
+        step collects them; the <strong className="font-semibold text-gray-900 dark:text-white">Product
+        Fit</strong> reads them and prints the true monthly revenue after padding is stripped.
         That readout — not the merchant’s memory — is your quote basis.
       </>
     ),
@@ -127,7 +127,7 @@ const DOCTRINE: Doctrine[] = [
         <strong className="font-semibold text-gray-900 dark:text-white">ISO agreement flagged or
         killed</strong>. Submission quality is our reputation with underwriters: clean packages get{" "}
         <strong className="font-semibold text-gray-900 dark:text-white">faster approvals and better
-        pricing</strong>. Our AI Underwriter runs <strong className="font-semibold text-gray-900 dark:text-white">before</strong>{" "}
+        pricing</strong>. Product Fit runs <strong className="font-semibold text-gray-900 dark:text-white">before</strong>{" "}
         submission and shows the true number — the true number is what goes on the package.
       </>
     ),

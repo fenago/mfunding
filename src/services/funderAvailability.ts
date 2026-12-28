@@ -333,8 +333,8 @@ async function loadDealFit(deal: DealWithCustomer): Promise<DealFit> {
   // plainly busts half their boxes.
   if (uwError) {
     base.factsUnreadable = base.factsUnreadable
-      ? `${base.factsUnreadable} and the underwriting run (${uwError.message})`
-      : `the underwriting run (${uwError.message})`;
+      ? `${base.factsUnreadable} and the Product Fit run (${uwError.message})`
+      : `the Product Fit run (${uwError.message})`;
     return base;
   }
 

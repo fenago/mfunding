@@ -146,12 +146,12 @@ export default function FunderAvailabilityChecklist({ deal }: { deal: DealWithCu
               factsUnreadable ? (
                 <p className="text-[11px] font-semibold text-rose-700 dark:text-rose-300 rounded-md bg-rose-50 dark:bg-rose-900/25 px-2 py-1.5">
                   ⚠ Box-fit was NOT evaluated — couldn't read {factsUnreadable}. No funder below is confirmed a fit,
-                  and this is <span className="underline">not</span> "no underwriting on file" — the run may well exist.
+                  and this is <span className="underline">not</span> "no Product Fit on file" — the run may well exist.
                   Reload before you submit off this list.
                 </p>
               ) : (
                 <p className="text-[11px] text-amber-700 dark:text-amber-300 inline-flex items-center gap-1 rounded-md bg-amber-50 dark:bg-amber-900/20 px-2 py-1">
-                  <SparklesIcon className="w-3.5 h-3.5" /> Showing document readiness only — run the AI underwriter for fit-checking (position, revenue, negative days…).
+                  <SparklesIcon className="w-3.5 h-3.5" /> Showing document readiness only — run Product Fit for fit-checking (position, revenue, negative days…).
                 </p>
               )
             )}

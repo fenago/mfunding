@@ -5725,9 +5725,9 @@ function StepCard({
         {step.stageKey === "bank_statements" && interactive && deal && deal.deal_type === "mca" && (
           <details className="mt-4 rounded-lg border border-ocean-blue/40 bg-white dark:bg-gray-800">
             <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-gray-900 dark:text-white flex items-center gap-2">
-              🧠 Internal AI underwriter — run BEFORE you submit
+              🧠 Product Fit — run BEFORE you submit
               <span className="text-xs font-normal text-gray-500 dark:text-gray-400">
-                reads the statements → affordability, padding, red flags, funder fit
+                reads the statements → which product fits, affordability, padding, red flags, funder fit
               </span>
             </summary>
             <div className="px-4 pb-4">

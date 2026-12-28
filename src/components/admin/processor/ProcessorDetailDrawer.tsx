@@ -1290,7 +1290,7 @@ export default function ProcessorDetailDrawer({
                       <CheckCircleIcon className="w-5 h-5 text-emerald-500 shrink-0" />
                       <div>
                         <div className="text-sm font-bold text-emerald-700 dark:text-emerald-300">
-                          GO — ready for the AI Underwriter
+                          GO — ready for Product Fit
                         </div>
                         {(qa?.submission_ready_by_name || qa?.decision_by_name) && (
                           <div className="text-[11px] text-gray-500 dark:text-gray-400">
@@ -1306,7 +1306,7 @@ export default function ProcessorDetailDrawer({
                       to={`/admin/deals/${dealId}#underwriting`}
                       className="mt-2 w-full inline-flex items-center justify-center gap-1.5 text-sm font-bold px-3 py-2.5 rounded-lg bg-ocean-blue text-white hover:bg-deep-sea"
                     >
-                      <PaperAirplaneIcon className="w-4 h-4" /> Run the AI Underwriter →
+                      <PaperAirplaneIcon className="w-4 h-4" /> Run Product Fit →
                     </Link>
                     <button
                       type="button"
@@ -1360,7 +1360,7 @@ export default function ProcessorDetailDrawer({
                         onClick={() => void submitGo()}
                         title={
                           canGo
-                            ? "GO — ready for the AI Underwriter"
+                            ? "GO — ready for Product Fit"
                             : "Finish the application, get statements in, and tick every QA item first"
                         }
                         className="inline-flex items-center gap-1.5 text-sm font-bold px-3 py-2.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed"
