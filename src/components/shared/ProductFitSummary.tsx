@@ -80,6 +80,16 @@ export default function ProductFitSummary({ fit }: { fit: UwFitSnapshot | null |
       <div className={`mx-4 mb-3 rounded-lg border px-3 py-2 ${REC_CLS[rec.kind] ?? REC_CLS.none}`}>
         <p className="text-sm font-semibold text-gray-900 dark:text-white">{rec.headline}</p>
         <p className="text-xs text-gray-700 dark:text-gray-300 mt-0.5">{rec.detail}</p>
+        {rec.if_registered && (
+          <p className="mt-2 text-xs rounded border border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-200 px-2 py-1">
+            <span className="font-semibold">
+              Blocked by registration: {rec.if_registered.line}
+              {rec.if_registered.funder ? ` (${rec.if_registered.funder})` : ""}
+              {rec.if_registered.amount != null ? ` at about ${fmtK(rec.if_registered.amount)}` : ""}.
+            </span>{" "}
+            {rec.if_registered.reason}
+          </p>
+        )}
         {confirm.length > 0 && (
           <div className="mt-2">
             <p className="text-xs font-semibold text-gray-900 dark:text-white">Confirm before submitting</p>

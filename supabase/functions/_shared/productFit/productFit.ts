@@ -44,7 +44,10 @@
 // debt-settlement program (a hard stop the catch-all itself excludes).
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { LINES, ONE_WEST_CATCH_ALL, STATE_COVERAGE, type ProductLine, type FunderSlot } from "./lines.ts";
+import {
+  LINES, ONE_WEST_CATCH_ALL, STATE_COVERAGE, BROKER_FILING, BROKER_CLASS_WORDS, BROKER_STATE_NAMES, brokerClassOf,
+  type ProductLine, type FunderSlot, type BrokerRegistrations, type BrokerFilingRow,
+} from "./lines.ts";
 import { BITTY_PROHIBITED } from "./bittyIndustries.ts";
 
 // ── OUR rules of thumb (owner-approved method, NOT funder rules) ─────────────
@@ -175,6 +178,16 @@ export type FitInput = {
    *     beyond average revenue.
    */
   creditCeiling?: number | null;
+  /**
+   * OUR broker registrations — the value of platform_settings.broker_registrations.
+   * null / absent = registered nowhere (the fact as of 2026-12-28).
+   */
+  brokerRegistrations?: BrokerRegistrations | null;
+  /** True when the setting could NOT be read. Then a needed filing is a "confirm" item, not a block:
+   *  an unreadable setting is not "registered nowhere". */
+  brokerRegistrationsUnread?: boolean;
+  /** "YYYY-MM-DD" — the day registrations are judged on. Defaults to today. */
+  today?: string | null;
   /** Statement months the run read. */
   monthsRead?: number | null;
   /** Funders this same underwriting run ruled out (metrics.profile.excluded_note) — "one run, one answer". */
@@ -191,8 +204,9 @@ export type Gate = {
   /** For an UNKNOWN: the question to ask the merchant (or the funder). */
   ask?: string;
   cite: Cite | null;
-  /** "state" = the state-coverage gate (lines.ts STATE_COVERAGE); "run" = this underwriting run ruled the funder out. */
-  kind?: "state" | "run";
+  /** "state" = the state-coverage gate (lines.ts STATE_COVERAGE); "run" = this underwriting run ruled the funder out;
+   *  "registration" = OUR broker registration for this state × product (lines.ts BROKER_FILING). */
+  kind?: "state" | "run" | "registration";
 };
 
 export type Verdict = "fits" | "fits_if" | "no" | "stop";
@@ -250,6 +264,8 @@ export type CatchAll = {
   body: string;
   /** 1 West's lenders.id — the only place a catch-all Lead goes. */
   lenderId: string;
+  /** Set when the merchant's state has a broker filing we do not hold — a Lead is a referral, and a referral does not clear it. */
+  caution?: string;
 };
 
 export type FitResult = {
@@ -364,6 +380,8 @@ type Ctx = {
   ask: number | null;
   /** The amount a line has to carry: the ask, capped at what the run supports for that kind of money. */
   target: { advance: number | null; credit: number | null };
+  /** "YYYY-MM-DD" — the day our broker registrations are judged on. */
+  today: string;
 };
 
 function gateMin(label: string, value: number | null, min: number, unit: string, c: Cite, askQ: string): Gate {
@@ -441,6 +459,95 @@ function gateStateCoverage(ctx: Ctx, line: ProductLine, slot: SlotKey, product: 
   return only.includes(st)
     ? { kind: "state", label, status: "pass", detail: `${st} is on the list${fresh}`, cite: c }
     : { kind: "state", label, status: "fail", detail: `${st} is not one of the ${only.length} states${fresh}`, cite: c };
+}
+
+/** The BROKER_FILING row for a state × class, or null (= no filing needed). */
+export function brokerFilingRow(state: string | null, cls: string): BrokerFilingRow | null {
+  return state ? BROKER_FILING.find((r) => r.state === state && r.product === cls) ?? null : null;
+}
+/** Are WE registered for this state × class on `today` ("YYYY-MM-DD")? */
+export function isBrokerRegistered(regs: BrokerRegistrations | null | undefined, state: string, cls: string, today: string): boolean {
+  const cell = (regs?.[state] as Record<string, { registered_on?: string | null; expires_on?: string | null }> | undefined)?.[cls];
+  const on = typeof cell?.registered_on === "string" ? cell.registered_on.slice(0, 10) : null;
+  if (!on || !/^\d{4}-\d{2}-\d{2}$/.test(on) || on > today) return false;
+  const ex = typeof cell?.expires_on === "string" ? cell.expires_on.slice(0, 10) : null;
+  return !(ex && ex < today);
+}
+
+/**
+ * BROKER REGISTRATION gate — OUR side of the state question (the state gate above
+ * is the FUNDER's side). One mechanism for every funder slot, per PRODUCT class.
+ *   not listed for this state × class      → no gate (nothing to say)
+ *   filing_needed, we are registered       → PASS
+ *   filing_needed, amount above threshold  → PASS (no filing at that size)
+ *   filing_needed, NOT registered          → FAIL (a known fact)
+ *   unclear                                → UNKNOWN "confirm with counsel" — never a block
+ *   merchant state unknown                 → UNKNOWN — never a block
+ * The amount tested against a threshold is the amount we would actually recommend:
+ * the funder's reach, capped at the ask.
+ */
+function gateRegistration(ctx: Ctx, lineId: LineId, product: string | undefined, reach: Range | null): Gate | null {
+  const cls = brokerClassOf(lineId, product);
+  const words = BROKER_CLASS_WORDS[cls];
+  const st = ctx.state;
+  if (!st) {
+    const needing = BROKER_FILING.filter((r) => r.product === cls);
+    if (!needing.length) return null;
+    return {
+      kind: "registration",
+      label: `Broker registration for ${words} — state not known`,
+      status: "unknown",
+      detail: `${Array.from(new Set(needing.map((r) => r.state))).join(", ")} have a broker-filing rule for ${words}`,
+      ask: "Which state is the business in?",
+      cite: null,
+    };
+  }
+  const row = brokerFilingRow(st, cls);
+  if (!row) return null;
+  const where = BROKER_STATE_NAMES[st] ?? st;
+  const c: Cite = { line: lineId, funder: "State law", key: row.cite, text: `${where}: ${row.status === "unclear" ? "unclear whether brokering" : "a broker filing is needed to broker"} ${words}${row.note ? ` — ${row.note}` : ""}` };
+  const extra = `${row.note ? ` ${row.note}` : ""}${row.route ? ` ${row.route}` : ""}`;
+  if (row.status === "unclear")
+    return {
+      kind: "registration",
+      label: `Licence question: brokering ${words} in ${st}`,
+      status: "unknown",
+      detail: `it is unclear whether ${where} requires a licence to broker ${words} (${row.cite}).${extra}`,
+      ask: `Confirm with counsel that brokering ${words} in ${where} needs no licence`,
+      cite: c,
+    };
+  const label = `Registered to broker ${words} in ${st}`;
+  if (row.upTo) {
+    const hi = reach && reach.high > 0 ? reach.high : null;
+    const amt = hi !== null ? (ctx.ask !== null ? Math.min(hi, ctx.ask) : hi) : ctx.ask;
+    const lim = `${row.upTo.inclusive ? `${money(row.upTo.amount)} or less` : `under ${money(row.upTo.amount)}`}`;
+    if (amt !== null && (row.upTo.inclusive ? amt > row.upTo.amount : amt >= row.upTo.amount))
+      return { kind: "registration", label: `No broker filing in ${st} at this size`, status: "pass", detail: `${where} requires the filing only at ${lim}; this is about ${money(amt)} (${row.cite})`, cite: c };
+    if (amt === null && !isBrokerRegistered(ctx.i.brokerRegistrations, st, cls, ctx.today) )
+      return {
+        kind: "registration", label, status: "unknown",
+        detail: `${where} requires a broker filing for ${words} at ${lim} (${row.cite}); the amount is not sized yet.${extra}`,
+        ask: `Size the deal — a ${where} filing is needed at ${lim}`,
+        cite: c,
+      };
+  }
+  if (isBrokerRegistered(ctx.i.brokerRegistrations, st, cls, ctx.today))
+    return { kind: "registration", label, status: "pass", detail: `registered ${ctx.i.brokerRegistrations![st]![cls]!.registered_on} (${row.cite})`, cite: c };
+  if (ctx.i.brokerRegistrationsUnread)
+    return {
+      kind: "registration", label, status: "unknown",
+      detail: `${where} requires a broker filing for ${words} (${row.cite}), and our registrations could not be read just now.${extra}`,
+      ask: `Confirm we are registered to broker ${words} in ${where}`,
+      cite: c,
+    };
+  const size = row.upTo ? ` at ${row.upTo.inclusive ? `${money(row.upTo.amount)} or less` : `under ${money(row.upTo.amount)}`}` : "";
+  return {
+    kind: "registration",
+    label,
+    status: "fail",
+    detail: `We are not registered to broker ${words} in ${where} yet (${row.cite}${size ? `, required${size}` : ""}) — register, then this path opens.${extra}`,
+    cite: c,
+  };
 }
 
 const normName = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -570,6 +677,8 @@ function funder(ctx: Ctx, line: ProductLine, slot: SlotKey, gates: Gate[], reach
   if (!all.some((g) => g.kind === "state")) all.push(gateStateCoverage(ctx, line, slot, product));
   const ex = gateExcludedByRun(ctx, f);
   if (ex) all.push(ex);
+  const reg = gateRegistration(ctx, line.id as LineId, product, reach);
+  if (reg) all.push(reg);
   return {
     name: f.shortName ?? f.name,
     role: slot === "last" ? "Last resort" : f.role,
@@ -978,6 +1087,7 @@ export function evaluateProductFit(input: FitInput): FitResult {
     state: normState(input.state),
     ask: n(input.ask) && n(input.ask)! > 0 ? n(input.ask) : null,
     target: { advance: null, credit: null },
+    today: typeof input.today === "string" && /^\d{4}-\d{2}-\d{2}/.test(input.today) ? input.today.slice(0, 10) : new Date().toISOString().slice(0, 10),
   };
   // ── Underwriting is the ceiling (verified runs only; see FitInput.creditCeiling) ──
   const verified = input.revenueSource === "verified";
@@ -1067,16 +1177,25 @@ export function evaluateProductFit(input: FitInput): FitResult {
 
   const reality = realityCheck(ctx, adv, multiple);
   const askTheMerchant = best
-    ? Array.from(new Set((best.funders.find((f) => f.verdict !== "no")?.gates ?? []).filter((g) => g.status === "unknown" && g.ask).map((g) => g.ask!)))
+    ? Array.from(new Set((best.funders.find((f) => f.verdict !== "no")?.gates ?? []).filter((g) => g.status === "unknown" && g.ask && !(g.kind === "registration" && !g.ask.startsWith("Which state"))).map((g) => g.ask!)))
     : [];
 
   // Owner's rule 2026-12-06: no line fits → 1 West as a LEAD. The catch-all
   // itself excludes a merchant in a debt-settlement program, so that hard stop
   // suppresses it; every other no-fit gets it.
+  // A Lead is a REFERRAL, and a referral does not clear a broker-filing rule
+  // (BROKER_FILING `route` notes). Where the merchant's state has a filing we do not
+  // hold, the catch-all carries that caution instead of reading as a free pass.
+  const unheld = ctx.state
+    ? BROKER_FILING.filter((r) => r.state === ctx.state && r.status === "filing_needed" && !isBrokerRegistered(input.brokerRegistrations, r.state, r.product, ctx.today))
+    : [];
+  const leadCaution = unheld.length
+    ? `Check before sending a ${BROKER_STATE_NAMES[ctx.state!] ?? ctx.state} merchant as a Lead: a Lead is a referral, and we hold no ${BROKER_STATE_NAMES[ctx.state!] ?? ctx.state} filing for ${Array.from(new Set(unheld.map((r) => BROKER_CLASS_WORDS[r.product]))).join(" / ")}. ${Array.from(new Set(unheld.map((r) => r.route).filter((x): x is string => !!x && x.startsWith("Possible route")))).join(" ")}`.trim()
+    : null;
   const catchAll: CatchAll | null =
     best || input.inDebtSettlement
       ? null
-      : { title: CATCH_ALL_TITLE, body: ONE_WEST_CATCH_ALL.body, lenderId: ONE_WEST_LENDER_ID };
+      : { title: CATCH_ALL_TITLE, body: ONE_WEST_CATCH_ALL.body, lenderId: ONE_WEST_LENDER_ID, ...(leadCaution ? { caution: leadCaution } : {}) };
 
   return {
     source: input.revenueSource,

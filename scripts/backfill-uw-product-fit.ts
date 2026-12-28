@@ -49,11 +49,19 @@ const rows = await sql(`
   join lateral (select * from deal_underwriting x where x.deal_id = d.id ${onlyRows.length ? `and x.id in (${onlyRows.map((r) => `'${r}'`).join(",")})` : "order by x.version desc, x.created_at desc limit 1"}) u on true
   order by d.deal_number`);
 
+// OUR broker registrations — the same setting the edge function reads. `sql` throws
+// on a failed read, so an unreadable setting stops the backfill rather than being
+// taken for "registered nowhere".
+const regRows = await sql(`select value from platform_settings where key = 'broker_registrations'`);
+const brokerRegistrations = regRows[0]?.value && typeof regRows[0].value === "object" ? regRows[0].value : null;
+console.log(`broker registrations: ${brokerRegistrations ? JSON.stringify(brokerRegistrations) : "none on file (registered nowhere)"}`);
+
 let wrote = 0, skipped = 0;
 for (const r of rows) {
   if (r.has_fit && !force) { skipped++; continue; }
   const num = (v: unknown) => (v === null || v === undefined || v === "" ? null : Number(v));
   const fit = buildUnderwritingFit({
+    brokerRegistrations,
     metrics: r.metrics, ask: num(r.amount_requested), useOfFunds: r.use_of_funds,
     stated: { monthlyRevenue: num(r.monthly_revenue), annualRevenue: num(r.annual_revenue), monthsInBusiness: num(r.time_in_business), creditScore: r.credit_score_range, state: r.state, industry: r.industry },
     otherDocs: { count: Number(r.other_docs), names: [] },

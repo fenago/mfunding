@@ -15,13 +15,20 @@
 //   3. state_violation         — the recommended funder must not be known (lines.ts
 //        STATE_COVERAGE) not to fund the merchant's state.
 // ─────────────────────────────────────────────────────────────────────────────
-import { LINES, STATE_COVERAGE, type FunderSlot, type ProductLine } from "./productFit/lines.ts";
+import { LINES, STATE_COVERAGE, BROKER_FILING, brokerClassOf, type BrokerRegistrations, type FunderSlot, type ProductLine } from "./productFit/lines.ts";
 
-export type UwFitViolation = { rule: "amount_over_ceiling" | "funder_excluded_by_run" | "state_violation"; detail: string };
+export type UwFitViolation = {
+  rule: "amount_over_ceiling" | "funder_excluded_by_run" | "state_violation" | "registration_violation" | "no_closest_path";
+  detail: string;
+};
 
 type Snap = {
+  status?: string;
   rows?: { id: string; funder?: string; verdict?: string; amount?: number | null }[];
-  recommendation?: { kind?: string; line_id?: string | null; funder?: string | null; amount?: number | null; product?: string | null };
+  recommendation?: {
+    kind?: string; line_id?: string | null; funder?: string | null; amount?: number | null; product?: string | null;
+    closest?: { line?: string; funder?: string; opens?: string[] } | null;
+  };
 };
 
 const num = (v: unknown): number | null => {
@@ -54,7 +61,7 @@ function slotsOf(line: ProductLine): { slot: (typeof SLOTS)[number]; f: FunderSl
 export function checkUwFitInvariants(
   snapshot: unknown,
   metrics: unknown,
-  opts: { state?: string | null; product?: string | null } = {},
+  opts: { state?: string | null; product?: string | null; registrations?: BrokerRegistrations | null; today?: string } = {},
 ): UwFitViolation[] {
   const out: UwFitViolation[] = [];
   const s = (snapshot ?? {}) as Snap;
@@ -74,6 +81,32 @@ export function checkUwFitInvariants(
   };
   if (rec && rec.kind !== "none") over(rec.amount, rec.line_id, "recommendation");
   for (const r of s.rows ?? []) if (r.verdict && r.verdict !== "no") over(r.amount, r.id, "row");
+
+  // 4. BROKER REGISTRATION (lines.ts BROKER_FILING): no recommendable line may sit in a
+  //    state × product class that needs a filing we do not hold, at an amount the
+  //    filing applies to. Written independently of the engine's gate.
+  if (state) {
+    const today = opts.today ?? new Date().toISOString().slice(0, 10);
+    const held = (cls: string) => {
+      const on = (opts.registrations?.[state] as Record<string, { registered_on?: string | null }> | undefined)?.[cls]?.registered_on;
+      return typeof on === "string" && on.slice(0, 10) <= today;
+    };
+    const unfiled = (lineId: string | null | undefined, product: string | null | undefined, amount: number | null | undefined, where: string) => {
+      if (!lineId) return;
+      const cls = brokerClassOf(lineId, product);
+      const row = BROKER_FILING.find((r) => r.state === state && r.product === cls && r.status === "filing_needed");
+      if (!row || held(cls)) return;
+      if (row.upTo && amount !== null && amount !== undefined && (row.upTo.inclusive ? amount > row.upTo.amount : amount >= row.upTo.amount)) return;
+      out.push({ rule: "registration_violation", detail: `${where}: ${lineId} (${cls}) in ${state} needs a broker filing we do not hold (${row.cite})` });
+    };
+    if (rec && (rec.kind === "line" || rec.kind === "line_if")) unfiled(rec.line_id, rec.product ?? opts.product, rec.amount, "recommendation");
+    for (const r of s.rows ?? [])
+      if (r.verdict && r.verdict !== "no") unfiled(r.id, r.id === rec?.line_id ? rec?.product ?? opts.product : null, r.amount, "row");
+  }
+
+  // 5. A no-fit answer names the closest path and what would open it (owner's rule).
+  if (s.status === "ok" && rec && rec.kind === "none" && !(rec.closest && rec.closest.line && rec.closest.funder && (rec.closest.opens ?? []).length > 0))
+    out.push({ rule: "no_closest_path", detail: "\"No product fits\" names no closest path / what would open it" });
 
   if (!rec || !rec.funder || !rec.line_id || rec.kind === "none" || rec.kind === "relief") return out;
   const line = LINES.find((l) => l.id === rec.line_id);

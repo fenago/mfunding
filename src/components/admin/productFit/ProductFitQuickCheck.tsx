@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDownIcon, ChevronRightIcon, ScaleIcon } from "@heroicons/react/24/outline";
 import supabase from "@/supabase";
+import { loadBrokerRegistrations, type BrokerRegistrationsRead } from "@/lib/brokerRegistrationsClient";
 import { mustWrite } from "@/supabase/writes";
 import type { DealWithCustomer } from "@/types/deals";
 import {
@@ -152,8 +153,23 @@ export default function ProductFitQuickCheck({
     };
   }, [dealId]);
 
+  // OUR broker registrations (platform_settings.broker_registrations). Until the read
+  // lands the engine is told "not read yet", so a needed filing shows as a confirm
+  // item for a moment and never as a block on a setting we have not seen.
+  const [reg, setReg] = useState<BrokerRegistrationsRead>({ brokerRegistrations: null, brokerRegistrationsUnread: true });
+  useEffect(() => {
+    let cancelled = false;
+    void loadBrokerRegistrations().then((r) => {
+      if (!cancelled) setReg(r);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [dealId]);
+
   const input: FitInput = useMemo(
     () => ({
+      ...reg,
       monthlyRevenue: num(form.revenue),
       revenueSource: "stated",
       ask: num(form.ask),
@@ -173,7 +189,7 @@ export default function ProductFitQuickCheck({
       // Industry on list leads is scrambled — it can flag, never decide.
       industryTrusted: false,
     }),
-    [form, deal],
+    [form, deal, reg],
   );
 
   const hasEnough = input.monthlyRevenue !== null || input.ask !== null;

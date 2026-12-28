@@ -50,7 +50,7 @@ import {
   type LineFit,
   type LineId,
 } from "@/lib/productFit";
-import { LINES } from "@/components/admin/products/lines";
+import { LINES, BROKER_FILING, type BrokerRegistrations } from "@/components/admin/products/lines";
 
 // v2 (2026-12-27, hardening after the GoKapital-in-Texas run): the underwriting run
 // is the ceiling on every line's amount; a funder the same run ruled out cannot be
@@ -103,6 +103,10 @@ export type UwFitRecommendation = {
   alternatives?: { line_id: LineId; line: string; funder: string | null; amount: number | null }[];
   /** Why each other line is not the pick. `workable` = it fits but ranks behind. */
   ruled_out?: { line_id: LineId; line: string; reason: string; workable?: boolean }[];
+  /** The line that WOULD lead if we held the broker registration this merchant's state needs — blocked, not recommended. */
+  if_registered?: { line_id: LineId; line: string; funder: string | null; amount: number | null; reason: string } | null;
+  /** kind "none" only — the closest workable path and what would open it. Never empty on a no-fit. */
+  closest?: { line_id: LineId; line: string; funder: string; opens: string[] } | null;
   /** What this underwriting run supports — no amount above is over these. */
   ceiling?: { advance: number | null; credit: number | null; ask: number | null };
 };
@@ -139,6 +143,10 @@ export type UwFitContext = {
   };
   /** Documents on file NOT typed as bank statements (so the run did not read them). */
   otherDocs?: { count: number; names: string[] } | null;
+  /** OUR broker registrations — the value of platform_settings.broker_registrations. null/absent = registered nowhere. */
+  brokerRegistrations?: BrokerRegistrations | null;
+  /** The setting could not be read: a needed filing becomes a confirm item, not a block. */
+  brokerRegistrationsUnread?: boolean;
   now?: Date;
 };
 
@@ -213,17 +221,59 @@ function questionablePayers(m: Record<string, unknown>): string {
  * with the FEWEST failed requirements, and exactly what would open it. Lines under a
  * hard stop (debt settlement, revenue under every floor) are not offered as "closest".
  */
-function closestPath(r: FitResult): string {
-  let pick: { line: LineFit; name: string; fails: Gate[] } | null = null;
+function closestPath(r: FitResult): { text: string; closest: NonNullable<UwFitRecommendation["closest"]> } {
+  // A hard stop is a blocker too, with its own "what opens it" — a stopped line is
+  // not skipped (it used to be, which left a debt-settlement no-fit naming no path).
+  const settlementStop = r.hardStops.some((h) => /debt-settlement/i.test(h.title));
+  type Pick = { line: LineFit; name: string; opens: string[]; reg: boolean };
+  let pick: Pick | null = null;
   for (const l of r.ranked) {
-    if (l.verdict === "stop" || l.id === "relief" || l.id === "asset") continue;
+    if (l.id === "relief" || l.id === "asset") continue;
     for (const f of l.funders) {
       const fails = f.gates.filter((g) => g.status === "fail");
-      if (fails.length && (!pick || fails.length < pick.fails.length)) pick = { line: l, name: f.name, fails };
+      const opens: string[] = [];
+      if (l.vocab === "advance" && settlementStop) opens.push("the debt-settlement programme is completed or paid off (no new advance while it runs)");
+      for (const g of fails) opens.push(g.kind === "registration" ? g.detail : `${g.label} (${g.detail})`);
+      if (!opens.length) continue;
+      const reg = fails.some((g) => g.kind === "registration");
+      // Fewest blockers wins; on a tie, a path that only OUR registration blocks comes first — that one is ours to open.
+      if (!pick || opens.length < pick.opens.length || (opens.length === pick.opens.length && reg && !pick.reg)) pick = { line: l, name: f.name, opens, reg };
+    }
+  }
+  if (!pick) {
+    // Nothing failed and nothing is viable (every funder is waiting on answers): still name the first line.
+    const l = r.ranked.find((x) => x.id !== "relief" && x.id !== "asset") ?? r.ranked[0];
+    pick = { line: l, name: l.funders[0]?.name ?? "see funders", opens: l.reasons.length ? l.reasons : ["the open questions on this line answered"], reg: false };
+  }
+  const closest = { line_id: pick.line.id, line: lineName(pick.line.id), funder: pick.name, opens: pick.opens };
+  return { text: `Closest path: ${closest.line} (${closest.funder}) — what would open it: ${pick.opens.map((x) => x.replace(/\.$/, "")).join("; ")}. `, closest };
+}
+
+/** On a debt-settlement no-fit: which advance line opens once the programme is completed or paid off, and what it would still need. */
+function afterSettlement(r: FitResult): string {
+  let pick: { line: LineFit; name: string; fails: Gate[] } | null = null;
+  for (const l of r.ranked) {
+    if (l.vocab !== "advance") continue;
+    for (const f of l.funders) {
+      const fails = f.gates.filter((g) => g.status === "fail");
+      if (!pick || fails.length < pick.fails.length) pick = { line: l, name: f.name, fails };
     }
   }
   if (!pick) return "";
-  return `Closest path: ${lineName(pick.line.id)} (${pick.name}) — what it still needs: ${pick.fails.map((g) => `${g.label} (${g.detail})`).join("; ")}. `;
+  const still = pick.fails.map((g) => (g.kind === "registration" ? g.detail.replace(/\.$/, "") : `${g.label} (${g.detail})`));
+  return `Once the programme is completed or paid off, the closest advance line is ${lineName(pick.line.id)} (${pick.name})${still.length ? ` — it would still need: ${still.join("; ")}` : ""}. `;
+}
+
+/** On a debt-settlement no-fit: is a credit line through 1 West still open? Said either way, with why. */
+function oneWestCredit(r: FitResult, closest: { line_id: LineId; funder: string }): string {
+  const term = r.ranked.find((l) => l.id === "term");
+  const ow = term?.funders.find((f) => f.name === "1 West");
+  if (!ow) return "";
+  const fails = ow.gates.filter((g) => g.status === "fail");
+  if (!fails.length) return "A credit line through 1 West is not stopped by the settlement programme — it stays a caution on that file, not a block.";
+  if (closest.line_id === "term" && closest.funder === "1 West")
+    return "A credit line through 1 West is the one path the settlement programme does not stop; it is closed on this file by the items above.";
+  return `A credit line through 1 West is not stopped by the settlement programme, but it is not open on this file: ${fails.map((g) => (g.kind === "registration" ? g.detail.replace(/\.$/, "") : `${g.label} (${g.detail})`)).join("; ")}.`;
 }
 
 export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
@@ -289,6 +339,9 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
     useOfFunds: normalizeUseOfFunds(ctx.useOfFunds ?? null),
     industry: st.industry ?? null,
     industryTrusted: false,
+    brokerRegistrations: ctx.brokerRegistrations ?? null,
+    brokerRegistrationsUnread: ctx.brokerRegistrationsUnread === true,
+    today: now.toISOString().slice(0, 10),
     ...Object.fromEntries(Object.entries(v).filter(([, val]) => val !== null && val !== undefined)),
   } as FitInput;
 
@@ -411,17 +464,41 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
     return reach !== null ? (ctx.ask !== null ? Math.min(reach, ctx.ask) : reach) : null;
   };
   const lc = (x: string) => (/^[A-Z][a-z]/.test(x) ? x[0].toLowerCase() + x.slice(1) : x);
+
+  // ── What a registration we do not hold costs THIS file ──
+  // Re-run the same inputs as if every filing in BROKER_FILING were held. If a
+  // different line would lead, that is the path registration opens — named with its
+  // amount, so "register in Texas" is a number and not a slogan. Nothing here is
+  // recommended; it is what is blocked, and by what.
+  const regFail = (l: LineFit | undefined) => l?.funders.flatMap((f) => f.gates).find((g) => g.kind === "registration" && g.status === "fail") ?? null;
+  let ifRegistered: NonNullable<UwFitRecommendation["if_registered"]> | null = null;
+  if (firm.ranked.some((l) => regFail(l))) {
+    const all: BrokerRegistrations = {};
+    for (const r of BROKER_FILING) (all[r.state] ??= {})[r.product] = { registered_on: "1900-01-01" };
+    const u = preferSized(evaluateProductFit({ ...firmInput, brokerRegistrations: all })).pick;
+    const blocker = u ? regFail(firm.ranked.find((l) => l.id === u.id)) : null;
+    if (u && blocker && u.id !== best?.id)
+      ifRegistered = { line_id: u.id, line: lineName(u.id), funder: leadOf(u)?.name ?? null, amount: amountOf(u), reason: blocker.detail };
+  }
+  const blockedNote = ifRegistered
+    ? ` Blocked for now: ${ifRegistered.line}${ifRegistered.funder ? ` (${ifRegistered.funder})` : ""}${ifRegistered.amount ? ` at about ${money(ifRegistered.amount)}` : ""} — ${ifRegistered.reason}`
+    : "";
   /** One unverified requirement, as something a closer can go and do. */
   const confirmItem = (g: Gate): string => {
     if (g.kind === "state" && g.ask?.startsWith("Confirm ")) return g.ask;
+    if (g.kind === "registration" && g.ask) return g.ask.startsWith("Which state") ? `${g.ask} (${g.detail})` : g.ask;
     if (g.detail.startsWith("not recorded") && g.ask) return `${g.ask} (${lc(g.label)} is not on file)`;
     return g.ask ? `${g.label} — ${g.ask}` : `${g.label} — not on file`;
   };
-  const shortItem = (g: Gate): string => (g.kind === "state" && g.ask?.startsWith("Confirm ") ? g.label : lc(g.label));
+  const shortItem = (g: Gate): string =>
+    g.kind === "registration" ? lc(g.label) .replace(/ in ([a-z]{2})$/, (_m, st: string) => ` in ${st.toUpperCase()}`) : g.kind === "state" && g.ask?.startsWith("Confirm ") ? g.label : lc(g.label);
   /** Why a line is out: the hard stop, or each funder's first failed requirement — in the funder's terms. */
   const whyOut = (x: LineFit): string => {
     if (x.verdict === "stop") return x.reasons[0] ?? "hard stop";
     if (x.id === "relief" && x.reasons.includes("no debt to restructure")) return "no existing advance debt to restructure";
+    // OUR registration is one fact about the whole line, not one per funder — say it once, in plain words.
+    const regs = x.funders.map((f) => f.gates.find((y) => y.kind === "registration" && y.status === "fail"));
+    if (regs.length && regs.every((g) => !!g)) return regs[0]!.detail;
     const per = x.funders
       .map((f) => {
         const g = f.gates.find((y) => y.status === "fail");
@@ -464,6 +541,14 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
   const listOf = (xs: string[]) => (xs.length <= 2 ? xs.join(" and ") : `${xs.slice(0, 2).join(", ")} and ${xs.length - 2} more`);
 
   if (crushing) {
+    // OUR side of the relief referral: an "unclear" licence question is a confirm item, never a block.
+    const reliefRegs = Array.from(
+      new Set(
+        (firm.ranked.find((l) => l.id === "relief")?.funders ?? [])
+          .flatMap((f) => f.gates.filter((g) => g.kind === "registration" && g.status !== "pass"))
+          .map((g) => (g.status === "fail" ? g.detail : confirmItem(g))),
+      ),
+    );
     recommendation = {
       kind: "relief",
       line_id: "relief",
@@ -476,6 +561,7 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
         (reliefRow.verdict === "no"
           ? " Debt Relief doesn't fit either (" + reliefRow.note + ")."
           : ` Debt Relief restructures what they already owe — VCF needs $50K+ combined${estLow !== null && estHigh !== null ? `; our estimate is ${money(estLow)}–${money(estHigh)}` : ""}.`),
+      ...(reliefRegs.length ? { confirm: reliefRegs } : {}),
     };
   } else if (best) {
     // "Best path" wording: a pick with unverified requirements is a path to confirm,
@@ -510,8 +596,10 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
         (held
           ? ` ${held.line}${held.funder ? ` (${held.funder})` : ""} could carry${held.amount ? ` about ${money(held.amount)}` : " more"}, but the statements do not read like a term file yet — worth a call to the funder, not the lead.`
           : "") +
-        assetNote(amount),
+        assetNote(amount) +
+        blockedNote,
       ...shown,
+      ...(ifRegistered ? { if_registered: ifRegistered } : {}),
     };
   } else if (full.best && lowered) {
     const b = preferSized(full).pick!;
@@ -530,6 +618,14 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
     };
   } else {
     const settle = !!v.debtSettlement;
+    const fallback = closestPath(firm);
+    // The path OUR registration would open comes first: it is the one we can act on.
+    const closest = ifRegistered
+      ? { line_id: ifRegistered.line_id, line: ifRegistered.line, funder: ifRegistered.funder ?? "see funders", opens: [ifRegistered.reason] }
+      : fallback.closest;
+    const closestText = ifRegistered
+      ? `Closest path: ${ifRegistered.line}${ifRegistered.funder ? ` (${ifRegistered.funder})` : ""}${ifRegistered.amount ? ` at about ${money(ifRegistered.amount)}` : ""} — what would open it: ${ifRegistered.reason} `
+      : fallback.text;
     recommendation = {
       kind: "none",
       line_id: null,
@@ -539,11 +635,14 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
       headline: "No product fits today",
       detail:
         (firm.ceilings.advance !== null && firm.ceilings.advance <= 0 && (firm.ceilings.credit ?? 0) <= 0
-          ? "This underwriting run leaves no room for new money today — its affordable amount is $0. What would open it: lower existing debits or stronger deposits, then re-run. "
-          : closestPath(firm)) +
+          ? "This underwriting run leaves no room for new money today — its affordable amount is $0. What would open it: lower existing debits or stronger deposits, then re-run. " +
+            `Closest line once there is room: ${closest.line} (${closest.funder}). `
+          : closestText) +
         "Tell the merchant honestly, put them on Nurture, and recheck in 3–6 months." +
-        (settle ? " They're paying a debt-settlement program — no new advance while that runs." : "") +
-        (firm.catchAll ? " If they agree to be contacted, 1 West can take it as a Lead." : ""),
+        (settle ? ` They're paying a debt-settlement program — no new advance while that runs. ${afterSettlement(firm)}${oneWestCredit(firm, closest)}` : "") +
+        (firm.catchAll ? ` If they agree to be contacted, 1 West can take it as a Lead.${firm.catchAll.caution ? ` ${firm.catchAll.caution}` : ""}` : ""),
+      closest,
+      ...(ifRegistered ? { if_registered: ifRegistered } : {}),
       ruled_out: UW_FIT_ORDER.map((id) => ({ line_id: id, line: lineName(id), reason: whyOut(firm.ranked.find((y) => y.id === id)!) })),
       ceiling: { advance: firm.ceilings.advance, credit: firm.ceilings.credit, ask: ctx.ask },
     };
@@ -586,6 +685,7 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
     );
   else if (accounts.size > 1) toCheck.push(`Statements cover ${accounts.size} accounts — make sure transfers between them aren't counted as revenue.`);
   if (v.collectionNote) toCheck.push(v.collectionNote.split(". ")[0] + " — confirm with the merchant.");
+  if (recommendation.kind === "relief") for (const c of recommendation.confirm ?? []) toCheck.push(`${c}.`);
   if (crushing && fundersOnFile.length)
     toCheck.push(`Get payoff letters from ${fundersOnFile.slice(0, 5).join(", ")} — the balances above are estimates.`);
   const recRow = recommendation.line_id ? rows.find((r) => r.id === recommendation.line_id) : null;
@@ -594,7 +694,9 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
   if (recRow && recLead && recommendation.kind !== "relief") {
     for (const g of recLead.gates.filter((x) => x.status === "unknown"))
       toCheck.push(
-        g.kind === "state" && g.ask?.startsWith("Confirm ")
+        g.kind === "registration"
+          ? `${confirmItem(g)}.`
+          : g.kind === "state" && g.ask?.startsWith("Confirm ")
           ? `${g.ask} — their state coverage is not on file.`
           : `${recLead.name} needs ${g.label.toLowerCase()} — ${g.detail.startsWith("not recorded") ? "we don't have their number; ask them" : "not on file; ask the merchant"}.`,
       );

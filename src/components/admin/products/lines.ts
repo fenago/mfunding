@@ -1788,3 +1788,115 @@ export const STATE_COVERAGE: StateCoverageRow[] = [
   // Debt Relief — restructuring (primary): "still not published" → NO row. Bank refinance (secondary): all 50.
   { line: "relief", slot: "secondary", rule: { kind: "all" }, citeKey: "States" },
 ];
+
+// ─────────────────────────────────────────────────────────────────────────────
+// BROKER REGISTRATION — which state × product class needs US to hold a broker
+// filing before we may broker (or refer) the deal. Owner's rule 2026-12-28: "in
+// product fit and the product, we need to make sure that we take this into
+// account, and it has to be per product."
+//
+// SOURCE AND STATUS OF THIS TABLE: read from primary statute text on 2026-12-28 by
+// a research pass. It is NOT yet confirmed by counsel. Do not treat a row here as
+// legal advice; treat it as the working rule until counsel answers.
+//
+// FACT (owner, 2026-12-28): the company holds NO state broker registration or
+// licence anywhere today. What we hold is a SETTING, not code:
+// platform_settings key `broker_registrations` (see BrokerRegistrations below).
+// An absent key means "registered nowhere".
+//
+// Reading the table:
+//   · a state × class that is NOT listed needs no filing;
+//   · "filing_needed" + not registered → that path is not recommendable for that
+//     merchant (a known fact — it blocks);
+//   · "unclear" → never a block; a "confirm with counsel" item;
+//   · `upTo` → the filing applies only up to that amount (CT ≤ $250,000,
+//     MO ≤ $500,000, VT under $1,000,000). Above it, no filing. `upTo` is set only
+//     where the research stated a threshold for that product class.
+//   · `route` → a possible lawful route that is NOT a pass; shown as a note.
+// ─────────────────────────────────────────────────────────────────────────────
+export type BrokerProductClass = "advance" | "loan" | "sba" | "equipment" | "relief";
+
+export type BrokerFilingRow = {
+  state: string;
+  product: BrokerProductClass;
+  status: "filing_needed" | "unclear";
+  /** The statute, as the research pass cited it. */
+  cite: string;
+  /** The filing applies only up to this amount. */
+  upTo?: { amount: number; inclusive: boolean };
+  note?: string;
+  /** A possible route that does NOT clear the gate — surfaced as a note. */
+  route?: string;
+};
+
+/** In plain words, for the reason text. */
+export const BROKER_CLASS_WORDS: Record<BrokerProductClass, string> = {
+  advance: "advances",
+  loan: "term loans and lines of credit",
+  sba: "SBA loans",
+  equipment: "equipment financing",
+  relief: "debt-relief referrals",
+};
+
+export const BROKER_STATE_NAMES: Record<string, string> = {
+  TX: "Texas", VA: "Virginia", CT: "Connecticut", MO: "Missouri", ND: "North Dakota", CA: "California", VT: "Vermont",
+};
+
+const NO_REFERRAL_CARVE_OUT = "Referring the merchant instead of brokering does not clear this — the statute has no referral carve-out.";
+const MO_ROUTE = "Possible route (not a pass): a flat-fee referral. Confirm with counsel before using it.";
+const CA_ROUTE =
+  "Possible route (not a pass): passing contact details only to a licensed lender, on a loan at 36% APR or under. Confirm with counsel before using it.";
+
+export const BROKER_FILING: BrokerFilingRow[] = [
+  // ── Advances / sales-based financing: Working Capital, Micro, Bridge, Gig, and any 1 West advance ──
+  { state: "TX", product: "advance", status: "filing_needed", cite: "Tex. Fin. Code ch. 398", route: NO_REFERRAL_CARVE_OUT },
+  { state: "VA", product: "advance", status: "filing_needed", cite: "Va. Code § 6.2-2230", route: NO_REFERRAL_CARVE_OUT },
+  { state: "CT", product: "advance", status: "filing_needed", cite: "Conn. Gen. Stat. §§ 36a-861, 36a-870", upTo: { amount: 250_000, inclusive: true }, route: NO_REFERRAL_CARVE_OUT },
+  { state: "MO", product: "advance", status: "filing_needed", cite: "RSMo § 427.300", upTo: { amount: 500_000, inclusive: true }, note: "The filing carries a $10,000 bond.", route: MO_ROUTE },
+  { state: "ND", product: "advance", status: "unclear", cite: "N.D.C.C. § 13-04.1-02", route: NO_REFERRAL_CARVE_OUT },
+
+  // ── Term loan, line of credit, asset-backed lending ──
+  { state: "MO", product: "loan", status: "filing_needed", cite: "RSMo § 427.300", upTo: { amount: 500_000, inclusive: true }, route: MO_ROUTE },
+  { state: "CA", product: "loan", status: "filing_needed", cite: "Cal. Fin. Code § 22100", route: CA_ROUTE },
+  { state: "ND", product: "loan", status: "filing_needed", cite: "N.D.C.C. § 13-04.1-02", route: NO_REFERRAL_CARVE_OUT },
+  { state: "VT", product: "loan", status: "filing_needed", cite: "8 V.S.A. §§ 2200, 2201", upTo: { amount: 1_000_000, inclusive: false }, route: "Referring the merchant instead of brokering does not clear this — a referral is expressly inside the Vermont statute." },
+
+  // ── SBA ──
+  { state: "ND", product: "sba", status: "filing_needed", cite: "N.D.C.C. § 13-04.1-02", route: NO_REFERRAL_CARVE_OUT },
+  { state: "VT", product: "sba", status: "filing_needed", cite: "8 V.S.A. §§ 2200, 2201", route: "Referring the merchant instead of brokering does not clear this — a referral is expressly inside the Vermont statute." },
+  { state: "MO", product: "sba", status: "unclear", cite: "RSMo § 427.300" },
+  { state: "CA", product: "sba", status: "unclear", cite: "Cal. Fin. Code § 22100" },
+
+  // ── Equipment financing ──
+  { state: "CA", product: "equipment", status: "filing_needed", cite: "Cal. Fin. Code § 22100", note: "Applies to equipment loans.", route: CA_ROUTE },
+  { state: "ND", product: "equipment", status: "filing_needed", cite: "N.D.C.C. § 13-04.1-02", note: "Applies to equipment loans.", route: NO_REFERRAL_CARVE_OUT },
+  { state: "VT", product: "equipment", status: "filing_needed", cite: "8 V.S.A. §§ 2200, 2201", note: "Applies to equipment loans.", route: "Referring the merchant instead of brokering does not clear this — a referral is expressly inside the Vermont statute." },
+  { state: "MO", product: "equipment", status: "filing_needed", cite: "RSMo § 427.300", note: "Applies to equipment LOANS; equipment leases are excluded.", route: MO_ROUTE },
+
+  // ── Debt relief / restructuring referral ──
+  { state: "TX", product: "relief", status: "unclear", cite: "Tex. Fin. Code ch. 398" },
+  { state: "MO", product: "relief", status: "unclear", cite: "RSMo § 427.300" },
+  { state: "VT", product: "relief", status: "unclear", cite: "8 V.S.A. §§ 2200, 2201" },
+  { state: "ND", product: "relief", status: "unclear", cite: "N.D.C.C. § 13-04.1-02", note: "Filing likely needed." },
+];
+
+/**
+ * What we hold — the VALUE of platform_settings.broker_registrations.
+ *   { "TX": { "advance": { "registered_on": "2027-01-05" } } }
+ * A cell counts as registered when `registered_on` is a date on or before today
+ * and `expires_on` (optional) has not passed. Absent key / state / class = not registered.
+ */
+export type BrokerRegistrations = Record<string, Partial<Record<BrokerProductClass, { registered_on?: string | null; expires_on?: string | null; reference?: string | null }>>>;
+export const BROKER_REGISTRATIONS_SETTING_KEY = "broker_registrations";
+
+/** Which registration class a line's product falls in. */
+export function brokerClassOf(lineId: string, product?: string | null): BrokerProductClass {
+  if (lineId === "relief") return "relief";
+  if (lineId === "term") {
+    if (product && /equipment/i.test(product)) return "equipment";
+    if (product && /\bsba\b/i.test(product)) return "sba";
+    return "loan";
+  }
+  if (lineId === "asset") return "loan";
+  return "advance"; // wc, micro, bridge, gig — and 1 West as last resort on those lines
+}

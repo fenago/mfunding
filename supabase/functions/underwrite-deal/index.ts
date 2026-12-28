@@ -43,6 +43,7 @@ import { loadMerchantIdentity } from "../_shared/merchantIdentity.ts";
 import { BANK_STATEMENTS_OVERWRITABLE_OR_FILTER } from "../_shared/positionsSource.ts";
 import { buildUnderwritingFit, UW_FIT_ENGINE } from "../_shared/productFit/underwritingFit.ts";
 import { readProgramStateGate, type ProgramStateRow } from "../_shared/programStateGate.ts";
+import { BROKER_REGISTRATIONS_SETTING_KEY, type BrokerRegistrations } from "../_shared/productFit/lines.ts";
 
 // ── PROVIDER-FAILURE PREDICATE ───────────────────────────────────────────────
 // Distinguishes "the AI provider is down / out of credit / misconfigured" from
@@ -5259,7 +5260,15 @@ Deno.serve(async (req) => {
       // NOT `num`: Number(null) is 0, and a blank time-in-business must stay
       // UNKNOWN — read as 0 it failed every line ("0 mo < 6 mo") on the first live run.
       const opt = (v: unknown): number | null => (v === null || v === undefined || v === "" ? null : num(v));
+      // OUR broker registrations, per state × product (platform_settings.broker_registrations).
+      // Row absent = registered nowhere. A FAILED read is not that: it is passed as
+      // "unread", and the engine asks to confirm instead of blocking on a setting it never saw.
+      const { data: regRow, error: regErr } = await db.from("platform_settings").select("value").eq("key", BROKER_REGISTRATIONS_SETTING_KEY).maybeSingle();
+      if (regErr) console.error(`[underwrite-deal] broker_registrations unreadable for deal ${dealId}: ${regErr.message}`);
+      const regVal = (regRow as { value?: unknown } | null)?.value;
       productFit = buildUnderwritingFit({
+        brokerRegistrations: !regErr && regVal && typeof regVal === "object" && !Array.isArray(regVal) ? (regVal as BrokerRegistrations) : null,
+        brokerRegistrationsUnread: !!regErr,
         metrics: metricsOut,
         ask: opt(deal.amount_requested),
         useOfFunds: (deal.use_of_funds as string | null) ?? null,

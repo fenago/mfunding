@@ -27,13 +27,20 @@ const OLD: Fx[] = (await read("./underwritingFit.fixtures.json")).map((x: any) =
 
 const num = (v: string | number | null) => (v === null || v === "" ? null : Number(v));
 // deno-lint-ignore no-explicit-any
-function fit(r: Fx, over: Record<string, unknown> = {}): any {
+function fit(r: Fx, over: Record<string, unknown> = {}, extra: Record<string, unknown> = {}): any {
   return buildUnderwritingFit({
+    ...extra,
     metrics: r.metrics, ask: num(r.amount_requested), useOfFunds: r.use_of_funds,
     stated: { monthlyRevenue: num(r.monthly_revenue), annualRevenue: num(r.annual_revenue), monthsInBusiness: num(r.time_in_business), creditScore: r.credit_score_range, state: r.address_state, industry: r.industry, ...over },
     otherDocs: { count: r.other_docs, names: [] }, now: new Date("2026-12-27T12:00:00Z"),
   });
 }
+// Texas needs a broker filing for advances (Tex. Fin. Code ch. 398) and the company
+// holds none (owner, 2026-12-28). The tests that are about ceilings, fall-through and
+// wording on the Texas fixtures run WITH the filing held, so they keep testing what
+// they were written for; the registration tests at the bottom run without it.
+const TXI = { state: "TX", registrations: { TX: { advance: { registered_on: "2026-12-01" } } }, today: "2026-12-27" };
+const TX_REG = { brokerRegistrations: { TX: { advance: { registered_on: "2026-12-01" } } } };
 const fx = (label: string) => {
   const r = FX.find((x) => x.label === label || x.id === label);
   if (!r) throw new Error(`fixture ${label} missing`);
@@ -63,7 +70,7 @@ Deno.test("3G fixture (6c067702): not GoKapital, not $30K, no Texas violation", 
 // not the daily one ($9,788). That clears Reliant's $10K minimum, so Working Capital opens.
 Deno.test("3G fixture: still says YES — Working Capital at the weekly ceiling, worded as a counter with confirm items", () => {
   const r = fx("6c067702-03be-4175-9197-903645d99185");
-  const s = fit(r);
+  const s = fit(r, {}, TX_REG);
   const rec = s.recommendation;
   ok(rec.kind === "line", `a workable line exists — "none" is wrong here: ${J(rec)}`);
   ok(rec.line_id === "wc" && /Reliant/.test(rec.funder ?? ""), `expected Working Capital / Reliant, got ${J(rec)}`);
@@ -81,7 +88,7 @@ Deno.test("3G fixture with NO weekly figure: falls back to the daily figure (nev
   const r = fx("6c067702-03be-4175-9197-903645d99185");
   const { max_advance_weekly: _w, ...aff } = r.metrics.affordability;
   const m = { ...r.metrics, affordability: aff };
-  const s = fit({ ...r, metrics: m });
+  const s = fit({ ...r, metrics: m }, {}, TX_REG);
   const rec = s.recommendation;
   ok(rec.kind === "line" && rec.line_id === "micro" && /Bitty/.test(rec.funder ?? ""), `expected Micro / Bitty Advance, got ${J(rec)}`);
   ok(rec.amount === 9_000 && rec.ceiling.advance === 9788.44, `daily fallback: amount ${rec.amount}, ceiling ${J(rec.ceiling)}`);
@@ -89,11 +96,11 @@ Deno.test("3G fixture with NO weekly figure: falls back to the daily figure (nev
   ok(confirm.some((c) => /12\+ months trading/i.test(c)) && confirm.some((c) => /credit 500\+/i.test(c)), `confirm TIB + credit: ${J(confirm)}`);
   ok(confirm.some((c) => /Confirm Bitty Advance funds TX/.test(c)), `Bitty's state coverage is not on file — a confirm item, never a fail: ${J(confirm)}`);
   ok(s.to_check.some((t: string) => /Bitty Advance funds TX/.test(t)), `state confirm also on to_check: ${J(s.to_check)}`);
-  ok(checkUwFitInvariants(s, m, { state: "TX" }).length === 0, "invariants");
+  ok(checkUwFitInvariants(s, m, TXI).length === 0, "invariants");
 });
 
 Deno.test("3G fixture: shows its work — engine v2, gates passed (with cite) and gates unverified", () => {
-  const s = fit(fx("6c067702-03be-4175-9197-903645d99185"));
+  const s = fit(fx("6c067702-03be-4175-9197-903645d99185"), {}, TX_REG);
   ok(s.engine === "uwFit/v2", `engine ${s.engine}`);
   const rec = s.recommendation;
   ok(Array.isArray(rec.passed) && rec.passed.length >= 2, `passed gates: ${J(rec.passed)}`);
@@ -138,14 +145,14 @@ Deno.test("invariants hold on every fixture: amount ≤ ceiling, funder not excl
 
 Deno.test("YES — counter: a $100K ask the run supports at ~$10K gets Working Capital at $10K, not a refusal", () => {
   const r = fx("tx-100k-ask-counter-wc");
-  const s = fit(r);
+  const s = fit(r, {}, TX_REG);
   const rec = s.recommendation;
   ok(rec.kind === "line" && rec.line_id === "wc" && /Reliant/.test(rec.funder), `rec ${J(rec)}`);
   ok(rec.amount === 10_000, `amount ${rec.amount}`);
   ok(/^Counter: the \$100K ask/.test(rec.detail), `counter wording: "${rec.detail}"`);
   ok(rec.confirm.length === 1 && /NSF/.test(rec.confirm[0]), `one open item (Reliant's NSF tolerance): ${J(rec.confirm)}`);
   ok(rec.alternatives.some((a: any) => a.line_id === "micro"), `the next workable line is named: ${J(rec.alternatives)}`);
-  ok(checkUwFitInvariants(s, r.metrics, { state: r.address_state }).length === 0, "invariants");
+  ok(checkUwFitInvariants(s, r.metrics, TXI).length === 0, "invariants");
 });
 
 Deno.test("YES — a clean file inside what the run supports gets its FULL ask, said plainly", () => {
@@ -180,24 +187,25 @@ Deno.test("fall-through: when the run itself rules the pick out, the next workab
   const reliant = { lender_id: "9e82cb23-5bb0-4a19-980b-28bb67431151", company_name: "Reliant Funding", reason: "test: ruled out by the run" };
   const bitty = { lender_id: "46bcc237-2837-4316-8afc-6939542411e6", company_name: "Bitty Advance", reason: "test: ruled out by the run" };
   const withOut = (xs: unknown[]) => ({ ...r.metrics, profile: { ...r.metrics.profile, excluded_note: [...r.metrics.profile.excluded_note, ...xs] } });
-  const s1 = fit({ ...r, metrics: withOut([reliant]) });
+  const s1 = fit({ ...r, metrics: withOut([reliant]) }, {}, TX_REG);
   ok(s1.recommendation.kind === "line" && s1.recommendation.funder !== "Reliant Funding", `Reliant out → ${J(s1.recommendation)}`);
-  ok(checkUwFitInvariants(s1, withOut([reliant]), { state: "TX" }).length === 0, "invariants (Reliant out)");
-  const s2 = fit({ ...r, metrics: withOut([reliant, bitty]) });
+  ok(checkUwFitInvariants(s1, withOut([reliant]), TXI).length === 0, "invariants (Reliant out)");
+  const s2 = fit({ ...r, metrics: withOut([reliant, bitty]) }, {}, TX_REG);
   ok(s2.recommendation.kind === "line" && !["Reliant Funding", "Bitty Advance"].includes(s2.recommendation.funder), `Reliant + Bitty out → ${J(s2.recommendation)}`);
-  ok(checkUwFitInvariants(s2, withOut([reliant, bitty]), { state: "TX" }).length === 0, "invariants (both out)");
+  ok(checkUwFitInvariants(s2, withOut([reliant, bitty]), TXI).length === 0, "invariants (both out)");
   // A "deprioritized" entry is recorded by the matcher as NOT an exclusion — it must not knock a funder out.
   const m3 = { ...r.metrics, profile: { ...r.metrics.profile, excluded_note: [{ ...reliant, deprioritized: true }] } };
-  ok(fit({ ...r, metrics: m3 }).recommendation.funder === "Reliant Funding", "deprioritized ≠ excluded");
+  ok(fit({ ...r, metrics: m3 }, {}, TX_REG).recommendation.funder === "Reliant Funding", "deprioritized ≠ excluded");
 });
 
 Deno.test("'nothing fits' is the last resort and still names the closest path and what would open it", () => {
   const r = fx("6c067702-03be-4175-9197-903645d99185");
   // Same file with the run supporting only $1,500 — under every funder's minimum except Gig, which the merchant fails on balance.
   const m = { ...r.metrics, avg_daily_balance: 900, max_affordable_advance: 1_500, scenarios: [{ key: "as_is", max_affordable_advance: 1_500 }], affordability: { ...r.metrics.affordability, max_advance_daily: 1_500, max_advance_weekly: 1_500 } };
-  const s = fit({ ...r, metrics: m });
+  const s = fit({ ...r, metrics: m }, {}, TX_REG);
   ok(s.recommendation.kind === "none", `rec ${J(s.recommendation)}`);
-  ok(/^Closest path: /.test(s.recommendation.detail) && /what it still needs/.test(s.recommendation.detail), `detail "${s.recommendation.detail}"`);
+  ok(/^Closest path: /.test(s.recommendation.detail) && /what would open it/.test(s.recommendation.detail), `detail "${s.recommendation.detail}"`);
+  ok(s.recommendation.closest?.line && s.recommendation.closest.opens.length > 0, `closest: ${J(s.recommendation.closest)}`);
   ok(s.recommendation.ruled_out.length === 7, "every line carries its reason");
 });
 
@@ -219,4 +227,133 @@ Deno.test("state rules are per PRODUCT: GoKapital's 30-state term list does not 
   // Utah: Lendini excludes it (lender_programs, 2026-12-27); California is held back by US, and says so.
   const len = (state: string) => evaluateProductFit({ ...base, ask: 20_000, state }).ranked.find((l) => l.id === "bridge")!.funders[0].gates.find((x) => x.kind === "state")!;
   ok(len("UT").status === "fail" && len("CA").status === "fail" && /held back by us/.test(len("CA").detail) && len("FL").status === "pass", `Lendini UT ${J(len("UT"))} CA ${J(len("CA"))}`);
+});
+
+// ── Broker registration: per state, per PRODUCT (owner, 2026-12-28) ──────────
+// The company holds no state broker registration anywhere today. lines.ts
+// BROKER_FILING says which state × product class needs one (primary statute text,
+// read 2026-12-28, not yet confirmed by counsel).
+
+Deno.test("registration: 3G (TX, weekly ceiling) is no longer offered an advance — the answer names the blocked path, its amount and the statute", () => {
+  const r = fx("6c067702-03be-4175-9197-903645d99185");
+  const s = fit(r);
+  const rec = s.recommendation;
+  for (const id of ["wc", "micro", "bridge", "gig"]) ok(s.rows.find((x: any) => x.id === id).verdict === "no", `${id} must not be recommendable in TX: ${J(s.rows.find((x: any) => x.id === id))}`);
+  ok(rec.kind === "none", `nothing else is workable on this file (term fails on revenue, GoKapital's term loan is not offered in TX): ${J(rec)}`);
+  ok(rec.closest?.line_id === "wc" && rec.closest.funder === "Reliant Funding", `closest path is the one registration opens: ${J(rec.closest)}`);
+  ok(rec.if_registered?.amount === 10_000, `…with its amount: ${J(rec.if_registered)}`);
+  ok(/We are not registered to broker advances in Texas yet \(Tex\. Fin\. Code ch\. 398\) — register, then this path opens\./.test(rec.detail), `plain-words reason in the detail: "${rec.detail}"`);
+  ok(/no referral carve-out/.test(rec.detail), "a referral does not clear it — said");
+  const wc = rec.ruled_out.find((o: any) => o.line_id === "wc");
+  ok(/^We are not registered to broker advances in Texas yet/.test(wc.reason), `ruled-out reason, said once for the line: ${J(wc)}`);
+  ok(checkUwFitInvariants(s, r.metrics, { state: "TX" }).length === 0, `invariants: ${J(checkUwFitInvariants(s, r.metrics, { state: "TX" }))}`);
+});
+
+Deno.test("registration: with TX advances registered in the setting, 3G returns to Working Capital / Reliant at about $10K — and a future-dated filing does not count", () => {
+  const r = fx("6c067702-03be-4175-9197-903645d99185");
+  const s = fit(r, {}, TX_REG);
+  ok(s.recommendation.line_id === "wc" && s.recommendation.funder === "Reliant Funding" && s.recommendation.amount === 10_000, `rec ${J(s.recommendation)}`);
+  ok(s.recommendation.passed.some((g: any) => /Registered to broker advances in TX/.test(g.label) && /Tex\. Fin\. Code ch\. 398/.test(g.cite ?? "")), `the gate is on the passed list with its statute: ${J(s.recommendation.passed)}`);
+  ok(checkUwFitInvariants(s, r.metrics, { state: "TX", registrations: TX_REG.brokerRegistrations, today: "2026-12-27" }).length === 0, "invariants");
+  // The coordinator's example row is dated 2027-01-05; on 2026-12-27 that filing is not in effect.
+  const later = fit(r, {}, { brokerRegistrations: { TX: { advance: { registered_on: "2027-01-05" } } } });
+  ok(later.recommendation.kind === "none", `a filing dated in the future is not a registration yet: ${J(later.recommendation)}`);
+});
+
+Deno.test("registration: a Florida file is unchanged — no gate, no mention", () => {
+  const r = fx("fl-200k-ask-term");
+  const s = fit(r);
+  const rec = s.recommendation;
+  ok(rec.line_id === "term" && rec.funder === "1 West" && rec.amount === 85_000, `rec ${J(rec)}`);
+  ok(rec.alternatives.some((a: any) => a.line_id === "wc" && a.amount === 48_000), `alternatives ${J(rec.alternatives)}`);
+  ok(!/regist|licen[cs]e question/i.test(JSON.stringify(s)), "Florida has no row in BROKER_FILING — the snapshot must not mention registration at all");
+});
+
+Deno.test("registration: a California file that used to get Term & LOC is ruled out with the reason, and falls through to an advance", () => {
+  const r = fx("fl-200k-ask-term");
+  const m = { ...r.metrics, profile: { ...r.metrics.profile, merchant_state: "CA" } };
+  const s = fit({ ...r, address_state: "CA", metrics: m });
+  const rec = s.recommendation;
+  ok(s.rows.find((x: any) => x.id === "term").verdict === "no" && s.rows.find((x: any) => x.id === "asset").verdict === "no", "term and asset-backed are loan products — both out in CA");
+  const term = rec.ruled_out.find((o: any) => o.line_id === "term");
+  ok(/We are not registered to broker term loans and lines of credit in California yet \(Cal\. Fin\. Code § 22100\)/.test(term.reason), `reason: ${J(term)}`);
+  ok(/Possible route \(not a pass\)/.test(term.reason), "the contact-details-only route is a NOTE on the gate, not a pass");
+  ok(rec.kind === "line" && rec.line_id === "wc", `California does not gate advances — Working Capital leads: ${J(rec)}`);
+  ok(rec.if_registered?.line_id === "term" && rec.if_registered.amount === 85_000, `what the missing filing costs is named: ${J(rec.if_registered)}`);
+  ok(checkUwFitInvariants(s, m, { state: "CA" }).length === 0, "invariants");
+});
+
+Deno.test("registration: thresholds are tested against the recommended amount — CT above $250K is not gated, at or under it is", async () => {
+  const { evaluateProductFit } = await import("./productFit/productFit.ts");
+  const base = { monthlyRevenue: 400_000, revenueSource: "stated" as const, monthsInBusiness: 60, creditScore: "700+", avgDailyBalance: 80_000, today: "2026-12-27" };
+  const reg = (state: string, ask: number, lineId: string, extra: Record<string, unknown> = {}) =>
+    evaluateProductFit({ ...base, ...extra, state, ask }).ranked.find((l) => l.id === lineId)!.funders[0].gates.find((g) => g.kind === "registration");
+  ok(reg("CT", 300_000, "wc")?.status === "pass" && /only at \$250K or less/.test(reg("CT", 300_000, "wc")!.detail), `CT $300K: ${J(reg("CT", 300_000, "wc"))}`);
+  ok(reg("CT", 250_000, "wc")?.status === "fail", `CT $250K exactly is inside "$250,000 or less": ${J(reg("CT", 250_000, "wc"))}`);
+  ok(reg("CT", 200_000, "wc")?.status === "fail" && /Conn\. Gen\. Stat/.test(reg("CT", 200_000, "wc")!.detail), `CT $200K: ${J(reg("CT", 200_000, "wc"))}`);
+  // Per PRODUCT: Connecticut's rule is for advances; a term loan there has no row.
+  ok(reg("CT", 200_000, "term") === undefined, "CT term loan: no filing listed → no gate");
+  // Texas: advances gated, a term loan / line of credit is not.
+  ok(reg("TX", 50_000, "wc")?.status === "fail" && reg("TX", 50_000, "term") === undefined, "TX: advance gated, loan not");
+  // Vermont loans: under $1,000,000 only (strictly under).
+  ok(reg("VT", 200_000, "term")?.status === "fail", `VT $200K loan: ${J(reg("VT", 200_000, "term"))}`);
+  // Registered in the setting → pass.
+  ok(reg("CT", 200_000, "wc", { brokerRegistrations: { CT: { advance: { registered_on: "2026-06-01" } } } })?.status === "pass", "registered → pass");
+  // The setting could not be read → a confirm item, not a block.
+  const unread = reg("TX", 50_000, "wc", { brokerRegistrationsUnread: true });
+  ok(unread?.status === "unknown" && /Confirm we are registered/.test(unread.ask ?? ""), `unread: ${J(unread)}`);
+});
+
+Deno.test("registration: merchant state unknown → a confirm item, never a block", () => {
+  const r = fx("6c067702-03be-4175-9197-903645d99185");
+  const m = { ...r.metrics, profile: { ...r.metrics.profile, merchant_state: null, excluded_note: [] } };
+  const s = fit({ ...r, address_state: null, metrics: m });
+  const rec = s.recommendation;
+  ok(rec.kind === "line" && rec.line_id === "wc", `still a best path: ${J(rec)}`);
+  ok(rec.confirm.some((c: string) => /^Which state is the business in\?/.test(c) && /TX/.test(c)), `state is a confirm item that says why it matters: ${J(rec.confirm)}`);
+});
+
+Deno.test("registration: an 'unclear' cell never blocks — it is a confirm-with-counsel item", async () => {
+  const { evaluateProductFit } = await import("./productFit/productFit.ts");
+  const nd = evaluateProductFit({ monthlyRevenue: 60_000, revenueSource: "stated", ask: 30_000, monthsInBusiness: 60, creditScore: "700+", avgDailyBalance: 20_000, state: "ND", today: "2026-12-27" });
+  const wc = nd.ranked.find((l) => l.id === "wc")!;
+  const g = wc.funders[0].gates.find((x) => x.kind === "registration")!;
+  ok(g.status === "unknown" && g.ask === "Confirm with counsel that brokering advances in North Dakota needs no licence", `ND advance: ${J(g)}`);
+  ok(wc.verdict !== "no" && wc.verdict !== "stop", `the line stays recommendable: ${wc.verdict}`);
+  ok(!nd.askTheMerchant.some((q) => /counsel/.test(q)), "a counsel question is not put to the merchant");
+  // North Dakota LOANS are a known filing → that one blocks.
+  ok(nd.ranked.find((l) => l.id === "term")!.funders.every((f) => f.gates.some((x) => x.kind === "registration" && x.status === "fail")), "ND loan: filing needed");
+});
+
+// ── A no-fit answer always names the closest path (owner's rule) ─────────────
+
+Deno.test("no-fit: a debt-settlement file says what opens it, which line, and whether 1 West credit is open (MF-2026-0468 shape)", () => {
+  const r = OLD.find((x) => x.id === "MF-2026-0468")!;
+  const s = fit(r);
+  const rec = s.recommendation;
+  ok(rec.kind === "none", `rec ${J(rec)}`);
+  ok(rec.closest && rec.closest.line && rec.closest.funder && rec.closest.opens.length > 0, `closest path must not be empty: ${J(rec.closest)}`);
+  ok(/Once the programme is completed or paid off, the closest advance line is /.test(rec.detail), `what opens it, then which line: "${rec.detail}"`);
+  ok(/credit line through 1 West/.test(rec.detail), `1 West credit is addressed either way: "${rec.detail}"`);
+  ok(/\$818 < \$10K/.test(rec.detail), "…and why it is not open here is the revenue, in figures");
+});
+
+Deno.test("no-fit: no 'No product fits' answer leaves the closest path empty — every fixture, every state we gate", () => {
+  let none = 0;
+  for (const r of [...FX, ...OLD]) {
+    for (const st of [r.address_state, "TX", "CA", "ND", "VT", "MO", null]) {
+      const m: Record<string, any> = { ...r.metrics, profile: { ...(r.metrics.profile ?? {}), merchant_state: st } };
+      for (const zero of [false, true]) {
+        const mm = zero ? { ...m, max_affordable_advance: 0, scenarios: [{ key: "as_is", max_affordable_advance: 0 }], affordability: { ...(m.affordability ?? {}), max_advance_daily: 0, max_advance_weekly: 0 } } : m;
+        const s = fit({ ...r, address_state: st, metrics: mm });
+        if (s.status !== "ok" || s.recommendation.kind !== "none") continue;
+        none++;
+        const c = s.recommendation.closest;
+        ok(c && c.line && c.funder && Array.isArray(c.opens) && c.opens.length > 0 && c.opens.every((o: string) => o.trim().length > 0), `${r.label} in ${st}${zero ? " ($0)" : ""}: empty closest path — "${s.recommendation.detail}"`);
+        ok(s.recommendation.detail.includes(c.line), `${r.label} in ${st}: the detail does not name ${c.line}: "${s.recommendation.detail}"`);
+        ok(!checkUwFitInvariants(s, mm, { state: st }).some((v) => v.rule === "no_closest_path"), "invariant agrees");
+      }
+    }
+  }
+  ok(none >= 10, `expected a real spread of no-fit answers, got ${none}`);
 });

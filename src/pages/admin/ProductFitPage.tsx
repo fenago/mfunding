@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { loadBrokerRegistrations } from "@/lib/brokerRegistrationsClient";
 import { Link } from "react-router-dom";
 import { MagnifyingGlassIcon, ScaleIcon, ExclamationTriangleIcon } from "@heroicons/react/24/outline";
 import supabase from "@/supabase";
@@ -102,7 +103,10 @@ type Analysis = {
 
 async function analyze(deal: DealRow): Promise<Analysis> {
   const flags: Analysis["flags"] = [];
-  const stated = statedInput(deal);
+  // OUR broker registrations (platform_settings.broker_registrations) — per state, per product.
+  const reg = await loadBrokerRegistrations();
+  if (reg.brokerRegistrationsUnread) flags.push({ tone: "amber", text: "Couldn't read our broker registrations — a state that needs one shows as “confirm”, not as blocked" });
+  const stated: FitInput = { ...statedInput(deal), ...reg };
   const { data, error } = await supabase
     .from("deal_underwriting")
     .select("metrics, created_at")

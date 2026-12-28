@@ -83,7 +83,19 @@ Deno.test("Asset-Backed never leads when a sized line fits (it can't be sized fr
   // Krysbel's live v7 shape: $10.8K/mo counted, TX, $100K ask, Micro sized at ~$4.5K.
   const base = FX.find((x) => x.deal_number === "MF-2026-0507")!;
   const metrics = { ...base.metrics, true_avg_monthly_revenue: 10_797, conservative_avg_monthly_revenue: 10_797, avg_daily_balance: 5_150, max_affordable_advance: 4_600, scenarios: [{ key: "as_is", max_affordable_advance: 4_600 }] };
-  const s = buildUnderwritingFit({ metrics, ask: 100_000, stated: { state: "TX" }, now: new Date("2026-12-07T12:00:00Z") });
+  // Texas needs a broker filing for advances (Tex. Fin. Code ch. 398). This test is about
+  // Asset-Backed vs a SIZED line, so it runs with that filing held; the next test covers the file without it.
+  const brokerRegistrations = { TX: { advance: { registered_on: "2026-12-01" } } };
+  const s = buildUnderwritingFit({ metrics, ask: 100_000, stated: { state: "TX" }, brokerRegistrations, now: new Date("2026-12-07T12:00:00Z") });
   ok(s.recommendation.line_id !== "asset", `rec ${JSON.stringify(s.recommendation)}`);
   if (s.rows.find((r) => r.id === "asset")!.verdict !== "no") ok(/Asset-Backed/.test(s.recommendation.detail), "asset named as the route to the full ask");
+});
+
+Deno.test("the same Texas file WITHOUT the advance filing: no advance is recommended, and the blocked path is named with its amount", () => {
+  const base = FX.find((x) => x.deal_number === "MF-2026-0507")!;
+  const metrics = { ...base.metrics, true_avg_monthly_revenue: 10_797, conservative_avg_monthly_revenue: 10_797, avg_daily_balance: 5_150, max_affordable_advance: 4_600, scenarios: [{ key: "as_is", max_affordable_advance: 4_600 }] };
+  const s = buildUnderwritingFit({ metrics, ask: 100_000, stated: { state: "TX" }, now: new Date("2026-12-07T12:00:00Z") });
+  for (const id of ["wc", "micro", "bridge", "gig"]) ok(row(s, id).verdict === "no", `${id} must be no without the Texas filing: ${JSON.stringify(row(s, id))}`);
+  const blocked = s.recommendation.if_registered;
+  ok(blocked?.line_id === "micro" && /Tex\. Fin\. Code ch\. 398/.test(blocked.reason), `blocked path: ${JSON.stringify(blocked)}`);
 });

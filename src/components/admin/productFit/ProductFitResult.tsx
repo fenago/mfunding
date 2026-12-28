@@ -187,6 +187,7 @@ export default function ProductFitResult({ result, compact = false }: { result: 
             <div className="mt-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-100">
               <div className="font-bold">{result.catchAll.title}</div>
               {!compact && <div className="mt-0.5 text-xs">{result.catchAll.body}</div>}
+              {result.catchAll.caution && <div className="mt-1 text-xs font-semibold">{result.catchAll.caution}</div>}
             </div>
           </>
         ) : (
