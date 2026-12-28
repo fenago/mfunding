@@ -24,7 +24,7 @@
 import type { SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import type { AnthropicContentBlock, AnthropicTurnRequest, AnthropicTurnResult } from "../_shared/llm.ts";
 import type { AskContext, AskSource, AskTool, AskToolResult } from "./types.ts";
-import { redactDeep } from "./redact.ts";
+import { redactDeep, redactString } from "./redact.ts";
 
 export type ModelTurn = (
   req: Pick<AnthropicTurnRequest, "system" | "messages" | "tools" | "signal" | "onText">,
@@ -92,15 +92,16 @@ export const LOOP_DEFAULTS = {
 
 const errText = (e: unknown) => String(e instanceof Error ? e.message : e).slice(0, 300);
 
-/** Only same-site paths and https links may become clickable sources. A tool's
- *  data can carry text someone else wrote; a `javascript:` href must not ride out. */
+/** Only in-app paths ("/admin/…") may become clickable sources. A tool's data can
+ *  carry text someone else wrote: a `javascript:` href, a protocol-relative
+ *  `//host`, or any absolute URL must not ride out as a link the owner clicks. */
 export function cleanSources(raw: unknown): AskSource[] {
   if (!Array.isArray(raw)) return [];
   const out: AskSource[] = [];
   for (const s of raw) {
     const label = typeof s?.label === "string" ? s.label.trim().slice(0, 120) : "";
     const href = typeof s?.href === "string" ? s.href.trim() : "";
-    const safe = (href.startsWith("/") && !href.startsWith("//")) || /^https:\/\//i.test(href);
+    const safe = /^\/(?![\/\\])[^\s\\]*$/.test(href);
     if (label && safe) out.push({ label, href });
   }
   return out;
@@ -294,6 +295,10 @@ export async function runAskLoop(o: LoopOptions): Promise<LoopResult> {
             };
           }
         }
+        // The same guard on the two strings that leave by another door: an
+        // unreadable reason (it can echo a database message) and the basis line.
+        if (r.ok) r = { ...r, basis: redactString(r.basis) };
+        else r = { ...r, reason: redactString(r.reason) };
         const ms = now() - t0;
         const label = tool?.statusLabel ?? name;
         if (r.ok) {

@@ -81,6 +81,13 @@ revoke all on public.ask_conversations from anon, authenticated;
 revoke all on public.ask_messages      from anon, authenticated;
 revoke all on function public.ask_touch_conversation() from public, anon, authenticated;
 
+-- The writer. This project's default privileges already hand service_role full
+-- rights on a new table (pg_default_acl, checked 2026-12-28), but only when the
+-- migration runs as a role those defaults are defined for. Granted by name so
+-- the `ask` function can write no matter which role applies this file.
+grant select, insert, update, delete on public.ask_conversations to service_role;
+grant select, insert, update, delete on public.ask_messages      to service_role;
+
 grant select, delete   on public.ask_conversations to authenticated;
 grant update (title)   on public.ask_conversations to authenticated;
 grant select           on public.ask_messages      to authenticated;

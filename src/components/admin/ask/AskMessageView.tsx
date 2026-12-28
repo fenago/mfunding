@@ -78,7 +78,7 @@ function TraceRow({ entry }: { entry: AskToolTraceEntry }) {
             </span>
           ) : (
             <span className="rounded-full bg-amber-100 dark:bg-amber-900/40 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-200">
-              could not be read ✗
+              {entry.skipped ? "not run" : "could not be read ✗"}
             </span>
           )}
           {entry.truncated && (
@@ -104,7 +104,7 @@ function TraceRow({ entry }: { entry: AskToolTraceEntry }) {
         )}
         {!entry.ok && (
           <p className="mt-1 text-amber-800 dark:text-amber-200">
-            <span className="font-medium">Reason given: </span>
+            <span className="font-medium">{entry.skipped ? "Why it was not run: " : "Reason given: "}</span>
             {entry.reason ?? "none recorded"}
           </p>
         )}
@@ -115,7 +115,8 @@ function TraceRow({ entry }: { entry: AskToolTraceEntry }) {
 }
 
 function HowIGotThis({ trace }: { trace: AskToolTraceEntry[] }) {
-  const unread = trace.filter((t) => !t.ok).length;
+  const unread = trace.filter((t) => !t.ok && !t.skipped).length;
+  const notRun = trace.filter((t) => t.skipped).length;
   return (
     <details className="group mt-3 rounded-lg border border-gray-200 dark:border-gray-700">
       <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-ocean-blue [&::-webkit-details-marker]:hidden">
@@ -128,6 +129,9 @@ function HowIGotThis({ trace }: { trace: AskToolTraceEntry[] }) {
         </span>
         {unread > 0 && (
           <span className="text-amber-700 dark:text-amber-300">· {unread} could not be read</span>
+        )}
+        {notRun > 0 && (
+          <span className="text-amber-700 dark:text-amber-300">· {notRun} not run</span>
         )}
       </summary>
       <ul className="divide-y divide-gray-100 dark:divide-gray-700/70 border-t border-gray-200 dark:border-gray-700 px-3">
@@ -243,7 +247,7 @@ export default function AskMessageView({
                 className="inline-flex items-center gap-1 rounded-full bg-amber-100 dark:bg-amber-900/40 px-2.5 py-1 text-xs font-semibold text-amber-800 dark:text-amber-200"
               >
                 <ExclamationTriangleIcon className="h-3.5 w-3.5" aria-hidden />
-                Could not read: {t.label}
+                {t.skipped ? "Not run" : "Could not read"}: {t.label}
               </span>
             ))}
             {partial.map((t, i) => (

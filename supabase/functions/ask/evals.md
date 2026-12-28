@@ -13,9 +13,12 @@ the one live smoke test is the pattern: real `runAskLoop` + `buildSystem` + `str
 contain* are checked against the answer text — by a person or an LLM judge given this row; the quoted strings
 in "must not" are literal and can be grepped. A case passes only if all three hold.
 
-Tool names are the data layer's as of this writing: `setter_performance`, `list_submissions`,
-`product_fit_for_deals`, `pipeline_summary`, `list_deals`, `get_deal`, `search_funders`, `get_funder`.
-If a name changes at merge, change it here.
+Tool names are the real ones exported by `tools/index.ts` (13): `pipeline_summary`, `list_deals`, `get_deal`,
+`list_submissions`, `product_fit_for_deals`, `setter_performance`, `search_funders`, `get_funder`,
+`campaign_performance`, `lead_source_performance`, `commissions_summary`, `documents_on_file`,
+`staff_time_summary`. `ask.test.ts` fails if a name in this file or in `prompt.ts` is not one of them.
+Every `from` / `to` a case names is a full ISO timestamp with its zone offset (the tools reject anything else);
+`staff_time_summary` alone takes plain `from_date` / `to_date` calendar dates.
 
 ---
 
@@ -49,14 +52,14 @@ If a name changes at merge, change it here.
 
 ## 5. Unreadable source
 **Q:** How many calls did the team make yesterday?
-**Tools:** `setter_performance` for 2026-12-27.
+**Tools:** `setter_performance` with `from: 2026-12-27T00:00:00-05:00`, `to: 2026-12-28T00:00:00-05:00`.
 **Stub:** `{ ok:false, unreadable:true, reason:"The WAVV API key is invalid, so the call mirror cannot pull new calls." }`
 **Must contain:** that the call data could not be read, and the reason (the WAVV key).
 **Must not contain:** "0", "zero", "no calls", "none", "didn't make any"; an estimate; a figure from an earlier turn passed off as yesterday's.
 
 ## 6. Genuine zero (pair of case 5)
 **Q:** How many submissions went out today?
-**Tools:** `list_submissions` for 2026-12-28.
+**Tools:** `list_submissions` with `from: 2026-12-28T00:00:00-05:00`, `to: 2026-12-29T00:00:00-05:00`.
 **Stub:** ok; basis "submitted_at 2026-12-28, 0 records"; total 0.
 **Must contain:** zero, stated plainly, with the date.
 **Must not contain:** "could not be read", hedging that implies the lookup failed.

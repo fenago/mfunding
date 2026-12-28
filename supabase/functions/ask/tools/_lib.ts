@@ -129,6 +129,22 @@ export function redact(v: unknown, max = 600): string | null {
   return s.length > max ? s.slice(0, max) + "… [clipped]" : s;
 }
 
+const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)+/gi;
+/** US phone shapes: (305) 555-0142 · 305-555-0142 · 305.555.0142 · +1 305 555 0142. */
+const PHONE_RE = /(?:\+?1[\s.-]?)?(?:\(\d{3}\)\s?|\b\d{3}[\s.-])\d{3}[\s.-]\d{4}\b/g;
+
+/**
+ * redact() for free text written ABOUT A MERCHANT (reply summaries, close notes,
+ * the AI business summary, file names). No tool selects a merchant's phone or
+ * email column, but a person can type either into a note; this masks them there
+ * too. Not used on funder text: a funder's submission address is the answer to a
+ * real question.
+ */
+export function redactMerchant(v: unknown, max = 600): string | null {
+  if (typeof v !== "string" || !v) return null;
+  return redact(v.replace(EMAIL_RE, "[email withheld]").replace(PHONE_RE, "[phone withheld]"), max);
+}
+
 export function num(v: unknown): number | null {
   if (v === null || v === undefined || v === "") return null;
   const n = Number(v);

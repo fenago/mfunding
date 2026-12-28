@@ -12,7 +12,7 @@ export const WITHHELD = "[withheld]";
 
 // Field names whose VALUE is withheld regardless of its shape.
 const SENSITIVE_KEY_RE =
-  /(^|_)(ssn|ein|fein|tin|itin)($|_)|social_security|tax_id|account_num|acct_num|bank_account|routing|password|passwd|api_?key|secret|access_token|refresh_token|private_key/i;
+  /(^|_)(ssn|ein|fein|tin|itin|dob)($|_)|social_security|tax_id|date_of_birth|birth_?date|account_num|acct_num|bank_account|routing|password|passwd|api_?key|secret|access_token|refresh_token|private_key/i;
 
 const SSN_RE = /\b\d{3}-\d{2}-\d{4}\b/g;
 const EIN_RE = /\b\d{2}-\d{7}\b/g;

@@ -9,7 +9,7 @@
 // NEVER returned: storage paths, file contents, extracted statement text, the
 // classification payload, or content hashes.
 import type { AskTool } from "../types.ts";
-import { businessOf, countBy, dealHref, limitOf, LIST_CAP, ok, redact, resolveDealIds, type Row, str, unreadable, uuid } from "./_lib.ts";
+import { businessOf, countBy, dealHref, limitOf, LIST_CAP, ok, redactMerchant, resolveDealIds, type Row, str, unreadable, uuid } from "./_lib.ts";
 
 export const documentTools: AskTool[] = [
   {
@@ -54,8 +54,8 @@ export const documentTools: AskTool[] = [
       if (total > all.length) return unreadable(`This merchant has ${total} documents, more than the ${all.length} read in one page; counts would be short.`);
       const business = businessOf(d.customer as Row);
       const files = all.slice(0, limit).map((x) => ({
-        filename: redact(x.filename, 160), document_type: x.document_type, status: x.status, uploaded_at: x.created_at,
-        reviewed_at: x.reviewed_at, review_notes: redact(x.review_notes, 200), size_kb: x.file_size ? Math.round(x.file_size / 1024) : null, mime_type: x.mime_type,
+        filename: redactMerchant(x.filename, 160), document_type: x.document_type, status: x.status, uploaded_at: x.created_at,
+        reviewed_at: x.reviewed_at, review_notes: redactMerchant(x.review_notes, 200), size_kb: x.file_size ? Math.round(x.file_size / 1024) : null, mime_type: x.mime_type,
       }));
       return ok(
         {

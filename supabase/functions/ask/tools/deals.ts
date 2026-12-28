@@ -18,7 +18,7 @@
 import type { AskTool } from "../types.ts";
 import {
   businessOf, countBy, type Db, dealHref, dealSource, fetchAll, findStaff, limitOf, LIST_CAP, nameOf, num, ok, range,
-  rangeText, redact, resolveDealIds, type Row, sanitizeLike, staffNames, str, strArr, sum, unreadable,
+  rangeText, redact, redactMerchant, resolveDealIds, type Row, sanitizeLike, staffNames, str, strArr, sum, unreadable,
 } from "./_lib.ts";
 import { latestUnderwriting, QUEUE_CLOSED_STATUSES } from "./productFit.ts";
 
@@ -340,7 +340,7 @@ export const dealTools: AskTool[] = [
           is_renewal: deal.is_renewal, renewal_count: deal.renewal_count, paydown_percentage: num(deal.paydown_percentage),
           amount_requested: num(deal.amount_requested), amount_funded: num(deal.amount_funded),
           use_of_funds: deal.use_of_funds, urgency: deal.urgency,
-          lead_source: deal.lead_source, lead_source_detail: redact(deal.lead_source_detail, 200), market: deal.market,
+          lead_source: deal.lead_source, lead_source_detail: redactMerchant(deal.lead_source_detail, 200), market: deal.market,
           campaign: camp.error ? `unreadable (${camp.error.message})` : camp.data ?? null,
           closer: nameOf(names.names, deal.assigned_closer_id, names.error) ?? "Unassigned",
           application_sent_by: nameOf(names.names, deal.application_sent_by, names.error),
@@ -348,11 +348,11 @@ export const dealTools: AskTool[] = [
           existing_positions: deal.existing_positions, existing_funders: deal.existing_funders,
           products_interested: deal.products_interested,
           callback_at: deal.callback_at, stips_promised_by: deal.stips_promised_by,
-          lost_reason: deal.lost_reason, closed_reason: deal.closed_reason, closed_note: redact(deal.closed_note, 300),
-          merchant_reply_at: deal.merchant_reply_at, merchant_reply_summary: redact(deal.merchant_reply_summary, 300),
+          lost_reason: deal.lost_reason, closed_reason: deal.closed_reason, closed_note: redactMerchant(deal.closed_note, 300),
+          merchant_reply_at: deal.merchant_reply_at, merchant_reply_summary: redactMerchant(deal.merchant_reply_summary, 300),
           funded_terms: deal.payback_amount != null ? { payback_amount: num(deal.payback_amount), remittance_amount: num(deal.remittance_amount), remittance_frequency: deal.remittance_frequency } : null,
           is_duplicate_of_another_deal: !!deal.duplicate_of_deal_id,
-          ai_business_summary: redact(deal.ai_business_summary, 900),
+          ai_business_summary: redactMerchant(deal.ai_business_summary, 900),
           saved_product_fit: deal.recommended_line || deal.product_fit_source ? { recommended_line: deal.recommended_line, source: deal.product_fit_source, saved_at: deal.product_fit_at } : null,
         },
         stage_dates: {
@@ -366,7 +366,7 @@ export const dealTools: AskTool[] = [
           city: c.address_city, state: c.address_state, industry: c.industry, business_type: c.business_type, entity_type: c.entity_type,
           time_in_business_months_stated: c.time_in_business, monthly_revenue_stated: num(c.monthly_revenue), annual_revenue_stated: num(c.annual_revenue),
           credit_score_range_stated: c.credit_score_range, has_bankruptcies: c.has_bankruptcies, has_tax_liens: c.has_tax_liens,
-          do_not_contact: c.do_not_contact, do_not_contact_reason: c.do_not_contact_reason,
+          do_not_contact: c.do_not_contact, do_not_contact_reason: redactMerchant(c.do_not_contact_reason, 200),
         } : null,
         submissions,
         underwriting: uw.error ? null : uw.byDeal.get(id) ?? null,

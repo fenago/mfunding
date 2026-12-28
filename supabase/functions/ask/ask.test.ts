@@ -5,7 +5,9 @@
 // (by breaking the line it guards) before it was accepted as green — a check that
 // has never failed is not a check.
 //
-// Run: deno test --node-modules-dir=auto supabase/functions/ask/ask.test.ts
+// Run: deno test --node-modules-dir=auto --allow-read=supabase/functions/ask supabase/functions/ask/ask.test.ts
+// (--allow-read is for the one test that reads evals.md to check its tool names; without
+//  the flag that test FAILS rather than skips.)
 import { assert, assertEquals, assertRejects, assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import type { SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import { type AnthropicContentBlock, type AnthropicTurnResult, consumeAnthropicStream } from "../_shared/llm.ts";
@@ -607,4 +609,222 @@ Deno.test("model choice: an explicit ask override wins; otherwise the most capab
   let threw = "";
   try { chooseAskModel({ override: { provider: "gemini", model: "gemini-2.0" } }); } catch (e) { threw = String(e); }
   assertStringIncludes(threw, "no other model was substituted");
+});
+
+// ── integration: the REAL tools behind the loop ─────────────────────────────
+// Added when the data side (tools/*), the model side (loop/prompt) and the page
+// were merged. These run the real TOOLS array against a recording fake client.
+
+import { cleanSources } from "./loop.ts";
+import { TOOLS } from "./tools/index.ts";
+import { redactMerchant } from "./tools/_lib.ts";
+import { latestUnderwriting } from "./tools/productFit.ts";
+
+const REAL_TOOL_NAMES = [
+  "pipeline_summary", "list_deals", "get_deal", "list_submissions", "product_fit_for_deals", "setter_performance",
+  "search_funders", "get_funder", "campaign_performance", "lead_source_performance", "commissions_summary",
+  "documents_on_file", "staff_time_summary",
+];
+
+/** A PostgREST-shaped fake: every builder method chains, awaiting it resolves
+ *  `answer(table, selectedColumns)`. Records every table and rpc that was touched. */
+function fakeDb(answer: (table: string, cols: string) => { data?: unknown; error?: { message: string } | null; count?: number | null } = () => ({ data: [] })) {
+  const touched: string[] = [];
+  const rpcs: string[] = [];
+  const builder = (table: string) => {
+    let cols = "";
+    const b: Record<string, unknown> = {};
+    const settle = () => {
+      const a = answer(table, cols);
+      const data = a.data ?? [];
+      return { data, error: a.error ?? null, count: a.count ?? (Array.isArray(data) ? data.length : null) };
+    };
+    const proxy: unknown = new Proxy(b, {
+      get(_t, prop) {
+        if (prop === "then") return (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => Promise.resolve(settle()).then(res, rej);
+        if (prop === "select") return (c: string) => { cols = c; return proxy; };
+        if (prop === "maybeSingle" || prop === "single") return () => { const s = settle(); return Promise.resolve({ ...s, data: Array.isArray(s.data) ? s.data[0] ?? null : s.data }); };
+        if (["insert", "update", "upsert", "delete"].includes(String(prop))) return () => { throw new Error(`WRITE attempted on ${table}: ${String(prop)}`); };
+        return () => proxy;
+      },
+    });
+    return proxy;
+  };
+  const client = {
+    from: (t: string) => { touched.push(t); return builder(t); },
+    rpc: (name: string) => { rpcs.push(name); return Promise.resolve({ data: [], error: null }); },
+  } as unknown as SupabaseClient;
+  return { client, touched, rpcs };
+}
+
+const adminCtx: AskContext = { ...ctx, role: "admin" };
+const realTool = (name: string) => TOOLS.find((t) => t.name === name)!;
+
+Deno.test("the registry is the real 13 tools, each one satisfying the contract the loop relies on", () => {
+  assertEquals(TOOLS.map((t) => t.name).sort(), [...REAL_TOOL_NAMES].sort(), "the stub registry (or a renamed tool) must not ship");
+  for (const t of TOOLS) {
+    assert(/^[a-z][a-z0-9_]{1,63}$/.test(t.name), `${t.name}: not a valid tool name`);
+    assert(t.statusLabel.trim().length > 3, `${t.name}: no statusLabel`);
+    assert(t.description.trim().length > 40, `${t.name}: no description`);
+    assertEquals(t.input_schema.type, "object", `${t.name}: input_schema must be an object schema`);
+    assertEquals(typeof t.run, "function");
+    // Every required input must be declared, or the model is asked for a field it cannot see.
+    const props = Object.keys((t.input_schema.properties ?? {}) as Record<string, unknown>);
+    for (const r of (t.input_schema.required ?? []) as string[]) assert(props.includes(r), `${t.name}: required "${r}" is not a property`);
+  }
+});
+
+Deno.test("every tool name written in the prompt or the eval set is a real tool", async () => {
+  const evals = await Deno.readTextFile(new URL("./evals.md", import.meta.url));
+  const real = new Set(REAL_TOOL_NAMES);
+  // Backticked snake_case words in the eval set that are used AS tool names.
+  const evalNames = [...evals.matchAll(/\*\*Tools:\*\*([^\n]*)/g)].flatMap((m) => [...m[1].matchAll(/`([a-z]+(?:_[a-z]+)+)`/g)].map((x) => x[1]));
+  assert(evalNames.length > 15, "the eval set should name tools");
+  for (const n of evalNames) assert(real.has(n), `evals.md names a lookup that does not exist: ${n}`);
+  // The prompt's lookup list: "- name — what it does".
+  const promptNames = [...ASK_SYSTEM.matchAll(/^- ([a-z]+(?:_[a-z]+)+) — /gm)].map((m) => m[1]);
+  assertEquals([...promptNames].sort(), [...REAL_TOOL_NAMES].sort(), "the prompt must list exactly the real lookups");
+  assertStringIncludes(ASK_SYSTEM, "carries its zone offset");
+});
+
+Deno.test("SUPER-ADMIN GATES read ctx.role, refuse before any read, and cannot be argued past by tool input", async () => {
+  for (const name of ["commissions_summary", "staff_time_summary"]) {
+    const f = fakeDb();
+    // The model can put anything in the input; none of it is a role.
+    const r = await realTool(name).run(f.client, { role: "super_admin", as: "super_admin", from_date: "2026-12-21", to_date: "2026-12-27" }, adminCtx);
+    assertEquals(r.ok, false, `${name} answered an admin`);
+    assert(!r.ok && /super admin/.test(r.reason));
+    assertEquals(f.touched, [], `${name} read ${f.touched.join(", ")} before checking the role`);
+  }
+  // The same calls as the super admin do reach the tables.
+  const f = fakeDb();
+  const ok = await realTool("commissions_summary").run(f.client, {}, ctx);
+  assertEquals(ok.ok, true);
+  assert(f.touched.includes("commissions"));
+
+  // lead sources: the live block is for both roles, the stored cost sheet is not.
+  const a = fakeDb();
+  const asAdmin = await realTool("lead_source_performance").run(a.client, { role: "super_admin" }, adminCtx);
+  assert(asAdmin.ok && (asAdmin.data as Record<string, unknown>).stored_cost_sheet === "restricted to the super admin");
+  assert(!a.touched.includes("lead_sources"), "an admin's question read the cost sheet");
+  const s = fakeDb();
+  await realTool("lead_source_performance").run(s.client, {}, ctx);
+  assert(s.touched.includes("lead_sources"));
+
+  // get_deal: the commission rows on one deal follow the same rule.
+  const dealRow = { id: "11111111-1111-4111-8111-111111111111", deal_number: "MF-2026-0901", customer_id: null, status: "submitted_to_funder" };
+  for (const [c, expectRead] of [[adminCtx, false], [ctx, true]] as const) {
+    const g = fakeDb((table) => (table === "deals" ? { data: [dealRow] } : { data: [] }));
+    const r = await realTool("get_deal").run(g.client, { deal_id: dealRow.id }, c);
+    assert(r.ok, "get_deal should answer");
+    assertEquals(g.touched.includes("commissions"), expectRead);
+    if (!expectRead) assertEquals((r.data as Record<string, unknown>).commissions, "restricted to the super admin");
+  }
+});
+
+Deno.test("no tool reads a secrets table, and no tool writes", async () => {
+  const FORBIDDEN = ["llm_provider_keys", "payout_profiles", "lender_portal_credentials", "vault", "secrets", "decrypted_secrets"];
+  const f = fakeDb(); // any insert/update/upsert/delete on this client throws
+  const inputs: Record<string, Record<string, unknown>> = {
+    setter_performance: { from: "2026-12-21T00:00:00-05:00", to: "2026-12-28T00:00:00-05:00" },
+    staff_time_summary: { from_date: "2026-12-21", to_date: "2026-12-27" },
+    product_fit_for_deals: { scope: "open" },
+    get_deal: { business_name: "Synthetic Bakery" },
+    documents_on_file: { business_name: "Synthetic Bakery" },
+    get_funder: { name: "Synthetic Funder" },
+  };
+  for (const t of TOOLS) {
+    const r = await t.run(f.client, inputs[t.name] ?? {}, ctx);
+    assert(r.ok === true || (r.ok === false && r.unreadable === true), `${t.name} returned neither shape`);
+    if (r.ok) assert(typeof r.basis === "string" && r.basis.length > 10, `${t.name}: success without a basis`);
+  }
+  for (const t of f.touched) assert(!FORBIDDEN.some((x) => t.includes(x)), `a tool read ${t}`);
+});
+
+Deno.test("a date with no zone offset is refused by the tools, not guessed", async () => {
+  const f = fakeDb();
+  for (const bad of ["2026-12-21", "2026-12-21T00:00:00"]) {
+    const r = await realTool("setter_performance").run(f.client, { from: bad, to: "2026-12-28T00:00:00-05:00" }, ctx);
+    assert(!r.ok && /zone offset/.test(r.reason), `"${bad}" was accepted`);
+  }
+  assertEquals(f.touched, []);
+});
+
+Deno.test("setter scorecard: a short read from the application-status check is reported, never treated as 'no phantom sends'", async () => {
+  // Under the service role deal_application_status answers for nobody (it gates on
+  // auth.uid()), so it returns 0 rows for N deals. That must surface as unreadable.
+  const f = fakeDb((table) => {
+    if (table === "platform_settings") return { data: [{ value: { last_status: "ok", last_sync_at: "2026-12-28T14:00:00Z" } }] };
+    if (table === "deals") return { data: [{ id: "d1", application_sent_by: "s1", application_sent_at: "2026-12-22T15:00:00.000Z", assigned_closer_id: "s1", status: "application_sent" }] };
+    return { data: [] };
+  });
+  const r = await realTool("setter_performance").run(f.client, { from: "2026-12-21T00:00:00-05:00", to: "2026-12-28T00:00:00-05:00" }, ctx);
+  assert(r.ok);
+  assertEquals(f.rpcs, ["deal_application_status"]);
+  assertEquals((r.data as Record<string, unknown>).applications_sent_phantom_check, "unreadable");
+  assertStringIncludes(r.basis, "returned 0 of 1 deals");
+});
+
+Deno.test("product fit: a v2 run reports headline, detail, confirm items, fallback path and ceiling; a v1 run reports none as ABSENT, not empty", async () => {
+  const v2 = {
+    engine: "uwFit/v2", computed_at: "2026-12-28T12:00:00.000Z", status: "ok", status_reason: null,
+    basis: { revenue_used: 41000, revenue_statements: 52000, source: "conservative", note: "Left out deposits the underwriter flagged." },
+    rows: [{ id: "term", line: "Term & LOC", funder: "Synthetic Credit Co", verdict: "maybe", needs: "680+ credit", merchant: "not on file", note: "confirm: credit", amount: 60000 }],
+    recommendation: {
+      kind: "line_if", line_id: "term", line: "Term & LOC", funder: "Synthetic Credit Co", amount: 60000,
+      headline: "Best path: Term & LOC with Synthetic Credit Co — confirm credit first", detail: "Revenue and time in business clear their box.",
+      product: "Term loan", confirm: ["Confirm the owner's credit score (680+ needed)"], cautions: ["3 NSFs in the latest month"],
+      alternatives: [{ line_id: "wc", line: "Working Capital", funder: "Synthetic Advance Co", amount: 35000 }],
+      ruled_out: [{ line_id: "micro", line: "Micro", reason: "ask is above the line's maximum", workable: false }],
+      passed: [{ label: "$20K+/mo revenue", detail: "$41,000 ≥ $20,000", cite: "box row 4" }],
+      unverified: [{ label: "680+ credit", detail: "not on file" }],
+      ceiling: { advance: 35000, credit: 60000, ask: 75000 },
+    },
+    to_check: ["Latest statement is a partial month."],
+  };
+  const v1 = { status: "ok", status_reason: null, basis: v2.basis, rows: v2.rows, to_check: [], computed_at: "2026-12-07T12:00:00.000Z",
+    recommendation: { kind: "line", line_id: "wc", line: "Working Capital", funder: "Synthetic Advance Co", amount: 30000, headline: "Working Capital fits", detail: "Clears the box." } };
+  const f = fakeDb((table, cols) => {
+    if (table !== "deal_underwriting") return { data: [] };
+    const light = [{ id: "r2", deal_id: "dA", version: 3, created_at: "x" }, { id: "r1", deal_id: "dB", version: 1, created_at: "x" }];
+    if (!cols.includes("product_fit")) return { data: light };
+    return { data: [{ ...light[0], product_fit: v2, max_affordable_advance: 90000 }, { ...light[1], product_fit: v1 }] };
+  });
+  const out = await latestUnderwriting(f.client, ["dA", "dB", "dC"], true);
+  assertEquals(out.error, undefined);
+  const a = out.byDeal.get("dA")!.product_fit as Record<string, unknown>;
+  const rec = a.recommendation as Record<string, unknown>;
+  assertEquals(a.engine, "uwFit/v2");
+  assertEquals([rec.headline, rec.detail, rec.funder, rec.amount, rec.product], [v2.recommendation.headline, v2.recommendation.detail, "Synthetic Credit Co", 60000, "Term loan"]);
+  assertEquals(rec.confirm_before_submitting, v2.recommendation.confirm);
+  assertEquals(rec.fallback_path_in_order, [{ line: "Working Capital", funder: "Synthetic Advance Co", amount: 35000 }]);
+  assertEquals(rec.ceiling_this_run_supports, { advance: 35000, credit: 60000, merchant_asked_for: 75000 });
+  assertEquals(a.to_check, v2.to_check);
+  assertEquals((rec.requirements_unverified as unknown[]).length, 1);
+  // The metric that v2 no longer treats as THE ceiling is labelled for what it is.
+  assertEquals((out.byDeal.get("dA")!.key_metrics as Record<string, unknown>).revenue_only_advance_ceiling, 90000);
+
+  const b = (out.byDeal.get("dB")!.product_fit as Record<string, unknown>);
+  const recB = b.recommendation as Record<string, unknown>;
+  assertEquals(recB.headline, "Working Capital fits");
+  assertEquals(b.engine, "not recorded on this run");
+  for (const k of ["confirm_before_submitting", "fallback_path_in_order", "ceiling_this_run_supports"]) assert(!(k in recB), `${k} was invented for a v1 run`);
+  // A deal with no run is still returned, and says so.
+  assertEquals(out.byDeal.get("dC")!.underwriting, "no_underwriting_run");
+});
+
+Deno.test("source links are in-app paths only; merchant phone and email typed into a note are masked", () => {
+  assertEquals(
+    cleanSources([
+      { label: "Deal", href: "/admin/deals/1" }, { label: "Out", href: "https://evil.example/x" }, { label: "Http", href: "http://x" },
+      { label: "Proto", href: "//evil.example" }, { label: "Back", href: "/\\evil.example" }, { label: "Js", href: "javascript:alert(1)" },
+      { label: "", href: "/admin/deals" },
+    ]),
+    [{ label: "Deal", href: "/admin/deals/1" }],
+  );
+  const masked = redactMerchant("Owner said call (305) 555-0142 or 305-555-0143, +1 305.555.0144; email owner@syntheticbakery.example. Needs $45,000 by 2026-12-31, 2 positions.")!;
+  for (const leak of ["555-0142", "555-0143", "555.0144", "owner@syntheticbakery.example"]) assert(!masked.includes(leak), `${leak} survived`);
+  for (const keep of ["$45,000", "2026-12-31", "2 positions"]) assertStringIncludes(masked, keep);
+  assertEquals(redactDeep({ owner_dob: "1980-01-02", date_of_birth: "1980-01-02", business: "Synthetic Bakery LLC" }),
+    { owner_dob: "[withheld]", date_of_birth: "[withheld]", business: "Synthetic Bakery LLC" });
 });

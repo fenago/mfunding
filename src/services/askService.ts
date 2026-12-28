@@ -39,7 +39,13 @@ export interface AskToolTraceEntry {
   basis: string | null;
   /** The lookup hit a row cap — the figure is a floor, not a total. */
   truncated: boolean;
-  /** Why it could not be read (only when ok is false). */
+  /**
+   * The lookup was NEVER ATTEMPTED (the per-question lookup or time budget was
+   * used up). ok is false, but this is a different fact from "could not be read":
+   * nothing was tried, so nothing is wrong with the source.
+   */
+  skipped: boolean;
+  /** Why it could not be read, or why it was not run (only when ok is false). */
   reason: string | null;
   ms: number | null;
 }
@@ -76,6 +82,7 @@ export function normalizeToolTrace(value: unknown): AskToolTraceEntry[] {
       ok: !(e.ok === false || e.unreadable === true || (e.ok !== true && !!reason)),
       basis: s(e.basis),
       truncated: e.truncated === true,
+      skipped: e.skipped === true,
       reason,
       ms: typeof e.ms === "number" ? e.ms : null,
     });

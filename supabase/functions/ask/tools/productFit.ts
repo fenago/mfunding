@@ -4,10 +4,15 @@
 //  • "newest run" = highest `version` per deal, exactly as the deal page's
 //    underwriting panel reads it (src/services/aiUnderwritingService.ts,
 //    `.from("deal_underwriting")…order("version", { ascending: false })`).
-//  • product_fit shape (engine uwFit/v1): supabase/migrations/
-//    20261207b_deal_underwriting_product_fit.sql and src/lib/underwritingFit.ts —
-//    rows[] per line, recommendation{kind,line,funder,amount,headline,detail},
-//    to_check[], basis, status/status_reason.
+//  • product_fit shape (engine uwFit/v2, UwFitSnapshot): src/lib/underwritingFit.ts
+//    and its generated copy supabase/functions/_shared/productFit/underwritingFit.ts —
+//    rows[] per line, recommendation{kind,line,product,funder,amount,headline,detail,
+//    confirm[],cautions[],alternatives[],ceiling{advance,credit,ask},passed[],
+//    unverified[],ruled_out[]}, to_check[], basis, status/status_reason.
+//    Everything v2 added on the recommendation is OPTIONAL: a run saved by the v1
+//    engine carries none of it. Each field is passed through only when the run has
+//    it, and `engine` is returned so an older run is told apart from an empty list.
+//    Nothing here recomputes or re-words the fit — it is the saved snapshot.
 //  • "open deal" = status NOT in QUEUE_CLOSED_STATUSES (src/services/dealService.ts).
 //
 // A deal with no run, or a run saved before product_fit existed, is RETURNED with
@@ -37,17 +42,55 @@ export interface FitSummary {
   product_fit?: Row;
 }
 
+const strList = (v: unknown, cap: number, max = 300): string[] | undefined =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && !!x).slice(0, cap).map((x) => redact(x, max) ?? "") : undefined;
+
 function shapeFit(fit: Row, includeRows: boolean): Row {
   const rows: Row[] = Array.isArray(fit.rows) ? fit.rows : [];
   const rec = fit.recommendation && typeof fit.recommendation === "object" ? fit.recommendation as Row : null;
+  let recommendation: Row | null = null;
+  if (rec) {
+    recommendation = {
+      kind: rec.kind ?? null, line: rec.line ?? null, funder: rec.funder ?? null, amount: num(rec.amount),
+      headline: rec.headline ?? null, detail: rec.detail ?? null,
+    };
+    // v2 only — present when the run carries them, absent (not empty) when it does not.
+    if (rec.product != null) recommendation.product = rec.product;
+    const confirm = strList(rec.confirm, 12);
+    if (confirm) recommendation.confirm_before_submitting = confirm;
+    const cautions = strList(rec.cautions, 8);
+    if (cautions) recommendation.cautions = cautions;
+    if (Array.isArray(rec.alternatives)) {
+      recommendation.fallback_path_in_order = (rec.alternatives as Row[]).slice(0, 6)
+        .map((a) => ({ line: a.line ?? null, funder: a.funder ?? null, amount: num(a.amount) }));
+    }
+    if (rec.ceiling && typeof rec.ceiling === "object") {
+      const c = rec.ceiling as Row;
+      recommendation.ceiling_this_run_supports = { advance: num(c.advance), credit: num(c.credit), merchant_asked_for: num(c.ask) };
+    }
+    if (includeRows) {
+      if (Array.isArray(rec.passed)) {
+        recommendation.requirements_passed = (rec.passed as Row[]).slice(0, 20).map((g) => ({ label: g.label ?? null, detail: redact(g.detail, 200) }));
+      }
+      if (Array.isArray(rec.unverified)) {
+        recommendation.requirements_unverified = (rec.unverified as Row[]).slice(0, 20).map((g) => ({ label: g.label ?? null, detail: redact(g.detail, 200) }));
+      }
+      if (Array.isArray(rec.ruled_out)) {
+        recommendation.other_lines = (rec.ruled_out as Row[]).slice(0, 10)
+          .map((g) => ({ line: g.line ?? null, reason: redact(g.reason, 240), workable_but_ranked_behind: g.workable === true }));
+      }
+    }
+  }
+  const basis = fit.basis && typeof fit.basis === "object" ? fit.basis as Row : null;
   const out: Row = {
+    engine: typeof fit.engine === "string" ? fit.engine : "not recorded on this run",
     status: fit.status ?? null,
     status_reason: fit.status_reason ?? null,
-    recommendation: rec
-      ? { kind: rec.kind ?? null, line: rec.line ?? null, funder: rec.funder ?? null, amount: num(rec.amount), headline: rec.headline ?? null, detail: rec.detail ?? null }
-      : null,
+    recommendation,
     to_check: Array.isArray(fit.to_check) ? fit.to_check : [],
-    revenue_basis: fit.basis ?? null,
+    revenue_basis: basis
+      ? { revenue_used: num(basis.revenue_used), revenue_on_statements: num(basis.revenue_statements), source: basis.source ?? null, note: basis.note ?? null }
+      : null,
     lines_checked: rows.length,
     verdict_counts: rows.reduce((a: Record<string, number>, r) => { const k = String(r.verdict ?? "unknown"); a[k] = (a[k] ?? 0) + 1; return a; }, {}),
     lines_that_fit: rows.filter((r) => r.verdict === "fits").map((r) => r.line),
@@ -96,7 +139,10 @@ export async function latestUnderwriting(
         negative_days: num(r.negative_days),
         est_open_positions: num(r.est_open_positions),
         existing_daily_debit: num(r.existing_daily_debit),
-        max_affordable_advance: num(r.max_affordable_advance),
+        // metrics.max_affordable_advance is the REVENUE-ONLY ceiling (holdback × revenue −
+        // existing debits). The amount a line can actually place is capped lower, by the
+        // run's weekly-structured figure: product_fit.recommendation.ceiling_this_run_supports.
+        revenue_only_advance_ceiling: num(r.max_affordable_advance),
         debt_service_pct: num(r.debt_service_pct),
         latest_statement_month: r.latest_statement_month ?? null,
         months_covered: num(r.months_covered),
@@ -147,9 +193,10 @@ export const productFitTools: AskTool[] = [
     name: "product_fit_for_deals",
     statusLabel: "Reading product fit",
     description:
-      "For a SET of deals in one call, what the newest underwriting run says about product fit: the recommended line, funder and amount, open items to confirm, how many of our lines fit / may fit / do not, plus risk and affordability ratings and key statement metrics. " +
+      "For a SET of deals in one call, what the newest underwriting run says about product fit: the recommendation's headline and detail, the line, product, funder and amount, the items to confirm before submitting, cautions, the fallback path if the pick falls through, the ceiling the run supports, the to-check list, how many of our lines fit / may fit / do not, plus risk and affordability ratings and key statement metrics. " +
+      "It reports the saved result; it does not recompute it. A run saved by an older engine may lack confirm / fallback / ceiling — that means not recorded on that run, not 'nothing to confirm'. " +
       "Choose the set with `scope`: 'submitted' = every deal with a funder submission (optionally only submissions sent between from/to); 'open' = every deal still in the working pipeline; 'deals' = the deals you name. " +
-      "Every deal in the set is returned. A deal with no underwriting run, or a run with no product fit, is listed and says so — treat that as UNKNOWN, never as 'nothing fits'. Set include_rows=true for the line-by-line table (larger).",
+      "Every deal in the set is returned. A deal with no underwriting run, or a run with no product fit, is listed and says so — treat that as UNKNOWN, never as 'nothing fits'. Set include_rows=true for the line-by-line table plus the passed / unverified requirements and why each other line was not picked (larger).",
     input_schema: {
       type: "object",
       properties: {
