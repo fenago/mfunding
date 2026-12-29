@@ -1,5 +1,6 @@
-// Consent-aware measurement: Google Analytics 4, PostHog and Sentry, loaded from
-// their CDNs at runtime (no npm dependency, nothing added to the bundle).
+// Consent-aware measurement: Google Analytics 4, PostHog, Microsoft Clarity and
+// Sentry, loaded from their CDNs at runtime (no npm dependency, nothing added to
+// the bundle).
 //
 // A strict no-op until public ids are supplied at build time:
 //   VITE_GA4_ID        G-XXXXXXXXXX                     GA4 measurement id
@@ -8,6 +9,8 @@
 //   VITE_SENTRY_DSN    https://<key>@o<n>.ingest.us.sentry.io/<n>   public DSN
 // All four are PUBLIC values that ship to the browser. Never put a secret here
 // (a PostHog personal key `phx_...`, a Sentry auth token) — those are rejected below.
+// Microsoft Clarity is switched on by CLARITY_PROJECT_ID further down (a public
+// id, set in this file); empty = Clarity is off and nothing of it loads.
 //
 // Rules this file enforces (financial-services site; apply/portal/admin show
 // merchant PII and bank data):
@@ -19,6 +22,13 @@
 //     masked; it only exists after "yes" and is stopped on excluded paths.
 //     Autocapture limited to clicks on links/buttons (never forms or inputs),
 //     no identify() — visitors stay anonymous.
+//   • Clarity (heatmaps + session recordings): same gates as PostHog — only after
+//     "yes", never for staff / GPC / NO_ANALYTICS_PATHS — and then ALLOW-LISTED:
+//     it runs only on the public information pages in CLARITY_ALLOWED_* (default
+//     deny; see the note there about Microsoft's terms), and even there not on an
+//     address carrying a token or a non-campaign query string, because Clarity
+//     sends the address as it is. Leaving an allowed page stops it. It is told
+//     analytics storage is granted and ad storage denied.
 //   • Sentry runs everywhere, including /admin and /portal, without consent:
 //     errors + performance tracing + ON-ERROR replay (all text masked, media
 //     blocked, inputs masked). SESSION-sampled replay is public pages only and
@@ -62,6 +72,29 @@ export const NO_ANALYTICS_PATHS: readonly string[] = [
 export const GA_ADS_SIGNALS = true;
 /** PostHog session replay. Only ever runs after consent "yes", never on NO_ANALYTICS_PATHS. */
 export const POSTHOG_SESSION_REPLAY = true;
+/** Microsoft Clarity project id (public — it is in the page source of any site
+ *  that uses Clarity). Clarity → Settings → Overview → "Project ID", about 10
+ *  lowercase letters and digits. EMPTY STRING = Clarity is off: no script, no
+ *  cookie, no mention in the consent banner or the privacy page. */
+export const CLARITY_PROJECT_ID: string = "100v74y5zk6";
+/** Clarity "ad storage" consent (Microsoft advertising cookies / MUID sync).
+ *  false = denied. The banner only speaks of Google for ads, so this stays off. */
+export const CLARITY_AD_STORAGE = false;
+// ─────────────────────────────────────────────────────────────────────────────
+// CLARITY ALLOW-LIST — default DENY. Read before adding a line.
+// The owner accepted Microsoft's Additional Terms for Clarity (2026-12-29), which
+// WARRANT, with indemnification, that Clarity never processes sensitive data:
+// GLBA nonpublic personal information, credit-report information, taxpayer
+// identity, CCPA sensitive personal information. So Clarity may load ONLY on the
+// public information pages listed here. Every other address — /start, /apply,
+// /application, /optin, the calculators and assessments, /auth, /portal, /admin,
+// bank connection, signing, uploads, the my.mfunding.net host, and ANY ROUTE ADDED
+// LATER — is off until someone adds it here on purpose. Add a page only if nothing
+// a visitor enters or sees on it is about their own finances or identity.
+//   exact    = that address only          prefix = that address and everything under it
+// ─────────────────────────────────────────────────────────────────────────────
+export const CLARITY_ALLOWED_EXACT: readonly string[] = ["/", "/about", "/contact", "/privacy", "/terms"];
+export const CLARITY_ALLOWED_PREFIX: readonly string[] = ["/business-loans", "/real-estate", "/resources"];
 /** Sentry performance tracing: share of page loads / navigations traced. */
 export const SENTRY_TRACES_SAMPLE_RATE = 0.2;
 /** Sentry replay: share of consenting PUBLIC-page visits recorded from the start. */
@@ -120,6 +153,8 @@ declare global {
     dataLayer?: unknown[];
     gtag?: (...args: unknown[]) => void;
     posthog?: PostHogLike;
+    // The pre-load stub queues calls in `q`; the live library sets `v` (its version).
+    clarity?: ((...args: unknown[]) => void) & { q?: unknown[]; v?: string };
     Sentry?: SentryLike;
     sentryOnLoad?: () => void;
     privacyChoices?: () => void;
@@ -146,20 +181,23 @@ const POSTHOG_HOST = (
 ).replace(/\/+$/, "");
 const SENTRY_DSN = readEnv("VITE_SENTRY_DSN", import.meta.env.VITE_SENTRY_DSN, /^https:\/\/[a-f0-9]{32}@[a-z0-9.-]+\/\d+$/i, "a public Sentry DSN like https://<32-hex-key>@o0.ingest.us.sentry.io/0");
 
-/** True when GA4 or PostHog is configured — i.e. there is something to ask consent for. */
-export const ANALYTICS_CONFIGURED = Boolean(GA4_ID || POSTHOG_KEY);
-/** True when any of the three tools is configured. False = this module does nothing at all. */
+const CLARITY_ID = readEnv("CLARITY_PROJECT_ID", CLARITY_PROJECT_ID, /^[a-z0-9]{6,20}$/, "a Clarity project id (about 10 lowercase letters and digits)");
+
+/** True when GA4, PostHog or Clarity is configured — i.e. there is something to ask consent for. */
+export const ANALYTICS_CONFIGURED = Boolean(GA4_ID || POSTHOG_KEY || CLARITY_ID);
+/** True when any of the tools is configured. False = this module does nothing at all. */
 export const MEASURE_CONFIGURED = Boolean(ANALYTICS_CONFIGURED || SENTRY_DSN);
 /** Names for the consent banner copy: everything the visitor's "yes" switches on.
  *  Sentry is listed because "yes" also allows its session-sampled replay. */
 export const CONSENT_TOOL_NAMES: readonly string[] = [
   ...(GA4_ID ? ["Google Analytics"] : []),
   ...(POSTHOG_KEY ? ["PostHog"] : []),
+  ...(CLARITY_ID ? ["Microsoft Clarity"] : []),
   ...(SENTRY_DSN && SENTRY_REPLAY_SESSION_RATE > 0 ? ["Sentry"] : []),
 ];
 /** True when a "yes" can start a screen recording (drives the banner wording). */
 export const CONSENT_COVERS_RECORDING =
-  Boolean(POSTHOG_KEY && POSTHOG_SESSION_REPLAY) || Boolean(SENTRY_DSN && SENTRY_REPLAY_SESSION_RATE > 0);
+  Boolean(POSTHOG_KEY && POSTHOG_SESSION_REPLAY) || Boolean(CLARITY_ID) || Boolean(SENTRY_DSN && SENTRY_REPLAY_SESSION_RATE > 0);
 
 // ── Storage helpers (private mode / blocked storage must never throw) ─────────
 const CONSENT_KEY = "mf-measure-consent";
@@ -173,7 +211,7 @@ function lsSet(key: string, value: string): void {
 }
 
 // ── State ────────────────────────────────────────────────────────────────────
-let started = false;          // GA4 / PostHog scripts injected
+let started = false;          // GA4 / PostHog scripts injected (Clarity: see syncClarity)
 let paused = false;           // loaded, but currently not allowed to send
 let sentryStarted = false;
 let lastPage = "";            // last path+search a page view was sent for
@@ -324,6 +362,83 @@ function injectScript(src: string): void {
   document.head.appendChild(s);
 }
 
+// ── Microsoft Clarity ────────────────────────────────────────────────────────
+//
+// How it is driven (checked against Microsoft's docs and the open-source client,
+// github.com/microsoft/clarity, 2026-12-29):
+//   • The tag at https://www.clarity.ms/tag/<id> expects window.clarity to be a
+//     queueing stub, loads the library from scripts.clarity.ms and starts it.
+//     Calls queued before it arrives run right after its own "start".
+//   • clarity("consentv2", {...}) is Microsoft's current consent call; it is sent
+//     only after the visitor's "yes" (nothing of Clarity exists before that).
+//   • clarity("stop") ends recording and leaves a queueing stub behind;
+//     clarity("start") begins again with the same project. They are sent once per
+//     change — a second "stop" would sit in the stub's queue and undo the next start.
+//   • After a long idle spell Clarity suspends itself and restarts on the next
+//     mouse move. That restart is its own, not ours, so while Clarity is meant to
+//     be off a 2-second watch stops it again if it comes back (`v` marks it live).
+//   • What is typed into a field is masked by Clarity in every masking mode and
+//     never leaves the browser. Page text follows the project's masking mode
+//     (Clarity → Settings → Masking; "Balanced" by default, "Strict" masks all text).
+let clarityInjected = false;
+let clarityRunning = false;
+let clarityWatch: number | undefined;
+
+/** Is Clarity allowed at this address? Allow-list first (default deny). Then, as
+ *  Clarity reports the address bar as it is, only where there is nothing to scrub: no token-like path segment, no query string beyond campaign tags, and
+ *  no "#key=value" fragment (Supabase puts sign-in tokens there). */
+export function clarityUrlOk(u: { pathname: string; search: string; hash: string }): boolean {
+  if (IS_PORTAL_HOST) return false;
+  const path = u.pathname.length > 1 ? u.pathname.replace(/\/+$/, "") : u.pathname;
+  const listed = CLARITY_ALLOWED_EXACT.includes(path) || CLARITY_ALLOWED_PREFIX.some((p) => path === p || path.startsWith(p + "/"));
+  if (!listed) return false;
+  if (u.hash.includes("=")) return false;
+  // The same two tests cleanUrl() applies: what it would rewrite, Clarity may not see.
+  if (u.pathname.split("/").some((seg) => seg.length > 24 && !/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(seg))) return false;
+  let clean = true;
+  new URLSearchParams(u.search).forEach((_, k) => { if (!KEEP_PARAMS.test(k)) clean = false; });
+  return clean;
+}
+
+function clarityConsent(): void {
+  window.clarity?.("consentv2", { ad_Storage: CLARITY_AD_STORAGE ? "granted" : "denied", analytics_Storage: "granted" });
+}
+
+/** Bring Clarity in line with `want`. Idempotent; sends "start" / "stop" only on a change. */
+function syncClarity(want: boolean): void {
+  if (!CLARITY_ID) return;
+  if (!clarityInjected) {
+    // First start only ever happens inside the consented, lazy start of GA4 / PostHog.
+    if (!want || !started) return;
+    clarityInjected = true;
+    clarityRunning = true;
+    const stub: NonNullable<Window["clarity"]> = function () {
+      // The tag reads the queue as argument lists.
+      // eslint-disable-next-line prefer-rest-params
+      (stub.q = stub.q || []).push(arguments);
+    };
+    window.clarity = window.clarity || stub;
+    clarityConsent();
+    const s = document.createElement("script");
+    s.async = true;
+    s.src = `https://www.clarity.ms/tag/${CLARITY_ID}`;
+    document.head.appendChild(s);
+    return;
+  }
+  if (want === clarityRunning) return;
+  clarityRunning = want;
+  window.clearInterval(clarityWatch);
+  if (want) {
+    window.clarity?.("start");
+    clarityConsent(); // same answer again: a restarted instance must not fall back to cookieless
+  } else {
+    window.clarity?.("stop");
+    clarityWatch = window.setInterval(() => {
+      if (!clarityRunning && window.clarity?.v) window.clarity("stop");
+    }, 2000);
+  }
+}
+
 // ── GA4 + PostHog ────────────────────────────────────────────────────────────
 function setGaDisabled(disabled: boolean): void {
   if (GA4_ID) (window as unknown as Record<string, unknown>)[`ga-disable-${GA4_ID}`] = disabled;
@@ -400,6 +515,8 @@ function startAnalytics(): void {
     injectScript(POSTHOG_HOST.replace(".i.posthog.com", "-assets.i.posthog.com") + "/static/array.js");
   }
 
+  syncClarity(clarityUrlOk(window.location));
+
   const pending = queue;
   queue = [];
   pending.forEach(([name, props]) => send(name, props));
@@ -437,9 +554,10 @@ function setPaused(next: boolean): void {
 
 /** Bring GA4 / PostHog pause state and the Sentry replay mode in line with `pathname`.
  *  Synchronous, idempotent. Returns whether GA4 + PostHog may send from that path. */
-function applyState(pathname: string): boolean {
+function applyState(pathname: string, url: { pathname: string; search: string; hash: string } = window.location): boolean {
   const ok = analyticsAllowed(pathname);
   if (started) setPaused(!ok);
+  syncClarity(ok && !paused && clarityUrlOk(url));
   syncSentryReplay(pathname);
   return ok;
 }
@@ -454,7 +572,7 @@ function beforeNavigate(target: unknown): void {
   try {
     const next = new URL(String(target ?? ""), window.location.href);
     if (next.origin !== window.location.origin) return;
-    const ok = applyState(next.pathname);
+    const ok = applyState(next.pathname, next);
     if (ok && started && GA4_ID) window.gtag?.("set", { page_location: cleanUrl(next.href) });
   } catch { /* never let measurement break navigation */ }
 }
@@ -679,12 +797,13 @@ export function setConsent(yes: boolean): void {
     queue = [];
     setPaused(true);
     setGaDisabled(true);
-    // Remove anything GA4 / PostHog already stored in this browser.
+    syncClarity(false);
+    // Remove anything GA4 / PostHog / Clarity already stored in this browser.
     try {
       const bare = window.location.hostname.replace(/^www\./, "");
       document.cookie.split(";").forEach((c) => {
         const name = c.split("=")[0].trim();
-        if (!/^(_ga|ph_)/.test(name)) return;
+        if (!/^(_ga|ph_|_clck|_clsk)/.test(name)) return;
         ["", `; domain=.${bare}`, `; domain=${window.location.hostname}`].forEach((dom) => {
           document.cookie = `${name}=; path=/; max-age=0${dom}`;
         });
@@ -718,7 +837,7 @@ export function markStaff(): void {
 }
 
 /**
- * Count something that happened. Sent to GA4 and PostHog only when the visitor
+ * Count something that happened. Sent to GA4 and PostHog (not Clarity) only when the visitor
  * has said yes and the current page is measurable; otherwise dropped.
  * NEVER pass names, emails, phone numbers, SSNs or free text — use fixed labels
  * (e.g. { form: "apply" }). Strings are masked and cut to 80 chars regardless.

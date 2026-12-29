@@ -3,7 +3,7 @@
 // OSLegalShell; the text below is unchanged from the prior version.
 import SEO from '../components/seo/SEO';
 import { OSLegalShell, LegalSection, LegalP, LegalList } from '../components/landing/os/content/OSLegalShell';
-import { openPrivacyChoices } from '../lib/measure';
+import { CLARITY_PROJECT_ID, openPrivacyChoices } from '../lib/measure';
 
 export default function PrivacyPolicyPage() {
   return (
@@ -121,6 +121,15 @@ export default function PrivacyPolicyPage() {
               <strong>PostHog</strong> — how the site is used, including a replay of the screen for some
               visits. Anything you type into a form is hidden and is never recorded.
             </li>
+            {/* Listed only while Clarity is switched on (CLARITY_PROJECT_ID in src/lib/measure.ts). */}
+            {CLARITY_PROJECT_ID && (
+              <li>
+                <strong>Microsoft Clarity</strong> — on our public information pages only (never on
+                application, sign-in or account pages): how those pages are used, including click and scroll
+                heatmaps and a replay of the screen for some visits. Anything you type into a form is hidden
+                and is never recorded.
+              </li>
+            )}
           </LegalList>
           <LegalP>
             Two services run without that question because the site needs them to work properly:{" "}

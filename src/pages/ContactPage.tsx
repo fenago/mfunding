@@ -128,7 +128,7 @@ export default function ContactPage() {
                 <a href="/" className="ct-backlink">← Back to home</a>
               </div>
             ) : (
-              <form onSubmit={handleSubmit} className="ct-formcard">
+              <form onSubmit={handleSubmit} className="ct-formcard" data-clarity-mask="true">
                 <h3 className="ct-form-title">SEND US A MESSAGE</h3>
                 <div className="ct-row2">
                   <label className="ct-field">

@@ -1,13 +1,14 @@
 // site-performance — one read-only window onto every site tool, for the
 // /admin/site-performance page (GA4, Search Console, PostHog, Sentry,
-// PageSpeed/Lighthouse, UptimeRobot, Tawk.to presence, live site checks).
+// PageSpeed/Lighthouse, UptimeRobot, Tawk.to presence, live site checks, Bing
+// Webmaster Tools, Microsoft Clarity).
 //
 // POST { tool, ...params, force? }
-//   tool    "ga4" | "gsc" | "posthog" | "sentry" | "lighthouse" | "uptime" | "checks" | "tawk"
-//   days    7 | 28                      (ga4, gsc, posthog; default 28)
+//   tool    "ga4" | "gsc" | "bing" | "posthog" | "clarity" | "sentry" | "lighthouse" | "uptime" | "checks" | "tawk"
+//   days    7 | 28                      (ga4, gsc, bing, posthog; default 28)
 //   page    "home" | "apply"            (lighthouse; default home)
 //   strategy "mobile" | "desktop"       (lighthouse; default mobile)
-//   force   true = skip the cache
+//   force   true = skip the cache (IGNORED for clarity — see below)
 //
 // → 200 ToolResult (see tools.ts): { tool, status, fetched_at, cached, data? , missing?, error? }
 //   status is ONE of not_connected | error | ok_empty | ok. A provider refusing us
@@ -27,10 +28,30 @@
 // CACHE: good answers are kept in this isolate's memory for a few minutes
 // (tools.ts CACHE_TTL_MS) so switching tabs does not re-hit the providers.
 // Failures and not-connected answers are never cached. A cold start empties it.
+//
+// CLARITY IS THE EXCEPTION, and the one place this function writes: Microsoft
+// allows 10 Data Export calls per project per DAY, and a memory cache that a cold
+// start empties cannot protect that. Its reading and the time of every call are
+// kept in public.site_performance_cache (migration 20261229i). A good reading is
+// reused for CACHE_TTL_MS.clarity; `force` cannot shorten that; this function
+// stops itself at CLARITY_DAILY_BUDGET calls in any 24 hours; and if that table
+// cannot be read, Clarity is NOT asked — an unknown count is not a count of zero.
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { CACHE_TTL_MS, cacheKey, runTool, type Secrets, TOOL_NAMES, type ToolName, type ToolResult } from "./tools.ts";
+import {
+  CACHE_TTL_MS,
+  cacheKey,
+  CLARITY_PROVIDER_DAILY_LIMIT,
+  type ClarityData,
+  type ClarityQuota,
+  type ProviderError,
+  runTool,
+  type Secrets,
+  TOOL_NAMES,
+  type ToolName,
+  type ToolResult,
+} from "./tools.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -52,6 +73,10 @@ const SECRET_NAMES = [
   "SENTRY_PROJECT",
   "PAGESPEED_API_KEY",
   "UPTIMEROBOT_API_KEY",
+  "BING_WEBMASTER_API_KEY",
+  "BING_SITE_URL",
+  "CLARITY_API_TOKEN",
+  "CLARITY_PROJECT_ID",
 ];
 
 function json(body: unknown, status = 200) {
@@ -114,6 +139,146 @@ async function loadSecrets(db: SupabaseClient): Promise<Secrets> {
 
 const cache = new Map<string, { until: number; result: ToolResult }>();
 
+// ── Clarity: a call budget that survives cold starts ──────────────────────────
+
+/** Of Microsoft's 10 a day. The other two are left for the owner's own use of the token. */
+const CLARITY_DAILY_BUDGET = 8;
+/** After a refusal, the same refusal is shown for this long instead of asking again. */
+const CLARITY_ERROR_HOLD_MS = 10 * 60_000;
+const CLARITY_CACHE = "MFunding database (site_performance_cache)";
+const DAY_MS = 24 * 60 * 60_000;
+
+interface ClarityCacheRow {
+  token_fp: string | null;
+  result: ToolResult<ClarityData> | null;
+  fetched_at: string | null;
+  attempts: string[] | null;
+  last_error: ProviderError | null;
+  last_error_at: string | null;
+}
+
+/** A short one-way fingerprint, so a replaced token starts a clean count without the token being stored. */
+async function fingerprint(secret: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret)));
+  return Array.from(digest.slice(0, 8), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function clarityError(error: ProviderError, at = new Date().toISOString(), cached = false): ToolResult {
+  return { tool: "clarity", status: "error", fetched_at: at, cached, error };
+}
+
+async function clarityGuarded(db: SupabaseClient, secrets: Secrets): Promise<ToolResult> {
+  const token = secrets.get("CLARITY_API_TOKEN");
+  // No token: the reader answers not_connected (or "vault unreadable") without calling anyone.
+  if (!token) return runTool("clarity", secrets, {});
+
+  const read = await db.from("site_performance_cache").select("token_fp, result, fetched_at, attempts, last_error, last_error_at").eq("tool", "clarity").maybeSingle();
+  if (read.error) {
+    return clarityError({
+      provider: CLARITY_CACHE,
+      said_by: "provider",
+      step: "read the saved Clarity reading and call count",
+      http_status: null,
+      message: `${read.error.code ? `${read.error.code}: ` : ""}${read.error.message}`,
+      hint: `Clarity was NOT asked. Microsoft allows ${CLARITY_PROVIDER_DAILY_LIMIT} export calls per project per day, and without this table we cannot tell how many have been used. If the table is missing, migration 20261229i_site_performance_bing_clarity.sql has not been applied.`,
+    });
+  }
+  const fp = await fingerprint(token);
+  const row = read.data as ClarityCacheRow | null;
+  // A reading or a count made with a different token may belong to a different project.
+  const mine = row && row.token_fp === fp ? row : null;
+  const now = Date.now();
+  const attempts = (mine?.attempts ?? []).filter((t) => now - Date.parse(t) < DAY_MS);
+  const good = mine?.result && (mine.result.status === "ok" || mine.result.status === "ok_empty") && mine.result.data && mine.fetched_at ? mine.result : null;
+  const goodAt = good ? Date.parse(mine!.fetched_at!) : 0;
+  const fresh = !!good && now - goodAt < CACHE_TTL_MS.clarity;
+
+  const quota = (calls: string[], stale: boolean, readAt: number): ClarityQuota => {
+    const reuseUntil = readAt + CACHE_TTL_MS.clarity;
+    // When the budget is spent, the next call is possible once the oldest one is 24 hours old.
+    const budgetUntil = calls.length >= CLARITY_DAILY_BUDGET ? Math.min(...calls.map((t) => Date.parse(t))) + DAY_MS : 0;
+    const next = Math.max(reuseUntil, budgetUntil);
+    return {
+      calls_last_24h: calls.length,
+      our_daily_budget: CLARITY_DAILY_BUDGET,
+      provider_daily_limit: CLARITY_PROVIDER_DAILY_LIMIT,
+      reuse_hours: CACHE_TTL_MS.clarity / 3_600_000,
+      next_fresh_at: next > now ? new Date(next).toISOString() : null,
+      stale,
+    };
+  };
+  const serve = (r: ToolResult<ClarityData>, calls: string[], stale: boolean, cached: boolean, readAt: number): ToolResult =>
+    ({ ...r, cached, data: { ...(r.data as ClarityData), quota: quota(calls, stale, readAt) } });
+
+  if (fresh) return serve(good!, attempts, false, true, goodAt);
+
+  // A refusal a few minutes old: show it again rather than spend another call on the same answer.
+  if (mine?.last_error && mine.last_error_at && now - Date.parse(mine.last_error_at) < CLARITY_ERROR_HOLD_MS) {
+    const again = new Date(Date.parse(mine.last_error_at) + CLARITY_ERROR_HOLD_MS).toISOString();
+    return clarityError(
+      { ...mine.last_error, hint: `This is the answer from ${mine.last_error_at}, shown again. To protect the ${CLARITY_PROVIDER_DAILY_LIMIT}-a-day limit, Clarity is not asked again until ${again}. ${mine.last_error.hint ?? ""}`.trim() },
+      mine.last_error_at,
+      true,
+    );
+  }
+
+  if (attempts.length >= CLARITY_DAILY_BUDGET) {
+    if (good) return serve(good, attempts, true, true, goodAt);
+    const next = new Date(Math.min(...attempts.map((t) => Date.parse(t))) + DAY_MS).toISOString();
+    return clarityError({
+      provider: "MFunding site-performance function",
+      said_by: "us",
+      step: "check the Clarity call budget",
+      http_status: null,
+      message: `Clarity was not asked. This page has called it ${attempts.length} times in the last 24 hours and stops at ${CLARITY_DAILY_BUDGET}, because Microsoft allows ${CLARITY_PROVIDER_DAILY_LIMIT} per project per day. It can ask again after ${next}.`,
+    });
+  }
+
+  // Count the call BEFORE making it, so a crash or a timeout still counts.
+  const calls = [...attempts, new Date(now).toISOString()];
+  const claim = await db.from("site_performance_cache").upsert(
+    {
+      tool: "clarity",
+      token_fp: fp,
+      attempts: calls,
+      result: mine?.result ?? null,
+      fetched_at: mine?.fetched_at ?? null,
+      last_error: mine?.last_error ?? null,
+      last_error_at: mine?.last_error_at ?? null,
+      updated_at: new Date(now).toISOString(),
+    },
+    { onConflict: "tool" },
+  );
+  if (claim.error) {
+    return clarityError({
+      provider: CLARITY_CACHE,
+      said_by: "provider",
+      step: "record the Clarity call before making it",
+      http_status: null,
+      message: `${claim.error.code ? `${claim.error.code}: ` : ""}${claim.error.message}`,
+      hint: "Clarity was NOT asked, because the call could not be counted first.",
+    });
+  }
+
+  let result: ToolResult;
+  try {
+    result = await runTool("clarity", secrets, {});
+  } catch (e) {
+    result = clarityError({ provider: "site-performance function", said_by: "us", step: "run clarity", http_status: null, message: e instanceof Error ? e.message : String(e) });
+  }
+  const isGood = (result.status === "ok" || result.status === "ok_empty") && !!result.data;
+  // If this save fails the call is still counted (above); the reading is just not reused.
+  await db
+    .from("site_performance_cache")
+    .update(
+      isGood
+        ? { result, fetched_at: result.fetched_at, last_error: null, last_error_at: null, updated_at: new Date().toISOString() }
+        : { last_error: result.error ?? null, last_error_at: result.error ? new Date().toISOString() : null, updated_at: new Date().toISOString() },
+    )
+    .eq("tool", "clarity");
+  return isGood ? serve(result as ToolResult<ClarityData>, calls, false, false, Date.parse(result.fetched_at)) : result;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -140,6 +305,14 @@ Deno.serve(async (req) => {
   }
   const tool = String(body.tool ?? "") as ToolName;
   if (!TOOL_NAMES.includes(tool)) return json({ error: `Unknown tool. Expected one of: ${TOOL_NAMES.join(", ")}` }, 400);
+
+  if (tool === "clarity") {
+    try {
+      return json(await clarityGuarded(db, await loadSecrets(db)));
+    } catch (e) {
+      return json(clarityError({ provider: "site-performance function", said_by: "us", step: "run clarity", http_status: null, message: e instanceof Error ? e.message : String(e) }));
+    }
+  }
 
   const key = cacheKey(tool, body);
   if (body.force !== true) {

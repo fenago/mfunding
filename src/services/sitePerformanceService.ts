@@ -10,7 +10,7 @@
 
 import supabase from "../supabase";
 
-export type ToolName = "ga4" | "gsc" | "posthog" | "sentry" | "lighthouse" | "uptime" | "checks" | "tawk";
+export type ToolName = "ga4" | "gsc" | "bing" | "posthog" | "clarity" | "sentry" | "lighthouse" | "uptime" | "checks" | "tawk";
 export type ToolStatus = "ok" | "ok_empty" | "not_connected" | "error";
 
 export interface ProviderError {
@@ -78,6 +78,83 @@ export interface GscData {
   queries: Part<GscRow[]>;
   pages: Part<GscRow[]>;
   sitemaps: Part<GscSitemap[]>;
+}
+
+export interface BingRow {
+  key: string;
+  clicks: number;
+  impressions: number;
+  /** Impression-weighted mean of Bing's AvgImpressionPosition; null = no impressions. */
+  position: number | null;
+}
+export interface BingRowSet {
+  rows: BingRow[];
+  /** Rows Bing returned in all (every date). */
+  returned: number;
+  rows_from: string | null;
+  rows_to: string | null;
+  newest_row: string | null;
+}
+export interface BingCrawlDay {
+  date: string;
+  crawled_pages: number;
+  crawl_errors: number;
+  in_index: number;
+  in_links: number;
+  code_2xx: number;
+  code_301: number;
+  code_302: number;
+  code_4xx: number;
+  code_5xx: number;
+  blocked_by_robots: number;
+  other_codes: number;
+  contains_malware: number;
+}
+export interface BingFeed {
+  url: string;
+  type: string;
+  status: string;
+  submitted: string | null;
+  last_crawled: string | null;
+  url_count: number | null;
+}
+export interface BingData {
+  site: string;
+  days: 7 | 28;
+  range: { start: string; end: string };
+  /** Newest day Bing has reported; null = it has reported none. */
+  newest_day: string | null;
+  totals: { clicks: number; impressions: number; ctr: number | null };
+  daily: { date: string; clicks: number; impressions: number }[];
+  queries: Part<BingRowSet>;
+  pages: Part<BingRowSet>;
+  crawl: Part<BingCrawlDay[]>;
+  feeds: Part<BingFeed[]>;
+  dashboard_url: string;
+}
+
+export type ClarityCell = string | number | boolean | null;
+export interface ClarityMetric {
+  /** Clarity's own metricName. */
+  name: string;
+  /** Clarity's own rows and field names. */
+  rows: Record<string, ClarityCell>[];
+  truncated: boolean;
+}
+export interface ClarityQuota {
+  calls_last_24h: number;
+  our_daily_budget: number;
+  provider_daily_limit: number;
+  reuse_hours: number;
+  next_fresh_at: string | null;
+  stale: boolean;
+}
+export interface ClarityData {
+  days: number;
+  traffic: null | { sessions: number | null; bot_sessions: number | null; users: number | null; pages_per_session: number | null };
+  metrics: ClarityMetric[];
+  dashboard_url: string;
+  quota: ClarityQuota | null;
 }
 
 export interface PosthogData {
@@ -172,7 +249,9 @@ export interface TawkData {
 export interface ToolDataMap {
   ga4: Ga4Data;
   gsc: GscData;
+  bing: BingData;
   posthog: PosthogData;
+  clarity: ClarityData;
   sentry: SentryData;
   lighthouse: LighthouseData;
   uptime: UptimeData;

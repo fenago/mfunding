@@ -26,8 +26,8 @@
 
 export const SITE = "https://mfunding.net";
 
-export type ToolName = "ga4" | "gsc" | "posthog" | "sentry" | "lighthouse" | "uptime" | "checks" | "tawk";
-export const TOOL_NAMES: ToolName[] = ["ga4", "gsc", "posthog", "sentry", "lighthouse", "uptime", "checks", "tawk"];
+export type ToolName = "ga4" | "gsc" | "bing" | "posthog" | "clarity" | "sentry" | "lighthouse" | "uptime" | "checks" | "tawk";
+export const TOOL_NAMES: ToolName[] = ["ga4", "gsc", "bing", "posthog", "clarity", "sentry", "lighthouse", "uptime", "checks", "tawk"];
 
 export type ToolStatus = "ok" | "ok_empty" | "not_connected" | "error";
 
@@ -90,6 +90,12 @@ export const SECRET_HELP: Record<string, string> = {
     "Google Cloud console → APIs & Services → Credentials → Create API key (starts AIza), restricted to the PageSpeed Insights API. Optional — without it Google's shared, heavily rate-limited quota is used.",
   UPTIMEROBOT_API_KEY:
     "UptimeRobot → Integrations & API → API → Read-only API key (starts ur). Not the main key, not a monitor key.",
+  BING_WEBMASTER_API_KEY:
+    "Bing Webmaster Tools → Settings (gear, top right) → API access → API Key → Generate API Key (32 letters and digits). One key per Microsoft account; it reads every site that account has verified.",
+  BING_SITE_URL: "The site exactly as Bing Webmaster Tools lists it. Optional — defaults to https://mfunding.net/.",
+  CLARITY_API_TOKEN:
+    "Microsoft Clarity → the project → Settings → Data Export → Generate new API token (project admins only). A long token in three dot-separated parts. Not the short project id.",
+  CLARITY_PROJECT_ID: "Optional — the short project id from the Clarity address bar. Only used to link straight to the dashboard.",
 };
 
 // ── Small helpers ─────────────────────────────────────────────────────────────
@@ -199,6 +205,10 @@ async function call(url: string, o: CallOpts): Promise<any> {
     );
   }
   const text = await res.text();
+  if (!res.ok && !text.trim()) {
+    // Nothing was said, so there is nothing to quote: these are our words.
+    throw new ProviderFailure({ ...ours(o.provider, o.step, `${o.provider} refused with HTTP ${res.status} and an empty body — it gave no reason.`), http_status: res.status });
+  }
   if (!res.ok) {
     throw new ProviderFailure({
       provider: o.provider,
@@ -695,6 +705,362 @@ async function sentry(s: Secrets): Promise<ToolResult<SentryData>> {
   }
 }
 
+// ── Bing Webmaster Tools ──────────────────────────────────────────────────────
+//
+// Microsoft's JSON protocol: GET https://ssl.bing.com/webmaster/api.svc/json/<Method>?siteUrl=…&apikey=…
+// A good answer is { "d": [ … ] }; dates arrive as "/Date(1316156400000-0700)/";
+// a refusal is HTTP 400 with { "ErrorCode": n, "Message": "…" }.
+// (learn.microsoft.com/bingwebmaster/getting-started and the IWebmasterApi method pages.)
+//
+// THE KEY TRAVELS IN THE QUERY STRING. So the URL is never put in a step name,
+// and every failure message is scrubbed twice: by `call()` (known secret values)
+// and by `noBingKey()` below (anything that follows "apikey=").
+
+export interface BingRow {
+  key: string;
+  clicks: number;
+  impressions: number;
+  /** Impression-weighted mean of Bing's AvgImpressionPosition; null = no impressions to weight by. */
+  position: number | null;
+}
+export interface BingRowSet {
+  /** Summed per query / page over the rows Bing dated inside the window. */
+  rows: BingRow[];
+  /** How many rows Bing returned in all (every date). */
+  returned: number;
+  /** Oldest / newest date among the rows that were summed. null = none fell in the window. */
+  rows_from: string | null;
+  rows_to: string | null;
+  /** Newest date among ALL rows Bing returned. null = Bing returned no rows. */
+  newest_row: string | null;
+}
+export interface BingCrawlDay {
+  date: string;
+  crawled_pages: number;
+  crawl_errors: number;
+  in_index: number;
+  in_links: number;
+  code_2xx: number;
+  code_301: number;
+  code_302: number;
+  code_4xx: number;
+  code_5xx: number;
+  blocked_by_robots: number;
+  other_codes: number;
+  contains_malware: number;
+}
+export interface BingFeed {
+  url: string;
+  type: string;
+  status: string;
+  submitted: string | null;
+  last_crawled: string | null;
+  url_count: number | null;
+}
+export interface BingData {
+  site: string;
+  days: 7 | 28;
+  /** The window ends on the newest day Bing has reported (or yesterday, UTC, when it has reported none). */
+  range: { start: string; end: string };
+  newest_day: string | null;
+  totals: { clicks: number; impressions: number; ctr: number | null };
+  daily: { date: string; clicks: number; impressions: number }[];
+  queries: Part<BingRowSet>;
+  pages: Part<BingRowSet>;
+  crawl: Part<BingCrawlDay[]>;
+  feeds: Part<BingFeed[]>;
+  dashboard_url: string;
+}
+
+const BING_API = "https://ssl.bing.com/webmaster/api.svc/json";
+
+const noBingKey = (text: string, key: string): string => text.split(key).join("[redacted]").replace(/apikey=[^&\s"')]+/gi, "apikey=[redacted]");
+
+/** "/Date(1316156400000-0700)/" → the calendar day in the offset Bing sent, plus the instant. */
+function bingDate(x: unknown): { day: string; iso: string; ms: number } {
+  const m = typeof x === "string" ? x.match(/^\/Date\((-?\d+)([+-]\d{4})?\)\/$/) : null;
+  if (!m) throw new Error(`expected a /Date(ms)/ value, got ${JSON.stringify(x)}`);
+  const ms = Number(m[1]);
+  const off = m[2] ? (m[2][0] === "-" ? -1 : 1) * (Number(m[2].slice(1, 3)) * 60 + Number(m[2].slice(3))) : 0;
+  return { day: ymd(new Date(ms + off * 60_000)), iso: new Date(ms).toISOString(), ms };
+}
+
+async function bing(s: Secrets, p: Record<string, unknown>): Promise<ToolResult<BingData>> {
+  const provider = "Bing Webmaster API";
+  const n = need("bing", s, ["BING_WEBMASTER_API_KEY"]);
+  if (!n.ok) return n.result;
+  const key = n.v.BING_WEBMASTER_API_KEY;
+  if (/\s/.test(key) || /^https?:/i.test(key)) {
+    return failed("bing", ours(provider, "read BING_WEBMASTER_API_KEY", "BING_WEBMASTER_API_KEY holds a web address or contains spaces. It should be the API key alone (Bing Webmaster Tools → Settings → API access). Nothing was sent to Bing."));
+  }
+  const site = s.get("BING_SITE_URL") ?? `${SITE}/`;
+  const days = pickDays(p);
+
+  const ask = async (method: string): Promise<Record<string, unknown>[]> => {
+    // deno-lint-ignore no-explicit-any
+    let out: any;
+    try {
+      out = await call(`${BING_API}/${method}?${new URLSearchParams({ siteUrl: site, apikey: key })}`, { provider, step: method, secrets: s, timeoutMs: 30000 });
+    } catch (e) {
+      if (e instanceof ProviderFailure) e.detail.message = noBingKey(e.detail.message, key);
+      throw e;
+    }
+    if (!Array.isArray(out?.d)) throw new ProviderFailure(ours(provider, method, 'Bing answered 200 without a "d" list, so nothing was read.'));
+    return out.d as Record<string, unknown>[];
+  };
+
+  try {
+    // Primary part: the daily clicks / impressions series. If this is refused the tool is in error.
+    const traffic = (await ask("GetRankAndTrafficStats")).map((r) => ({ day: bingDate(r.Date).day, clicks: num(r.Clicks), impressions: num(r.Impressions) }));
+    const newest_day = traffic.length ? traffic.map((r) => r.day).sort().at(-1)! : null;
+    const end = newest_day ?? ymd(new Date(Date.now() - 864e5));
+    const endMs = Date.parse(`${end}T00:00:00Z`);
+    const start = ymd(new Date(endMs - (days - 1) * 864e5));
+    const inWindow = (day: string) => day >= start && day <= end;
+
+    const rowSet = (method: string) =>
+      part(provider, method, async (): Promise<BingRowSet> => {
+        // GetPageStats answers in the same QueryStats shape; the page URL is in "Query".
+        const all = (await ask(method)).map((r) => ({
+          day: bingDate(r.Date).day,
+          key: String(r.Query ?? ""),
+          clicks: num(r.Clicks),
+          impressions: num(r.Impressions),
+          position: num(r.AvgImpressionPosition),
+        }));
+        const used = all.filter((r) => inWindow(r.day));
+        const by = new Map<string, { clicks: number; impressions: number; weighted: number }>();
+        for (const r of used) {
+          const x = by.get(r.key) ?? { clicks: 0, impressions: 0, weighted: 0 };
+          x.clicks += r.clicks;
+          x.impressions += r.impressions;
+          x.weighted += r.position * r.impressions;
+          by.set(r.key, x);
+        }
+        const dates = used.map((r) => r.day).sort();
+        return {
+          rows: [...by.entries()]
+            .map(([k, x]): BingRow => ({ key: k, clicks: x.clicks, impressions: x.impressions, position: x.impressions ? x.weighted / x.impressions : null }))
+            .sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions)
+            .slice(0, 25),
+          returned: all.length,
+          rows_from: dates[0] ?? null,
+          rows_to: dates.at(-1) ?? null,
+          newest_row: all.length ? all.map((r) => r.day).sort().at(-1)! : null,
+        };
+      });
+
+    const [queries, pages, crawl, feeds] = await Promise.all([
+      rowSet("GetQueryStats"),
+      rowSet("GetPageStats"),
+      part(provider, "GetCrawlStats", async () =>
+        (await ask("GetCrawlStats"))
+          .map((r): BingCrawlDay => ({
+            date: bingDate(r.Date).day,
+            crawled_pages: num(r.CrawledPages),
+            crawl_errors: num(r.CrawlErrors),
+            in_index: num(r.InIndex),
+            in_links: num(r.InLinks),
+            code_2xx: num(r.Code2xx),
+            code_301: num(r.Code301),
+            code_302: num(r.Code302),
+            code_4xx: num(r.Code4xx),
+            code_5xx: num(r.Code5xx),
+            blocked_by_robots: num(r.BlockedByRobotsTxt),
+            other_codes: num(r.AllOtherCodes),
+            contains_malware: num(r.ContainsMalware),
+          }))
+          .sort((a, b) => (a.date < b.date ? 1 : -1))
+          // Bing sends up to six months; the newest `days` rows are what the tab shows.
+          .slice(0, days)),
+      part(provider, "GetFeeds", async () => {
+        // .NET's "no date" (year 0001) is not a date — report it as absent.
+        const when = (x: unknown): string | null => {
+          if (x === null || x === undefined) return null;
+          const d = bingDate(x);
+          return d.ms < 0 ? null : d.iso;
+        };
+        return (await ask("GetFeeds")).map((r): BingFeed => ({
+          url: String(r.Url ?? ""),
+          type: String(r.Type ?? ""),
+          status: String(r.Status ?? ""),
+          submitted: when(r.Submitted),
+          last_crawled: when(r.LastCrawled),
+          url_count: typeof r.UrlCount === "number" ? r.UrlCount : null,
+        }));
+      }),
+    ]);
+
+    const byDay = new Map<string, { clicks: number; impressions: number }>();
+    for (const r of traffic) {
+      const x = byDay.get(r.day) ?? { clicks: 0, impressions: 0 };
+      x.clicks += r.clicks;
+      x.impressions += r.impressions;
+      byDay.set(r.day, x);
+    }
+    const daily = Array.from({ length: days }, (_, i) => {
+      const d = ymd(new Date(endMs - (days - 1 - i) * 864e5));
+      return { date: d, clicks: byDay.get(d)?.clicks ?? 0, impressions: byDay.get(d)?.impressions ?? 0 };
+    });
+    const clicks = daily.reduce((a, r) => a + r.clicks, 0);
+    const impressions = daily.reduce((a, r) => a + r.impressions, 0);
+    const data: BingData = {
+      site,
+      days,
+      range: { start, end },
+      newest_day,
+      totals: { clicks, impressions, ctr: impressions ? clicks / impressions : null },
+      daily,
+      queries,
+      pages,
+      crawl,
+      feeds,
+      dashboard_url: `https://www.bing.com/webmasters/home?siteUrl=${encodeURIComponent(site)}`,
+    };
+    return done("bing", traffic.length === 0 ? "ok_empty" : "ok", data);
+  } catch (e) {
+    return failed("bing", toError(provider, "GetRankAndTrafficStats", e));
+  }
+}
+
+// ── Microsoft Clarity (Data Export API) ───────────────────────────────────────
+//
+// GET https://www.clarity.ms/export-data/api/v1/project-live-insights?numOfDays=1|2|3
+// with "Authorization: Bearer <token>". Microsoft's stated limits
+// (learn.microsoft.com/clarity/setup-and-installation/clarity-data-export-api):
+//   • 10 requests per project per DAY          • only the last 1–3 days
+//   • at most 3 dimensions                     • 1,000 rows, no paging
+// So this reader makes exactly ONE call, always for the full 3 days, with no
+// dimension (project-wide figures). index.ts keeps the answer in the database
+// for CACHE_TTL_MS.clarity and counts every call, so neither a cold start nor
+// "Refresh" can spend the day's allowance — see clarityGuarded() there.
+//
+// Microsoft documents the response as a list of { metricName, information: [rows] }
+// and shows one metric ("Traffic") in full. Only Traffic is read into named
+// fields. Every other metric is passed through as Clarity sent it — its own
+// field names, nothing renamed, nothing computed.
+
+export const CLARITY_DAYS = 3;
+export const CLARITY_PROVIDER_DAILY_LIMIT = 10;
+
+export type ClarityCell = string | number | boolean | null;
+export interface ClarityMetric {
+  /** Clarity's own metricName. */
+  name: string;
+  /** Clarity's own rows and field names. */
+  rows: Record<string, ClarityCell>[];
+  /** true = more rows came back than are kept here (first 50). */
+  truncated: boolean;
+}
+export interface ClarityQuota {
+  /** Calls this page made to Clarity in the last 24 hours (with the current token). */
+  calls_last_24h: number;
+  /** This page stops itself here, below Microsoft's limit. */
+  our_daily_budget: number;
+  provider_daily_limit: number;
+  /** A good reading is reused for this long. */
+  reuse_hours: number;
+  /** When a fresh reading may next be taken. null = now. */
+  next_fresh_at: string | null;
+  /** true = the reuse time has passed but the day's budget is spent, so this older reading is shown. */
+  stale: boolean;
+}
+export interface ClarityData {
+  days: number;
+  /** From Clarity's "Traffic" metric. null = Clarity sent no single Traffic row; see `metrics`. */
+  traffic: null | { sessions: number | null; bot_sessions: number | null; users: number | null; pages_per_session: number | null };
+  metrics: ClarityMetric[];
+  dashboard_url: string;
+  /** Filled in by index.ts, which owns the call budget. */
+  quota: ClarityQuota | null;
+}
+
+const CLARITY_ROW_LIMIT = 50;
+
+async function clarity(s: Secrets): Promise<ToolResult<ClarityData>> {
+  const provider = "Microsoft Clarity Data Export API";
+  const n = need("clarity", s, ["CLARITY_API_TOKEN"]);
+  if (!n.ok) return n.result;
+  const token = n.v.CLARITY_API_TOKEN;
+  // Microsoft says the token is a JWT (three dot-separated parts). The short
+  // project id pasted here by mistake would only burn one of the day's 10 calls.
+  if (/\s/.test(token) || !token.includes(".")) {
+    return failed("clarity", ours(provider, "read CLARITY_API_TOKEN", "CLARITY_API_TOKEN is not a Data Export token (those are long, in three dot-separated parts). The short project id is the wrong value. Nothing was sent to Clarity."));
+  }
+  const projectId = s.get("CLARITY_PROJECT_ID");
+  const step = `project-live-insights (last ${CLARITY_DAYS} days)`;
+  try {
+    const out = await call(`https://www.clarity.ms/export-data/api/v1/project-live-insights?numOfDays=${CLARITY_DAYS}`, {
+      provider,
+      step,
+      secrets: s,
+      timeoutMs: 30000,
+      init: { headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" } },
+    });
+    if (!Array.isArray(out)) return failed("clarity", ours(provider, step, "Clarity answered 200 with something that is not a list of metrics, so nothing was read."));
+    const cell = (v: unknown): ClarityCell | undefined =>
+      v === null || typeof v === "number" || typeof v === "boolean" ? v : typeof v === "string" ? hideEmails(v).slice(0, 300) : undefined;
+    const metrics: ClarityMetric[] = [];
+    for (const m of out as { metricName?: unknown; information?: unknown }[]) {
+      if (typeof m?.metricName !== "string") continue;
+      const info = Array.isArray(m.information) ? (m.information as unknown[]) : [];
+      const rows = info.slice(0, CLARITY_ROW_LIMIT).map((r) => {
+        const o: Record<string, ClarityCell> = {};
+        if (r && typeof r === "object") {
+          for (const [k, v] of Object.entries(r as Record<string, unknown>)) {
+            const c = cell(v);
+            if (c !== undefined) o[k] = c;
+          }
+        }
+        return o;
+      });
+      metrics.push({ name: m.metricName, rows, truncated: info.length > CLARITY_ROW_LIMIT });
+    }
+    if (out.length > 0 && metrics.length === 0) {
+      return failed("clarity", ours(provider, step, `Clarity answered 200 with ${out.length} items, none of which has a metricName, so nothing was read.`));
+    }
+    // A figure Clarity did not send (or sent as something that is not a number) is null, never 0.
+    const figure = (v: ClarityCell | undefined): number | null => {
+      if (typeof v === "number") return Number.isFinite(v) ? v : null;
+      if (typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v))) return Number(v);
+      return null;
+    };
+    const t = metrics.find((m) => m.name === "Traffic");
+    const row = t && t.rows.length === 1 ? t.rows[0] : null;
+    const traffic = row
+      ? {
+          sessions: figure(row.totalSessionCount),
+          bot_sessions: figure(row.totalBotSessionCount),
+          // "distantUserCount" is Clarity's own spelling.
+          users: figure(row.distantUserCount),
+          pages_per_session: figure(row.PagesPerSessionPercentage),
+        }
+      : null;
+    const data: ClarityData = {
+      days: CLARITY_DAYS,
+      traffic,
+      metrics: traffic ? metrics.filter((m) => m.name !== "Traffic") : metrics,
+      dashboard_url: projectId && /^[a-z0-9]+$/i.test(projectId) ? `https://clarity.microsoft.com/projects/view/${projectId}/dashboard` : "https://clarity.microsoft.com/",
+      quota: null,
+    };
+    const noRows = metrics.every((m) => m.rows.length === 0);
+    return done("clarity", noRows || traffic?.sessions === 0 ? "ok_empty" : "ok", data);
+  } catch (e) {
+    const err = toError(provider, step, e);
+    // Clarity's refusals usually carry no text. Microsoft's documentation gives these meanings.
+    const documented: Record<number, string> = {
+      400: "invalid request parameters",
+      401: "missing, invalid, or expired token",
+      403: "token not authorized for operation",
+      429: `exceeded daily limit (${CLARITY_PROVIDER_DAILY_LIMIT} requests per project per day)`,
+    };
+    if (err.http_status !== null && documented[err.http_status]) {
+      err.hint = `Microsoft's documentation lists HTTP ${err.http_status} from this API as: ${documented[err.http_status]}.`;
+    }
+    return failed("clarity", err);
+  }
+}
+
 // ── Lighthouse / PageSpeed Insights ───────────────────────────────────────────
 
 export const LIGHTHOUSE_PAGES: Record<string, string> = { home: "/", apply: "/apply" };
@@ -1074,8 +1440,12 @@ export function runTool(tool: ToolName, secrets: Secrets, params: Record<string,
       return ga4(secrets, params);
     case "gsc":
       return gsc(secrets, params);
+    case "bing":
+      return bing(secrets, params);
     case "posthog":
       return posthog(secrets, params);
+    case "clarity":
+      return clarity(secrets);
     case "sentry":
       return sentry(secrets);
     case "lighthouse":
@@ -1091,7 +1461,7 @@ export function runTool(tool: ToolName, secrets: Secrets, params: Record<string,
 
 /** The params that change a tool's answer — the cache key. */
 export function cacheKey(tool: ToolName, p: Record<string, unknown>): string {
-  if (tool === "ga4" || tool === "gsc" || tool === "posthog") return `${tool}:${pickDays(p)}`;
+  if (tool === "ga4" || tool === "gsc" || tool === "bing" || tool === "posthog") return `${tool}:${pickDays(p)}`;
   if (tool === "lighthouse") return `${tool}:${String(p.page ?? "home")}:${p.strategy === "desktop" ? "desktop" : "mobile"}`;
   return tool;
 }
@@ -1106,4 +1476,9 @@ export const CACHE_TTL_MS: Record<ToolName, number> = {
   checks: 3 * 60_000,
   tawk: 10 * 60_000,
   lighthouse: 30 * 60_000,
+  // Bing refreshes traffic daily and queries/pages weekly (Microsoft's method pages).
+  bing: 30 * 60_000,
+  // Microsoft allows 10 Clarity export calls per project per DAY. This one is
+  // enforced in the DATABASE by index.ts (survives cold starts; `force` ignored).
+  clarity: 6 * 60 * 60_000,
 };

@@ -11,18 +11,20 @@ import { PresentationChartLineIcon } from "@heroicons/react/24/outline";
 import { fetchTool } from "../../services/sitePerformanceService";
 import type { ToolDataMap, ToolName, ToolParams, ToolResult } from "../../services/sitePerformanceService";
 import { fmtInt, fmtWhen } from "./site-performance/format";
-import { Card, ErrorDetail, ExternalLink, RefreshButton, StatusPill } from "./site-performance/shared";
+import { Card, ErrorDetail, RefreshButton, StatusPill } from "./site-performance/shared";
 import type { RowStatus } from "./site-performance/shared";
-import { ChecksTab, Ga4Tab, GscTab, LighthouseTab, PosthogTab, SentryTab, TawkTab, UptimeTab } from "./site-performance/tabs";
+import { BingTab, ChecksTab, ClarityTab, Ga4Tab, GscTab, LighthouseTab, PosthogTab, SentryTab, TawkTab, UptimeTab } from "./site-performance/tabs";
 import type { Store } from "./site-performance/tabs";
 
-type TabId = "overview" | "ga4" | "gsc" | "posthog" | "sentry" | "lighthouse" | "uptime" | "tawk" | "checks";
+type TabId = "overview" | "ga4" | "gsc" | "bing" | "posthog" | "clarity" | "sentry" | "lighthouse" | "uptime" | "tawk" | "checks";
 
 const TABS: { id: TabId; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "ga4", label: "Google Analytics" },
   { id: "gsc", label: "Search Console" },
+  { id: "bing", label: "Bing" },
   { id: "posthog", label: "PostHog" },
+  { id: "clarity", label: "Clarity" },
   { id: "sentry", label: "Sentry" },
   { id: "lighthouse", label: "Lighthouse / Speed" },
   { id: "uptime", label: "Uptime" },
@@ -32,7 +34,7 @@ const TABS: { id: TabId; label: string }[] = [
 
 // Mirrors cacheKey() in supabase/functions/site-performance/tools.ts.
 function keyOf(tool: ToolName, p: ToolParams = {}): string {
-  if (tool === "ga4" || tool === "gsc" || tool === "posthog") return `${tool}:${p.days === 7 ? 7 : 28}`;
+  if (tool === "ga4" || tool === "gsc" || tool === "bing" || tool === "posthog") return `${tool}:${p.days === 7 ? 7 : 28}`;
   if (tool === "lighthouse") return `${tool}:${p.page ?? "home"}:${p.strategy ?? "mobile"}`;
   return tool;
 }
@@ -73,7 +75,7 @@ function useStore(): Store {
 
 // ── Overview ──────────────────────────────────────────────────────────────────
 
-const OVERVIEW_TOOLS: ToolName[] = ["ga4", "gsc", "posthog", "sentry", "uptime", "tawk", "checks"];
+const OVERVIEW_TOOLS: ToolName[] = ["ga4", "gsc", "bing", "posthog", "clarity", "sentry", "uptime", "tawk", "checks"];
 
 /** The one-line headline for a tool that WAS read. Never called otherwise. */
 function headline<K extends ToolName>(tool: K, r: ToolResult<ToolDataMap[K]>): string {
@@ -89,6 +91,19 @@ function headline<K extends ToolName>(tool: K, r: ToolResult<ToolDataMap[K]>): s
       const sm = x.sitemaps.ok ? `${x.sitemaps.value.length} sitemap${x.sitemaps.value.length === 1 ? "" : "s"} submitted` : "sitemap list could not be read";
       if (r.status === "ok_empty") return `Google has no search rows for the last 28 days yet · ${sm}`;
       return `${fmtInt(x.totals.clicks)} clicks · ${fmtInt(x.totals.impressions)} impressions — last 28 days · ${sm}`;
+    }
+    case "bing": {
+      const x = d as ToolDataMap["bing"];
+      const feeds = x.feeds.ok ? `${x.feeds.value.length} sitemap${x.feeds.value.length === 1 ? "" : "s"} submitted` : "sitemap list could not be read";
+      if (r.status === "ok_empty") return `Bing has reported no traffic days for this site yet · ${feeds}`;
+      return `${fmtInt(x.totals.clicks)} clicks · ${fmtInt(x.totals.impressions)} impressions — ${x.range.start} to ${x.range.end} (Bing's newest 28 days) · ${feeds}`;
+    }
+    case "clarity": {
+      const x = d as ToolDataMap["clarity"];
+      const age = x.quota?.stale ? " · older reading, today's call budget is used up" : "";
+      if (r.status === "ok_empty") return `Clarity reports no sessions in the last ${x.days} days.${age}`;
+      if (!x.traffic || x.traffic.sessions === null) return `Clarity answered with ${x.metrics.length} metrics for the last ${x.days} days; it sent no single session total.${age}`;
+      return `${fmtInt(x.traffic.sessions)} sessions${x.traffic.bot_sessions === null ? "" : ` (${fmtInt(x.traffic.bot_sessions)} flagged as bots)`} — last ${x.days} days, the most Clarity's export gives${age}`;
     }
     case "posthog": {
       const x = d as ToolDataMap["posthog"];
@@ -134,7 +149,9 @@ function headline<K extends ToolName>(tool: K, r: ToolResult<ToolDataMap[K]>): s
 const TOOL_LABEL: Record<ToolName, string> = {
   ga4: "Google Analytics (GA4)",
   gsc: "Search Console",
+  bing: "Bing Webmaster Tools",
   posthog: "PostHog",
+  clarity: "Microsoft Clarity",
   sentry: "Sentry",
   lighthouse: "Lighthouse / Speed",
   uptime: "Uptime (UptimeRobot)",
@@ -144,7 +161,9 @@ const TOOL_LABEL: Record<ToolName, string> = {
 const TOOL_ASKS: Record<ToolName, string> = {
   ga4: "Is the site measured?",
   gsc: "Is the site found?",
+  bing: "Found on Bing, ChatGPT search, Copilot?",
   posthog: "What do visitors do?",
+  clarity: "Where do visitors get stuck?",
   sentry: "Is anything breaking?",
   lighthouse: "Is the site fast?",
   uptime: "Is the site up?",
@@ -223,7 +242,7 @@ function Overview({ store, open }: { store: Store; open: (t: TabId) => void }) {
         }
       >
         <ul className="divide-y divide-gray-100 dark:divide-gray-700">
-          {(["ga4", "gsc", "posthog", "sentry"] as ToolName[]).map((t) => {
+          {(["ga4", "gsc", "bing", "posthog", "clarity", "sentry"] as ToolName[]).map((t) => {
             const r = store.get(t, { days: 28 });
             const busy = store.busy(t, { days: 28 });
             return (
@@ -257,16 +276,10 @@ function Overview({ store, open }: { store: Store; open: (t: TabId) => void }) {
               </OverviewRow>
             );
           })}
-          <OverviewRow name="Bing Webmaster Tools" asks="Found on Bing, ChatGPT search, Copilot?" status="no_integration" action={<ExternalLink href="https://www.bing.com/webmasters">Open Bing</ExternalLink>}>
-            This page has no Bing connection, so it cannot say anything about Bing — including whether an account exists.
-          </OverviewRow>
-          <OverviewRow name="Microsoft Clarity" asks="Heatmaps and rage clicks" status="no_integration" action={<ExternalLink href="https://clarity.microsoft.com">Open Clarity</ExternalLink>}>
-            This page has no Clarity connection, so it cannot say anything about Clarity — including whether an account exists.
-          </OverviewRow>
         </ul>
       </Card>
       <p className="text-xs text-gray-400">
-        "Connected" means the tool answered just now. "Connected · no data" means it answered and has nothing for the window. "Not connected" means a key is not set, so it was never asked. "Could not be read" means it was asked and refused or did not answer — the reason is shown, and no number is.
+        "Connected" means the tool answered just now. "Connected · no data" means it answered and has nothing for the window. "Not connected" means a key is not set, so it was never asked. "Could not be read" means it was asked and refused or did not answer — the reason is shown, and no number is. Microsoft Clarity allows 10 export requests a day, so its reading is reused for 6 hours and "Refresh all" does not ask it again inside that time.
       </p>
     </div>
   );
@@ -305,7 +318,9 @@ export default function SitePerformancePage() {
       {tab === "overview" && <Overview store={store} open={setTab} />}
       {tab === "ga4" && <Ga4Tab store={store} days={days} setDays={setDays} />}
       {tab === "gsc" && <GscTab store={store} days={days} setDays={setDays} />}
+      {tab === "bing" && <BingTab store={store} days={days} setDays={setDays} />}
       {tab === "posthog" && <PosthogTab store={store} days={days} setDays={setDays} />}
+      {tab === "clarity" && <ClarityTab store={store} />}
       {tab === "sentry" && <SentryTab store={store} />}
       {tab === "lighthouse" && <LighthouseTab store={store} />}
       {tab === "uptime" && <UptimeTab store={store} />}

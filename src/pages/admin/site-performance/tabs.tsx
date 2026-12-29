@@ -5,7 +5,9 @@
 import { useEffect } from "react";
 import { CheckCircleIcon, ExclamationTriangleIcon, QuestionMarkCircleIcon, XCircleIcon } from "@heroicons/react/24/outline";
 import type {
+  BingRowSet,
   CheckStatus,
+  ClarityCell,
   FieldMetric,
   LighthousePage,
   LighthouseStrategy,
@@ -209,6 +211,129 @@ export function GscTab({ store, days, setDays }: { store: Store; days: 7 | 28; s
   );
 }
 
+// ── Bing Webmaster Tools ──────────────────────────────────────────────────────
+
+function BingRows({ set, head, what }: { set: BingRowSet; head: string; what: string }) {
+  const note =
+    set.returned === 0
+      ? null
+      : set.rows_from === null
+        ? `Bing returned ${fmtInt(set.returned)} rows, none dated inside this window (its newest is ${set.newest_row}).`
+        : `Sum of the rows Bing dated ${set.rows_from} to ${set.rows_to}. Microsoft says this report is updated weekly, so it can trail the daily totals above.`;
+  return (
+    <>
+      <DataTable
+        rows={set.rows}
+        rowKey={(r) => r.key}
+        empty={set.returned === 0 ? `Bing returned no ${what} for this site.` : `No ${what} inside this window.`}
+        columns={[
+          { head, cell: (r) => <span className="break-all">{r.key || "(blank)"}</span> },
+          { head: "Clicks", right: true, cell: (r) => fmtInt(r.clicks) },
+          { head: "Impressions", right: true, cell: (r) => fmtInt(r.impressions) },
+          { head: "Avg position", right: true, cell: (r) => (r.position === null ? "—" : r.position.toFixed(1)) },
+        ]}
+      />
+      {note && <p className="px-4 pb-3 text-xs text-gray-400">{note}</p>}
+    </>
+  );
+}
+
+export function BingTab({ store, days, setDays }: { store: Store; days: 7 | 28; setDays: (d: 7 | 28) => void }) {
+  const { result, busy, reload } = useTool(store, "bing", { days });
+  return (
+    <div className="space-y-5">
+      <TabHead result={result} busy={busy} reload={reload}>
+        <DaysToggle days={days} onChange={setDays} />
+      </TabHead>
+      <ToolGate
+        name="Bing Webmaster Tools"
+        result={result}
+        loading={busy}
+        onRetry={reload}
+        emptyNote={<>Bing Webmaster Tools is connected and answered, and it has no traffic days for this site. A newly added site shows nothing at first — that is Bing not having a report yet, not proof that nobody searched.</>}
+      >
+        {(d) => (
+          <>
+            <p className="text-xs text-gray-400">
+              {d.site} · {d.range.start} to {d.range.end}
+              {d.newest_day ? ` — the ${d.days} days ending on the newest day Bing has reported` : " — Bing has reported no day yet"} · <ExternalLink href={d.dashboard_url}>Open Bing Webmaster Tools</ExternalLink>
+            </p>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <Stat label="Clicks" value={fmtInt(d.totals.clicks)} />
+              <Stat label="Impressions" value={fmtInt(d.totals.impressions)} />
+              <Stat label="CTR" value={fmtPct(d.totals.ctr)} sub={d.totals.ctr === null ? "No impressions to divide by" : undefined} />
+            </div>
+            <Card title="Clicks per day">
+              <div className="p-4">
+                <Trend data={d.daily.map((x) => ({ date: x.date, value: x.clicks }))} label="Clicks" />
+              </div>
+              <p className="px-4 pb-3 text-xs text-gray-400">A day Bing sent no row for is drawn as 0. Microsoft says these figures count every Bing surface — web, chat, news, images, videos.</p>
+            </Card>
+            <Card title="Sitemaps and feeds">
+              <PartGate label="The sitemap list" part={d.feeds}>
+                {(rows) => (
+                  <DataTable
+                    rows={rows}
+                    rowKey={(r, i) => `${r.url}-${i}`}
+                    empty="Bing lists no submitted sitemap or feed for this site."
+                    columns={[
+                      { head: "Sitemap", cell: (r) => <span className="break-all">{r.url}</span> },
+                      { head: "Type", cell: (r) => r.type || "—" },
+                      { head: "Status (Bing's word)", cell: (r) => r.status || "—" },
+                      { head: "Submitted", cell: (r) => fmtWhen(r.submitted) },
+                      { head: "Last read by Bing", cell: (r) => fmtWhen(r.last_crawled) },
+                      { head: "URLs", right: true, cell: (r) => (r.url_count === null ? "Not reported" : fmtInt(r.url_count)) },
+                    ]}
+                  />
+                )}
+              </PartGate>
+            </Card>
+            <div className="grid lg:grid-cols-2 gap-5">
+              <Card title="Top queries">
+                <PartGate label="Top queries" part={d.queries}>
+                  {(set) => <BingRows set={set} head="Query" what="queries" />}
+                </PartGate>
+              </Card>
+              <Card title="Top pages">
+                <PartGate label="Top pages" part={d.pages}>
+                  {(set) => <BingRows set={set} head="Page" what="pages" />}
+                </PartGate>
+              </Card>
+            </div>
+            <Card title="Crawl — one row per day, newest first">
+              <PartGate label="Crawl statistics" part={d.crawl}>
+                {(rows) => (
+                  <>
+                    <DataTable
+                      rows={rows}
+                      rowKey={(r) => r.date}
+                      empty="Bing returned no crawl statistics for this site."
+                      columns={[
+                        { head: "Day", cell: (r) => <span className="whitespace-nowrap">{r.date}</span> },
+                        { head: "Crawled pages", right: true, cell: (r) => fmtInt(r.crawled_pages) },
+                        { head: "Crawl errors", right: true, cell: (r) => fmtInt(r.crawl_errors) },
+                        { head: "In index", right: true, cell: (r) => fmtInt(r.in_index) },
+                        { head: "Inbound links", right: true, cell: (r) => fmtInt(r.in_links) },
+                        { head: "2xx", right: true, cell: (r) => fmtInt(r.code_2xx) },
+                        { head: "301", right: true, cell: (r) => fmtInt(r.code_301) },
+                        { head: "302", right: true, cell: (r) => fmtInt(r.code_302) },
+                        { head: "4xx", right: true, cell: (r) => fmtInt(r.code_4xx) },
+                        { head: "5xx", right: true, cell: (r) => fmtInt(r.code_5xx) },
+                        { head: "Blocked by robots.txt", right: true, cell: (r) => fmtInt(r.blocked_by_robots) },
+                      ]}
+                    />
+                    <p className="px-4 pb-3 text-xs text-gray-400">Each row is shown as Bing sent it; nothing is added up across days.</p>
+                  </>
+                )}
+              </PartGate>
+            </Card>
+          </>
+        )}
+      </ToolGate>
+    </div>
+  );
+}
+
 // ── PostHog ───────────────────────────────────────────────────────────────────
 
 export function PosthogTab({ store, days, setDays }: { store: Store; days: 7 | 28; setDays: (d: 7 | 28) => void }) {
@@ -277,6 +402,87 @@ export function PosthogTab({ store, days, setDays }: { store: Store; days: 7 | 2
                   )}
                 </PartGate>
               </Card>
+            </div>
+          </>
+        )}
+      </ToolGate>
+    </div>
+  );
+}
+
+// ── Microsoft Clarity ─────────────────────────────────────────────────────────
+
+// Clarity's own names, spaced out for reading: "DeadClickCount" → "Dead click count".
+const spaced = (k: string) => {
+  const w = k.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/_/g, " ").toLowerCase();
+  return w.charAt(0).toUpperCase() + w.slice(1);
+};
+const clarityCell = (v: ClarityCell | undefined) => {
+  if (v === null || v === undefined) return "—";
+  if (typeof v === "boolean") return v ? "Yes" : "No";
+  const n = typeof v === "number" ? v : v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : null;
+  return n === null ? String(v) : n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+};
+
+export function ClarityTab({ store }: { store: Store }) {
+  const { result, busy, reload } = useTool(store, "clarity");
+  const figure = (n: number | null) => (n === null ? "Not sent" : n.toLocaleString(undefined, { maximumFractionDigits: 2 }));
+  return (
+    <div className="space-y-5">
+      <TabHead result={result} busy={busy} reload={reload}>
+        <p className="text-sm text-gray-500 dark:text-gray-400">
+          Microsoft allows 10 export requests per project per day and only the last 3 days, so one reading is kept for 6 hours. Refresh inside that time shows the same reading — it does not ask Clarity again.
+        </p>
+      </TabHead>
+      <ToolGate
+        name="Microsoft Clarity"
+        result={result}
+        loading={busy}
+        onRetry={reload}
+        emptyNote={<>Clarity is connected and answered, and it reports no sessions for the last 3 days. That is what Clarity has received — it reads the same whether nobody visited, nobody said yes to the consent question, or the Clarity tag is not on the site.</>}
+      >
+        {(d) => (
+          <>
+            <p className="text-xs text-gray-400">
+              Last {d.days} days (72 hours, UTC) — the longest window Clarity's export gives; heatmaps and recordings are only in Clarity itself · <ExternalLink href={d.dashboard_url}>Open Clarity</ExternalLink>
+            </p>
+            {d.quota && (
+              <p className="text-xs text-gray-400">
+                {d.quota.stale && "This is an older reading — the 6 hours have passed, but the day's call budget is used up. "}
+                This page has asked Clarity {d.quota.calls_last_24h} time{d.quota.calls_last_24h === 1 ? "" : "s"} in the last 24 hours and stops itself at {d.quota.our_daily_budget} of Microsoft's {d.quota.provider_daily_limit}.
+                {d.quota.next_fresh_at ? ` A fresh reading can be taken after ${fmtWhen(d.quota.next_fresh_at)}.` : ""}
+              </p>
+            )}
+            {d.traffic ? (
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <Stat label="Sessions" value={figure(d.traffic.sessions)} sub="Clarity: totalSessionCount" />
+                <Stat label="Flagged as bots" value={figure(d.traffic.bot_sessions)} sub="Clarity: totalBotSessionCount" />
+                <Stat label="Distinct users" value={figure(d.traffic.users)} sub="Clarity: distantUserCount" />
+                <Stat label="Pages per session" value={figure(d.traffic.pages_per_session)} sub="Clarity: PagesPerSessionPercentage" />
+              </div>
+            ) : (
+              <EmptyBanner>Clarity did not send a single "Traffic" row, so no session total is shown. Everything it did send is below.</EmptyBanner>
+            )}
+            <p className="text-xs text-gray-400">Below: every other metric exactly as Clarity sent it — its names, its numbers, nothing renamed or worked out by us.</p>
+            <div className="grid lg:grid-cols-2 gap-5">
+              {d.metrics.map((m) => {
+                const keys = [...new Set(m.rows.flatMap((r) => Object.keys(r)))];
+                return (
+                  <Card key={m.name} title={spaced(m.name)}>
+                    <DataTable
+                      rows={m.rows}
+                      rowKey={(_, i) => `${m.name}-${i}`}
+                      empty="Clarity sent this metric with no rows."
+                      columns={keys.map((k) => ({
+                        head: spaced(k),
+                        right: m.rows.every((r) => typeof r[k] !== "string" || Number.isFinite(Number(r[k]))),
+                        cell: (r: Record<string, ClarityCell>) => <span className="break-all">{clarityCell(r[k])}</span>,
+                      }))}
+                    />
+                    {m.truncated && <p className="px-4 pb-3 text-xs text-gray-400">Only the first 50 rows are shown.</p>}
+                  </Card>
+                );
+              })}
             </div>
           </>
         )}

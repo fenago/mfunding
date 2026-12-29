@@ -12,8 +12,10 @@ import {
   GA_ADS_SIGNALS,
 } from "../lib/measure";
 
-// Cookie-consent card for GA4 + PostHog (and Sentry's session-sampled replay).
-// Renders nothing unless GA4 or PostHog is configured AND this visitor still owes
+// Cookie-consent card for GA4 + PostHog + Microsoft Clarity (and Sentry's
+// session-sampled replay). The tools are named from CONSENT_TOOL_NAMES, so
+// Clarity appears in the sentence exactly when CLARITY_PROJECT_ID is set.
+// Renders nothing unless one of them is configured AND this visitor still owes
 // an answer (or reopened their choices). The wording must stay TRUE to what a
 // "yes" switches on in src/lib/measure.ts — session replay is on, so it says so.
 //

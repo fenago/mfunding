@@ -97,7 +97,9 @@ export default function OSCalculator({ defaultProduct }: { defaultProduct?: stri
         <Display>SEE WHAT YOU <span className="os-go">QUALIFY FOR.</span></Display>
       </div>
 
-      <div className="money-calc-shell">
+      {/* data-clarity-mask: this page is on the Clarity allow-list (src/lib/measure.ts);
+          the figures a visitor tries here are masked in Clarity, typed and shown alike. */}
+      <div className="money-calc-shell" data-clarity-mask="true">
         <div className="money-calc-grid">
           {/* left rail — the product read-out */}
           <div className="money-calc-left">
