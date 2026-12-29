@@ -90,6 +90,8 @@ export interface Campaign {
   utm_campaign?: string | null;
   utm_content?: string | null;
   attribution_tag?: string | null;
+  // Instantly campaign this row tracks — replies from it attribute here.
+  instantly_campaign_id?: string | null;
   created_at: string;
   updated_at: string;
 }

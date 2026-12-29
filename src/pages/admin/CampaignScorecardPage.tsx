@@ -17,9 +17,10 @@ import {
 } from "recharts";
 import { useUserProfile } from "@/context/UserProfileContext";
 import CampaignVerdictPanel from "@/components/admin/CampaignVerdictPanel";
+import CampaignFormModal from "@/components/admin/CampaignFormModal";
 import {
-  CHANNEL_META, SELECTABLE_CHANNELS, listCampaigns, saveCampaign,
-  type Campaign, type CampaignChannel, type CampaignStatus, type ServicingMode, STATUSES,
+  CHANNEL_META, listCampaigns,
+  type Campaign, type ServicingMode,
 } from "@/services/campaignService";
 import {
   COST_KIND_LABEL, MODE_LABEL, STAGES, TRANSITIONS, conversion, deleteCampaignCost, getScorecard,
@@ -62,6 +63,17 @@ export default function CampaignScorecardPage() {
   const [focus, setFocus] = useState<string>("__all__");
   const [loading, setLoading] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);
+  // Campaign create/edit modal: undefined = closed, null = new, Campaign = edit.
+  const [editing, setEditing] = useState<Campaign | null | undefined>(undefined);
+  const [editErr, setEditErr] = useState<string | null>(null);
+
+  async function openEdit(id: string) {
+    setEditErr(null);
+    try {
+      const c = (await listCampaigns()).find((x) => x.id === id);
+      if (c) setEditing(c); else setEditErr("That campaign no longer exists — reload the page.");
+    } catch (e) { setEditErr(`Can't open the campaign: ${e instanceof Error ? e.message : String(e)}`); }
+  }
 
   useEffect(() => {
     if (preset === "all") { setFrom(""); setTo(""); }
@@ -110,6 +122,12 @@ export default function CampaignScorecardPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-sm">
+          {isSuperAdmin && (
+            <button onClick={() => setEditing(null)}
+              className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold mr-1">
+              + New campaign
+            </button>
+          )}
           {(["all", "30", "90", "ytd", "custom"] as Preset[]).map((p) => (
             <button key={p} onClick={() => setPreset(p)}
               className={`px-3 py-1.5 rounded-lg border text-xs font-semibold ${preset === p ? "bg-gray-900 text-white border-gray-900 dark:bg-white dark:text-gray-900" : "border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300"}`}>
@@ -127,6 +145,7 @@ export default function CampaignScorecardPage() {
       </div>
 
       <HealthStrip health={health} err={healthErr} />
+      {editErr && <div className="text-[11px] text-red-600 dark:text-red-400">{editErr}</div>}
 
       {rowsErr ? (
         <CantRead what="the scorecard" err={rowsErr} />
@@ -166,7 +185,7 @@ export default function CampaignScorecardPage() {
                   <Funnel r={focusRow} />
                 </Card>
                 <Card className="xl:col-span-3" title="Who wins each stage" subtitle="Stage-to-stage conversion, then cost and profit per campaign. ★ best in column · red ring = that campaign's weakest stage">
-                  <Heatmap rows={visible} />
+                  <Heatmap rows={visible} onEdit={isSuperAdmin ? openEdit : undefined} />
                 </Card>
               </div>
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
@@ -182,8 +201,12 @@ export default function CampaignScorecardPage() {
         </>
       )}
 
-      <SetupPanel canWrite={isSuperAdmin} onChanged={() => setReloadKey((k) => k + 1)} />
+      <SetupPanel canWrite={isSuperAdmin} reloadKey={reloadKey} onEdit={(c) => setEditing(c)} onChanged={() => setReloadKey((k) => k + 1)} />
       <RuleEditor canWrite={isSuperAdmin} onChanged={() => setReloadKey((k) => k + 1)} />
+      {isSuperAdmin && editing !== undefined && (
+        <CampaignFormModal campaign={editing} onClose={() => setEditing(undefined)}
+          onSaved={() => setReloadKey((k) => k + 1)} />
+      )}
     </div>
   );
 }
@@ -380,7 +403,7 @@ function heat(v: number | null): string {
   return `hsl(142 60% ${light}%)`;
 }
 
-function Heatmap({ rows }: { rows: ScorecardRow[] }) {
+function Heatmap({ rows, onEdit }: { rows: ScorecardRow[]; onEdit?: (campaignId: string) => void }) {
   const grid = rows.map((r) => TRANSITIONS.map((t) => conversion(r, t.from, t.to)));
   const best = TRANSITIONS.map((_, j) => {
     let b: number | null = null;
@@ -415,7 +438,12 @@ function Heatmap({ rows }: { rows: ScorecardRow[] }) {
             <tr key={keyOf(r)}>
               <td className="px-1 py-1 whitespace-nowrap" title={r.name}>
                 <div className="font-semibold text-gray-800 dark:text-gray-100">{label(r)}</div>
-                <div className="text-[10px] text-gray-400">{r.leads} leads</div>
+                <div className="text-[10px] text-gray-400">
+                  {r.leads} leads
+                  {onEdit && r.campaign_id && r.campaign_id !== "__all__" && (
+                    <button onClick={() => onEdit(r.campaign_id!)} className="ml-1.5 text-blue-600 dark:text-blue-400 hover:underline">Edit</button>
+                  )}
+                </div>
               </td>
               {grid[i].map((v, j) => {
                 const isBest = v != null && best[j] != null && v === best[j] && v > 0 && rows.length > 1;
@@ -507,35 +535,16 @@ function ModeMix({ rows }: { rows: ScorecardRow[] }) {
   );
 }
 
-// ── Setup panel: campaigns, UTMs, attribution, cost lines ───────────────────
+// ── Setup panel: campaigns, tracking summary, cost lines ────────────────────
 const inputCls = "mt-0.5 w-full px-2 py-1.5 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-xs text-gray-900 dark:text-gray-100 disabled:opacity-60";
 
-type Form = {
-  name: string; channel: CampaignChannel; partner: string; status: CampaignStatus; servicing_mode: ServicingMode; points: string;
-  utm_source: string; utm_medium: string; utm_campaign: string; utm_content: string; attribution_tag: string; spent: string;
-  start_date: string; end_date: string;
-};
-const blankForm: Form = {
-  name: "", channel: "email", partner: "House", status: "planned", servicing_mode: "broker", points: "8",
-  utm_source: "", utm_medium: "", utm_campaign: "", utm_content: "", attribution_tag: "", spent: "0", start_date: "", end_date: "",
-};
-const formOf = (c: Campaign): Form => ({
-  name: c.name, channel: c.channel, partner: c.partner ?? "", status: c.status, servicing_mode: c.servicing_mode ?? "broker",
-  points: String(c.points ?? 8), utm_source: c.utm_source ?? "", utm_medium: c.utm_medium ?? "", utm_campaign: c.utm_campaign ?? "",
-  utm_content: c.utm_content ?? "", attribution_tag: c.attribution_tag ?? "", spent: String(c.spent ?? 0),
-  start_date: c.start_date ?? "", end_date: c.end_date ?? "",
-});
-
-function SetupPanel({ canWrite, onChanged }: { canWrite: boolean; onChanged: () => void }) {
+function SetupPanel({ canWrite, reloadKey, onEdit, onChanged }: { canWrite: boolean; reloadKey: number; onEdit: (c: Campaign | null) => void; onChanged: () => void }) {
   const [campaigns, setCampaigns] = useState<Campaign[] | null>(null);
   const [costs, setCosts] = useState<CampaignCost[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [sel, setSel] = useState<string | "new" | null>(null);
-  const [form, setForm] = useState<Form>(blankForm);
-  const [baseUrl, setBaseUrl] = useState("https://mfunding.net/apply");
-  const [saving, setSaving] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
-  const [open, setOpen] = useState(true);
+  const [sel, setSel] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   async function load() {
     try {
@@ -543,53 +552,27 @@ function SetupPanel({ canWrite, onChanged }: { canWrite: boolean; onChanged: () 
       setCampaigns(cs); setCosts(cc); setErr(null);
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
   }
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); }, [reloadKey]);
 
-  useEffect(() => {
-    if (sel === "new") setForm(blankForm);
-    else if (sel && campaigns) { const c = campaigns.find((x) => x.id === sel); if (c) setForm(formOf(c)); }
-  }, [sel, campaigns]);
-
-  const current = sel && sel !== "new" ? campaigns?.find((c) => c.id === sel) ?? null : null;
+  const current = sel ? campaigns?.find((c) => c.id === sel) ?? null : null;
   const myCosts = (costs ?? []).filter((c) => c.campaign_id === sel);
-  const link = taggedLink(baseUrl, { source: form.utm_source, medium: form.utm_medium, campaign: form.utm_campaign, content: form.utm_content });
-  const set = (k: keyof Form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const link = current ? taggedLink("https://mfunding.net/apply", { source: current.utm_source, medium: current.utm_medium, campaign: current.utm_campaign, content: current.utm_content }) : "";
+  const hasUtm = !!(current?.utm_source || current?.utm_medium || current?.utm_campaign);
 
-  async function save() {
-    setSaving(true); setMsg(null);
-    try {
-      const pts = Number(form.points);
-      if (!Number.isFinite(pts) || pts < 0 || pts > 30) throw new Error("Points must be between 0 and 30");
-      const payload = {
-        name: form.name.trim(), partner: form.partner.trim() || "House", status: form.status,
-        servicing_mode: form.servicing_mode, points: pts,
-        utm_source: form.utm_source.trim() || null, utm_medium: form.utm_medium.trim() || null,
-        utm_campaign: form.utm_campaign.trim() || null, utm_content: form.utm_content.trim() || null,
-        attribution_tag: form.attribution_tag.trim() || null, spent: Number(form.spent || 0),
-        start_date: form.start_date || null, end_date: form.end_date || null,
-      };
-      if (!payload.name) throw new Error("Name is required");
-      if (sel === "new") {
-        const c = await saveCampaign(null, { ...payload, channel: form.channel, budget: 0, setup_checklist: [] });
-        setSel(c.id);
-        setMsg(`Created ${c.code ?? c.name}`);
-      } else if (sel) {
-        await saveCampaign(sel, payload);
-        setMsg("Saved");
-      }
-      await load(); onChanged();
-    } catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
-    finally { setSaving(false); }
-  }
+  const chip = (k: string, v: React.ReactNode, ok = true) => (
+    <span className={`px-2 py-0.5 rounded-full text-[11px] ${ok ? "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200" : "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"}`}>
+      <span className="opacity-60">{k}</span> {v}
+    </span>
+  );
 
   return (
-    <Card title="Campaign setup" subtitle="Channel, partner, servicing mode, points, UTMs, attribution tag and itemised costs"
-      right={<button onClick={() => setOpen((o) => !o)} className="text-xs text-blue-600">{open ? "Hide" : "Show"}</button>}>
+    <Card title="Campaign setup" subtitle="Tracking, servicing mode, points and itemised costs per campaign"
+      right={<button onClick={() => setOpen((o) => !o)} className="text-xs text-blue-600 dark:text-blue-400">{open ? "Hide" : "Show"}</button>}>
       {!open ? null : err ? <CantRead what="campaigns / cost lines" err={err} /> : !campaigns ? <div className="text-xs text-gray-400">Loading…</div> : (
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
           <div className="space-y-1 max-h-[520px] overflow-y-auto">
             {canWrite && (
-              <button onClick={() => setSel("new")} className={`w-full text-left px-2 py-1.5 rounded-md text-xs font-semibold border border-dashed ${sel === "new" ? "border-blue-500 text-blue-600" : "border-gray-300 text-gray-500"}`}>
+              <button onClick={() => onEdit(null)} className="w-full text-left px-2 py-1.5 rounded-md text-xs font-semibold border border-dashed border-gray-300 dark:border-gray-600 text-gray-500 dark:text-gray-400 hover:border-blue-500 hover:text-blue-600">
                 + New campaign
               </button>
             )}
@@ -602,71 +585,54 @@ function SetupPanel({ canWrite, onChanged }: { canWrite: boolean; onChanged: () 
                     <span className={`text-[9px] px-1 rounded ${meta.chip}`}>{meta.short}</span>
                     <span className="font-semibold text-gray-800 dark:text-gray-100">{c.code ?? "—"}</span>
                   </div>
-                  <div className="text-[10px] text-gray-500 truncate">{c.name}</div>
+                  <div className="text-[10px] text-gray-500 dark:text-gray-400 truncate">{c.name}</div>
                 </button>
               );
             })}
-            <Link to="/admin/campaigns" className="block text-[10px] text-blue-600 pt-1">Synergy purchase wizard &amp; dial setup → Campaigns</Link>
+            <Link to="/admin/campaigns" className="block text-[10px] text-blue-600 dark:text-blue-400 pt-1">Synergy purchase wizard &amp; dial setup → Campaigns</Link>
           </div>
 
-          {!sel ? (
-            <div className="lg:col-span-3 text-xs text-gray-400 flex items-center justify-center">Pick a campaign to edit its setup and costs.</div>
+          {!current ? (
+            <div className="lg:col-span-3 text-xs text-gray-400 flex items-center justify-center">Pick a campaign to see its tracking and costs.</div>
           ) : (
-            <div className="lg:col-span-3 space-y-4">
-              {!canWrite && <div className="text-[11px] text-amber-700 bg-amber-50 dark:bg-amber-900/20 rounded px-2 py-1">Read-only — only a super admin can change campaigns and costs (same rule as the Campaigns page).</div>}
-              <fieldset disabled={!canWrite} className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                <label className="col-span-2 text-[11px] text-gray-500">Name<input className={inputCls} value={form.name} onChange={set("name")} /></label>
-                <label className="text-[11px] text-gray-500">Channel
-                  <select className={inputCls} value={form.channel} onChange={set("channel")} disabled={sel !== "new"}>
-                    {SELECTABLE_CHANNELS.map((ch) => <option key={ch} value={ch}>{CHANNEL_META[ch]?.label ?? ch}</option>)}
-                    {!SELECTABLE_CHANNELS.includes(form.channel) && <option value={form.channel}>{CHANNEL_META[form.channel]?.label ?? form.channel}</option>}
-                  </select>
-                </label>
-                <label className="text-[11px] text-gray-500">Partner<input className={inputCls} value={form.partner} onChange={set("partner")} /></label>
-                <label className="text-[11px] text-gray-500">Status
-                  <select className={inputCls} value={form.status} onChange={set("status")}>{STATUSES.map((s) => <option key={s}>{s}</option>)}</select>
-                </label>
-                <label className="text-[11px] text-gray-500">Servicing mode
-                  <select className={inputCls} value={form.servicing_mode} onChange={set("servicing_mode")}>
-                    <option value="broker">Broker (100% of fee)</option>
-                    <option value="co_broker">Co-broker (50%)</option>
-                    <option value="referral">Referral (25%)</option>
-                  </select>
-                </label>
-                <label className="text-[11px] text-gray-500">Points<input type="number" step="0.25" className={inputCls} value={form.points} onChange={set("points")} /></label>
-                <label className="text-[11px] text-gray-500" title="Used only when the campaign has no cost lines">Spent (fallback)<input type="number" className={inputCls} value={form.spent} onChange={set("spent")} /></label>
-                <label className="text-[11px] text-gray-500">Start<input type="date" className={inputCls} value={form.start_date} onChange={set("start_date")} /></label>
-                <label className="text-[11px] text-gray-500">End<input type="date" className={inputCls} value={form.end_date} onChange={set("end_date")} /></label>
-                <label className="col-span-2 text-[11px] text-gray-500">Attribution tag (GHL tag that marks a lead as this campaign's)<input className={inputCls} value={form.attribution_tag} onChange={set("attribution_tag")} placeholder="e.g. cmp-instantly-micro-jan" /></label>
-              </fieldset>
-              <p className="text-[10px] text-gray-400">Points default 8. <b>Bitty pays a buy/sell spread, not points</b> — for a Bitty-funded deal set the spread-equivalent on the deal (points_override) rather than assuming 8.</p>
-
-              <div className="rounded-lg border border-gray-200 dark:border-gray-700 p-3 space-y-2">
-                <div className="text-xs font-semibold text-gray-700 dark:text-gray-200">UTMs &amp; tagged link</div>
-                <fieldset disabled={!canWrite} className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                  <label className="text-[11px] text-gray-500">utm_source<input className={inputCls} value={form.utm_source} onChange={set("utm_source")} placeholder="instantly" /></label>
-                  <label className="text-[11px] text-gray-500">utm_medium<input className={inputCls} value={form.utm_medium} onChange={set("utm_medium")} placeholder="email" /></label>
-                  <label className="text-[11px] text-gray-500">utm_campaign<input className={inputCls} value={form.utm_campaign} onChange={set("utm_campaign")} placeholder={current?.code?.toLowerCase() ?? "campaign-code"} /></label>
-                  <label className="text-[11px] text-gray-500">utm_content<input className={inputCls} value={form.utm_content} onChange={set("utm_content")} placeholder="variant-a" /></label>
-                </fieldset>
-                <label className="block text-[11px] text-gray-500">Landing URL<input className={inputCls} value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} /></label>
-                <div className="flex items-center gap-2">
-                  <code className="flex-1 text-[11px] bg-gray-50 dark:bg-gray-900 rounded px-2 py-1.5 break-all text-gray-700 dark:text-gray-300">{link || "enter a valid URL"}</code>
-                  {link && <button onClick={() => navigator.clipboard?.writeText(link)} className="text-[11px] px-2 py-1 rounded border border-gray-300 dark:border-gray-600">Copy</button>}
+            <div className="lg:col-span-3 space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <div className="text-sm font-bold text-gray-900 dark:text-white">{current.code ?? "—"} <span className="font-normal text-gray-500 dark:text-gray-400">· {current.name}</span></div>
+                  <div className="flex flex-wrap gap-1.5 mt-1">
+                    {chip("channel", (CHANNEL_META[current.channel] ?? CHANNEL_META.other).label)}
+                    {chip("partner", current.partner || "—")}
+                    {chip("status", current.status)}
+                    {chip("mode", <b>{MODE_LABEL[current.servicing_mode ?? "broker"]} · {current.points ?? 8} pts</b>)}
+                    {current.budget > 0 && chip("budget", <b>{money(current.budget)}</b>)}
+                    {current.cost_per_lead_contracted != null && chip("CPL", <b>{money(current.cost_per_lead_contracted, 2)}</b>)}
+                    {current.leads_purchased != null && chip("bought", `${current.leads_purchased} leads`)}
+                  </div>
                 </div>
-                <p className="text-[10px] text-gray-400">UTMs are stored on the campaign. They are NOT yet captured from GHL form submissions onto deals — attribution today is deals.campaign_id set at intake.</p>
+                {canWrite
+                  ? <button onClick={() => onEdit(current)} className="px-3 py-1.5 rounded-lg border border-blue-500 text-blue-600 dark:text-blue-400 text-xs font-semibold">Edit campaign</button>
+                  : <span className="text-[11px] text-amber-700 dark:text-amber-300">Read-only — super admin edits</span>}
               </div>
 
-              {canWrite && (
-                <div className="flex items-center gap-2">
-                  <button onClick={save} disabled={saving} className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold disabled:opacity-50">{saving ? "Saving…" : sel === "new" ? "Create campaign" : "Save campaign"}</button>
-                  {msg && <span className="text-[11px] text-gray-500">{msg}</span>}
+              <div className="rounded-lg border border-gray-200 dark:border-gray-700 p-3 space-y-2">
+                <div className="text-xs font-semibold text-gray-700 dark:text-gray-200">Tracking</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {chip("GHL tag", current.attribution_tag ? <b className="font-mono">{current.attribution_tag}</b> : "✗ not set", !!current.attribution_tag)}
+                  {(current.channel === "email" || current.channel === "cold_email") &&
+                    chip("Instantly ID", current.instantly_campaign_id ? <b className="font-mono">{current.instantly_campaign_id}</b> : "✗ not linked", !!current.instantly_campaign_id)}
+                  {chip("UTM", hasUtm ? <span className="font-mono">{[current.utm_source, current.utm_medium, current.utm_campaign, current.utm_content].filter(Boolean).join(" / ")}</span> : "✗ none", hasUtm)}
                 </div>
-              )}
+                {hasUtm && link && (
+                  <div className="flex items-center gap-2">
+                    <code className="flex-1 text-[11px] bg-gray-50 dark:bg-gray-900 rounded px-2 py-1.5 break-all text-gray-700 dark:text-gray-300">{link}</code>
+                    <button onClick={() => { navigator.clipboard?.writeText(link).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }).catch(() => undefined); }}
+                      className="text-[11px] px-2 py-1 rounded border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200">{copied ? "Copied ✓" : "Copy"}</button>
+                  </div>
+                )}
+                {current.notes && <p className="text-[11px] text-gray-500 dark:text-gray-400">{current.notes}</p>}
+              </div>
 
-              {sel !== "new" && current && (
-                <CostLines campaign={current} lines={myCosts} canWrite={canWrite} onChanged={async () => { await load(); onChanged(); }} />
-              )}
+              <CostLines campaign={current} lines={myCosts} canWrite={canWrite} onChanged={async () => { await load(); onChanged(); }} />
             </div>
           )}
         </div>
