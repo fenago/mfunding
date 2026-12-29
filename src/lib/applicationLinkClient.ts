@@ -211,7 +211,36 @@ export type PageLoad = {
   editable: string[];
   /** The server's own sentence for a link that cannot be opened. */
   message: string | null;
+  /** The document to sign, when one has been made. An https address or nothing. */
+  signingUrl: string | null;
+  /** Where the application stands after the questions, in the server's word. null = it did not say. */
+  stage: string | null;
+  /** When it was signed. null = the server did not say — NOT "unsigned". */
+  signedAt: string | null;
 };
+
+/** Only an https address is ever opened from this page. */
+export const httpsUrl = (v: unknown): string | null => {
+  const s = str(v);
+  if (!s) return null;
+  try {
+    return new URL(s).protocol === "https:" ? s : null;
+  } catch {
+    return null;
+  }
+};
+
+const SIGNED_STAGES = new Set(["signed_need_statements", "statements_received"]);
+/**
+ * What a returning visitor finds:
+ *   signed   the server says it is signed (a signed stage, or a signing time)
+ *   to_sign  a document exists and nothing says it is signed
+ *   unknown  the server said neither — the page claims neither
+ */
+export function signState(p: Pick<PageLoad, "signingUrl" | "stage" | "signedAt">): "signed" | "to_sign" | "unknown" {
+  if (p.signedAt || (p.stage && SIGNED_STAGES.has(p.stage))) return "signed";
+  return p.signingUrl ? "to_sign" : "unknown";
+}
 
 const INPUTS: GapInput[] = ["text", "number", "money", "date", "select", "yesno", "phone", "email", "state", "percent"];
 
@@ -267,6 +296,9 @@ export function parsePageLoad(data: unknown): PageLoad | null {
     gaps: parseGaps(data.gaps),
     editable: strList(data.editable),
     message: str(data.message),
+    signingUrl: httpsUrl(data.signingUrl),
+    stage: str(data.stage) ?? (isObj(data.view) ? str(data.view.stage) : null),
+    signedAt: str(data.signedAt),
   };
 }
 
@@ -307,7 +339,7 @@ export const applicationPageApi: ApplicationPageApi = {
   },
   async finish(token) {
     const data = await invoke("application-page", { token, action: "finish", disclosureInitialed: true });
-    if (isObj(data) && data.ok === true) return { ok: true, signingUrl: str(data.signingUrl), emailed: data.emailed === true };
+    if (isObj(data) && data.ok === true) return { ok: true, signingUrl: httpsUrl(data.signingUrl), emailed: data.emailed === true };
     if (isObj(data) && data.ok === false) {
       return { ok: false, reason: str(data.reason) ?? "refused", message: str(data.message), gaps: parseGaps(data.gaps), staffMissing: strList(data.staffMissing) };
     }

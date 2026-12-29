@@ -4,7 +4,12 @@
 //   1. the questions we still need answered (only those — never the whole form)
 //   2. a review of everything on the application, sensitive numbers masked
 //   3. the broker compensation disclosure
-//   4. off to sign
+//   4. straight to the document to sign, in this same tab — no waiting for an email
+//      (the same link is emailed too; the page says so only when the server says it went)
+//
+// Coming back to the link later: if the document is waiting, the page is one
+// button — "Sign my application". If it is signed, it says so, and the bank
+// statements step mounts under it (STATEMENTS MOUNT POINT, below).
 //
 // The server decides everything that matters: which questions are still open,
 // what is on file, what may be corrected, whether the application can be finished.
@@ -21,7 +26,7 @@
 // The server calls arrive as the `api` prop, so the page can be drawn without a network.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { buildSignableDocument, fieldsFor, PRODUCT_LABELS, type FieldDef, type UProduct } from "@/lib/universalApp";
-import type { ApplicationPageApi, Gap, PageLoad, Primitive } from "@/lib/applicationLinkClient";
+import { httpsUrl, signState, type ApplicationPageApi, type Gap, type PageLoad, type Primitive } from "@/lib/applicationLinkClient";
 import type { OnFile } from "@/lib/universalAppStorage";
 
 export const SUPPORT_PHONE = "(754) 233-3461";
@@ -47,6 +52,37 @@ export const SSN_LINE = "You'll enter your Social Security number on the documen
 const NOT_REVIEWED = new Set(["product_requested", "broker_disclosure_ack", "debt_schedule"]);
 /** Never a question for the merchant: the product is confirmed by staff, the disclosure is its own step, the SSN goes on the document. */
 const notAsked = (key: string) => key === "product_requested" || key === "broker_disclosure_ack" || isSsn(key);
+
+/** The stages the bank-statements step is mounted for. */
+const STATEMENT_STAGES = ["signed_need_statements", "statements_received"];
+export const OPENING_TO_SIGN = "Opening your application to sign…";
+export const OPEN_TO_SIGN_LABEL = "Open my application to sign";
+export const ALSO_EMAILED = "We've also emailed you the same link.";
+export const SIGN_LABEL = "Sign my application";
+export const SIGNED_THANKS = "Signed — thank you";
+
+/** What the browser should offer for a box, from the question's key. Never for a sensitive number. */
+function assist(key: string, input: Gap["input"]): { autoComplete?: string; inputMode?: "numeric" | "decimal" | "tel" | "email" | "url"; autoCapitalize?: string } {
+  const second = key.startsWith("owner2_"); // somebody else's details: the browser must not offer the visitor's own
+  const k = key.replace(/^owner2_/, "owner_");
+  if (input === "email") return { autoComplete: second ? "off" : "email", inputMode: "email", autoCapitalize: "none" };
+  if (input === "phone") return { autoComplete: second ? "off" : "tel", inputMode: "tel" };
+  if (input === "money") return { inputMode: "numeric", autoComplete: "off" };
+  if (input === "number") return { inputMode: "numeric", autoComplete: "off" };
+  if (input === "percent") return { inputMode: "decimal", autoComplete: "off" };
+  if (input === "state") return { autoComplete: second ? "off" : "address-level1", autoCapitalize: "characters" };
+  if (input === "date") return { autoComplete: k === "owner_dob" && !second ? "bday" : "off" };
+  if (/_zip$/.test(k)) return { autoComplete: second ? "off" : "postal-code", inputMode: "numeric" };
+  if (k === "ein" || /routing_number|account_number/.test(k)) return { autoComplete: "off", inputMode: "numeric" };
+  if (k === "business_website") return { autoComplete: "url", inputMode: "url", autoCapitalize: "none" };
+  if (second) return { autoComplete: "off" };
+  const map: Record<string, string> = {
+    owner_first_name: "given-name", owner_last_name: "family-name", owner_title: "organization-title",
+    business_legal_name: "organization", business_address: "street-address", business_city: "address-level2",
+    owner_home_address: "street-address", owner_home_city: "address-level2",
+  };
+  return map[k] ? { autoComplete: map[k] } : {};
+}
 
 const CARD = "rounded-2xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800";
 const INPUT =
@@ -119,14 +155,16 @@ function AnswerBox({ gap, value, onChange, onCommit, secret }: { gap: Gap; value
       </select>
     );
   }
-  const numeric = gap.input === "money" || gap.input === "number" || gap.input === "percent";
+  const help = assist(gap.key, gap.input);
   return (
     <input
       id={id}
       className={INPUT}
       type={secret ? "password" : gap.input === "date" ? "date" : gap.input === "email" ? "email" : gap.input === "phone" ? "tel" : "text"}
-      inputMode={secret || numeric ? "numeric" : undefined}
-      autoComplete={secret ? "off" : undefined}
+      inputMode={secret ? "numeric" : help.inputMode}
+      autoComplete={secret ? "off" : help.autoComplete}
+      autoCapitalize={secret ? "none" : help.autoCapitalize}
+      enterKeyHint="done"
       maxLength={gap.input === "state" ? 2 : undefined}
       placeholder={gap.input === "money" ? "$" : gap.input === "state" ? "FL" : undefined}
       value={value}
@@ -144,11 +182,19 @@ export type MerchantApplicationViewProps = {
   /** Static renders and tests: draw this page state at this step without calling the server. */
   initial?: PageLoad;
   initialStep?: Step;
+  /** Static renders and tests: draw the last step as it looks after this `finish` answer. */
+  initialFinish?: { signingUrl: string | null; emailed: boolean };
+  /**
+   * STATEMENTS MOUNT POINT. Drawn under "Signed — thank you" when the server's
+   * stage is one of STATEMENT_STAGES. ApplicationPage passes the bank-statements
+   * step here; without it the signed state is the thank-you alone.
+   */
+  statements?: (p: { token: string; view: PageLoad }) => React.ReactNode;
 };
 
-export default function MerchantApplicationView({ token, api, onSign, initial, initialStep }: MerchantApplicationViewProps) {
+export default function MerchantApplicationView({ token, api, onSign, initial, initialStep, initialFinish, statements }: MerchantApplicationViewProps) {
   const [phase, setPhase] = useState<Phase>(initial ? { kind: "ready", page: initial } : { kind: "loading" });
-  const [step, setStep] = useState<Step>(initialStep ?? "questions");
+  const [step, setStep] = useState<Step>(initialFinish ? "done" : initialStep ?? "questions");
   // The questions asked on THIS visit stay on screen while they are answered;
   // `open` is the server's own list of what is still missing after the last save.
   const [asked, setAsked] = useState<Gap[]>(initial?.gaps ?? []);
@@ -161,8 +207,10 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
   const [read, setRead] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const [finishNote, setFinishNote] = useState<string | null>(null);
-  const [done, setDone] = useState<"signing" | "emailed" | "preparing" | null>(null);
-  const [alsoEmailed, setAlsoEmailed] = useState(false);
+  const doneFor = (f: { signingUrl: string | null; emailed: boolean }) => (f.signingUrl ? "signing" : f.emailed ? "emailed" : "preparing") as "signing" | "emailed" | "preparing";
+  const [done, setDone] = useState<"signing" | "emailed" | "preparing" | null>(initialFinish ? doneFor({ ...initialFinish, signingUrl: httpsUrl(initialFinish.signingUrl) }) : null);
+  const [alsoEmailed, setAlsoEmailed] = useState(!!initialFinish && !!httpsUrl(initialFinish.signingUrl) && initialFinish.emailed);
+  const [signUrl, setSignUrl] = useState<string | null>(initialFinish ? httpsUrl(initialFinish.signingUrl) : null);
   const finishingRef = useRef(false);
   const typedRef = useRef(typed);
   useEffect(() => {
@@ -221,6 +269,12 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
         return;
       }
       setOpen(r.gaps);
+      // An answer can open a follow-up question: it is added to the page, never left blocking out of sight.
+      setAsked((prev) => {
+        const have = new Set(prev.map((g) => g.key));
+        const more = r.gaps.filter((g) => !have.has(g.key));
+        return more.length ? [...prev, ...more] : prev;
+      });
       // The server looked at the answer and did not take it: say why, under the box, and keep what was typed.
       const refused = r.rejected.find((x) => x.key === gap.key);
       if (refused) {
@@ -253,10 +307,13 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
     try {
       const r = await api.finish(token);
       if (r.ok) {
-        setDone(r.signingUrl ? "signing" : r.emailed ? "emailed" : "preparing");
-        setAlsoEmailed(!!r.signingUrl && r.emailed);
+        const url = httpsUrl(r.signingUrl);
+        setDone(doneFor({ signingUrl: url, emailed: r.emailed }));
+        setAlsoEmailed(!!url && r.emailed);
+        setSignUrl(url);
         setStep("done");
-        if (r.signingUrl) (onSign ?? ((url: string) => window.location.assign(url)))(r.signingUrl);
+        // Same tab, straight away: no waiting for the email. The link on screen is the way through if the move is blocked.
+        if (url) (onSign ?? ((u: string) => window.location.assign(u)))(url);
         return;
       }
       const askable = r.gaps.filter((g) => !notAsked(g.key));
@@ -329,9 +386,36 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
   if (page.state === "revoked") return problem("This link is no longer active", "A newer link may have been sent to you — check your email for the most recent one, or call us.");
   if (page.state === "invalid") return problem("We can't find this link", "Check that you opened the whole link from our email. If it still doesn't work, call us and we will send a new one.");
   if (page.state === "unavailable") return problem("We can't open this online right now", safe(page.message) ?? "Please call us and we will help you finish.", true);
+  // Coming back. The server says which of these it is; if it says neither, the page claims neither.
+  const signing = signState(page);
+  if (signing === "signed") {
+    const showStatements = !!statements && !!page.stage && STATEMENT_STAGES.includes(page.stage);
+    return shell(
+      <>
+        <section className={CARD} data-app-state="signed">
+          <h1 className="text-xl font-bold text-gray-900 dark:text-white">{SIGNED_THANKS} ✓</h1>
+          <p className={`mt-2 ${MUTED}`}>Your signed {w.thing} is in{page.businessName ? ` for ${page.businessName}` : ""}.{showStatements ? "" : " We will be in touch about what comes next."}</p>
+        </section>
+        {/* STATEMENTS MOUNT POINT — keyed on the server's stage (STATEMENT_STAGES). */}
+        {showStatements && statements({ token, view: page })}
+      </>,
+    );
+  }
+  if (page.state === "completed" && signing === "to_sign" && page.signingUrl) {
+    return shell(
+      <section className={CARD} data-app-state="to-sign">
+        <h1 className="text-xl font-bold text-gray-900 dark:text-white">Your {w.thing} is ready to sign</h1>
+        <p className={`mt-2 ${MUTED}`}>Your answers are in. The last step is your signature — it opens right here in your browser.</p>
+        <a href={page.signingUrl} className={`mt-4 block text-center ${PRIMARY}`}>
+          {SIGN_LABEL}
+        </a>
+        <p className={`mt-3 ${MUTED}`}>{SSN_LINE}</p>
+      </section>,
+    );
+  }
   if (page.state === "completed") {
     return shell(
-      <section className={CARD}>
+      <section className={CARD} data-app-state="finished">
         <h1 className="text-xl font-bold text-gray-900 dark:text-white">You've already finished this ✓</h1>
         <p className={`mt-2 ${MUTED}`}>Your answers are in. If you haven't signed yet, the document to sign is in your email.</p>
       </section>,
@@ -339,6 +423,8 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
   }
 
   const stepNo = step === "questions" ? 1 : step === "review" ? 2 : 3;
+  const left = questions.filter((g) => blocking.some((b) => b.key === g.key)).length;
+  const stillNeeded = blocking.map((g) => safe(g.label) ?? "one more detail").join(", ");
   const head = (
     <div>
       <p className="text-xs font-bold uppercase tracking-wide text-gray-500 dark:text-gray-400">{step === "done" ? "Last step" : `Step ${stepNo} of 3`}</p>
@@ -358,7 +444,7 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
             "Nothing more is needed from you here."
           ) : (
             <>
-              We filled in what we already know. Just <strong>{questions.length === 1 ? "one question" : `${questions.length} questions`}</strong> left. Each answer saves as you go — you can stop and come back.
+              <strong data-progress="1">{left === 0 ? `All ${questions.length} answered` : `${left} of ${questions.length} left`}.</strong> We filled in what we already know. Each answer saves as you go — you can stop and come back.
             </>
           )}
         </p>
@@ -386,11 +472,7 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
         <button type="button" className={PRIMARY} disabled={blocking.length > 0} onClick={() => setStep("review")}>
           Continue to review
         </button>
-        {blocking.length > 0 && (
-          <p className={`text-center ${MUTED}`}>
-            <strong>{blocking.length}</strong> still to answer.
-          </p>
-        )}
+        <p className={`min-h-[1.25rem] text-center ${MUTED}`} aria-live="polite">{blocking.length > 0 && <>Still to answer: <strong>{stillNeeded}</strong></>}</p>
       </>,
     );
   }
@@ -499,9 +581,22 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
           </label>
         </section>
         {finishNote && <p className="rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-sm font-semibold text-red-900 dark:border-red-700 dark:bg-red-900/30 dark:text-red-100">{finishNote}</p>}
-        <button type="button" className={PRIMARY} disabled={!read || finishing} onClick={() => void finish()}>
+        <button type="button" className={PRIMARY} disabled={!read || finishing || blocking.length > 0} onClick={() => void finish()}>
           {finishing ? "Preparing your document…" : "Continue to sign"}
         </button>
+        {/* Why the button is off, in words, right under it. */}
+        <p className={`min-h-[1.25rem] text-center ${MUTED}`} aria-live="polite" data-sign-reason="1">
+          {finishing ? null : blocking.length > 0 ? (
+            <>
+              Before you can sign, still needed: <strong>{stillNeeded}</strong>.{" "}
+              <button type="button" className={QUIET} onClick={() => setStep("questions")}>
+                Answer now
+              </button>
+            </>
+          ) : !read ? (
+            "Tick “I have read this” to continue."
+          ) : null}
+        </p>
         {finishing && (
           <p className={`text-center ${MUTED}`} aria-live="polite">
             This can take about 15 seconds. Please keep this page open.
@@ -519,17 +614,19 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
     <>
       {head}
       <section className={CARD}>
-        {done === "signing" ? (
-          <>
-            <h2 className="text-lg font-bold text-gray-900 dark:text-white">Taking you to sign…</h2>
-            <p className={`mt-2 ${MUTED}`}>
-              {alsoEmailed ? "We've also emailed it to you, so you can sign from there if this page doesn't move on." : `If nothing happens in a few seconds, call us at ${SUPPORT_PHONE}.`}
-            </p>
-          </>
+        {done === "signing" && signUrl ? (
+          <div data-app-state="opening" role="status">
+            <h2 className="text-lg font-bold text-gray-900 dark:text-white">{OPENING_TO_SIGN}</h2>
+            <a href={signUrl} className={`mt-4 block text-center ${PRIMARY}`}>
+              {OPEN_TO_SIGN_LABEL}
+            </a>
+            {/* Said only when the server says the email went. */}
+            <p className={`mt-3 ${MUTED}`}>{alsoEmailed ? ALSO_EMAILED : `If the document doesn't open, use the button above or call us at ${SUPPORT_PHONE}.`}</p>
+          </div>
         ) : done === "emailed" ? (
           <>
             <h2 className="text-lg font-bold text-gray-900 dark:text-white">We've emailed you the document to sign</h2>
-            <p className={`mt-2 ${MUTED}`}>Open the email from Momentum Funding and sign there. It takes about a minute.</p>
+            <p className={`mt-2 ${MUTED}`}>Open the email from Momentum Funding and sign there.</p>
           </>
         ) : (
           <>

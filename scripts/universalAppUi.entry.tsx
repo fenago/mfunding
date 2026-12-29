@@ -4,12 +4,12 @@
 // Every value here is made up. No real merchant, SSN or tax ID — the repo is public.
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ReactElement } from "react";
-import MerchantApplicationView, { type Step } from "@/components/application/MerchantApplicationView";
+import MerchantApplicationView, { ALSO_EMAILED, OPEN_TO_SIGN_LABEL, OPENING_TO_SIGN, SIGN_LABEL, SIGNED_THANKS, type Step } from "@/components/application/MerchantApplicationView";
 import AppSendButtons from "@/components/admin/AppSendButtons";
 import { ApplicationDoor, OldSendOptions } from "@/components/admin/application/ApplicationDoor";
 import { useApplicationSendMode } from "@/hooks/useApplicationSendMode";
 import { fieldsFor, PRODUCT_LABELS, type FieldDef, type UProduct } from "@/lib/universalApp";
-import { parseDelivery, parsePageLoad, parseSend, parseStart, parseStatus, type ApplicationPageApi, type Gap, type PageLoad, type Primitive } from "@/lib/applicationLinkClient";
+import { parseDelivery, parsePageLoad, parseSend, signState, parseStart, parseStatus, type ApplicationPageApi, type Gap, type PageLoad, type Primitive } from "@/lib/applicationLinkClient";
 import { liveSteps, AFTER_SIGNING, NOT_CHECKED } from "@/components/admin/application/liveSteps";
 import { stageStatus } from "@/lib/universalApp";
 import { MemoryRouter } from "react-router-dom";
@@ -63,6 +63,9 @@ function pageFor(product: UProduct, paper: PageLoad["paper"], over: Partial<Page
     gaps,
     editable: ["business_legal_name", "owner_first_name", "owner_last_name", "business_dba"],
     message: null,
+    signingUrl: null,
+    stage: null,
+    signedAt: null,
     ...over,
   };
 }
@@ -104,7 +107,91 @@ const count = (s: string, re: RegExp) => (s.match(re) ?? []).length;
 const partnerForm = (outcome?: StartOutcome, product?: StartProduct, next: StartNext = "1west") => html(<StartApplicationForm next={next} product={product} initialOutcome={outcome} />);
 const startPage = (url: string) => html(<MemoryRouter initialEntries={[url]}><StartPage /></MemoryRouter>);
 
+const SIGN_URL = "https://link.example.com/documents/v1/test-reference?locale=en-US";
+const afterFinish = (product: UProduct, paper: PageLoad["paper"], f: { signingUrl: string | null; emailed: boolean }) =>
+  html(<MerchantApplicationView token="test-token" api={never} initial={pageFor(product, paper)} initialFinish={f} />);
+const back = (over: Partial<PageLoad>, product: UProduct = "advance", paper: PageLoad["paper"] = "advance", withStatements = true) =>
+  html(<MerchantApplicationView token="test-token" api={never} initial={pageFor(product, paper, { state: "completed", gaps: [], ...over })}
+    statements={withStatements ? (p) => <div data-statements={p.view.stage ?? ""}>statements step for {p.token}</div> : undefined} />);
+
 export const checks: Check[] = [
+  {
+    name: "sign in the browser: after finishing, the page opens the document — with a link to it, and 'also emailed' only when the server says so",
+    run: () => {
+      const out = afterFinish("advance", "advance", { signingUrl: SIGN_URL, emailed: true });
+      expect(out.includes(OPENING_TO_SIGN) && OPENING_TO_SIGN === "Opening your application to sign…", "the opening line");
+      expect(out.includes(`<a href="${SIGN_URL}"`) && out.includes(`>${OPEN_TO_SIGN_LABEL}</a>`) && OPEN_TO_SIGN_LABEL === "Open my application to sign", "the link to the document is the way through if the move is blocked");
+      expect(out.includes("We&#x27;ve also emailed you the same link.") && ALSO_EMAILED === "We've also emailed you the same link.", "the also-emailed line");
+      expect(!out.includes("<iframe"), "the document is opened, never framed");
+      const notEmailed = afterFinish("advance", "advance", { signingUrl: SIGN_URL, emailed: false });
+      expect(notEmailed.includes(`<a href="${SIGN_URL}"`) && !/emailed/i.test(seen(notEmailed)), "an email is claimed that the server did not report");
+      for (const bad of ["javascript:alert(1)", "http://link.example.com/x", "//link.example.com/x", "not a link"]) {
+        const o = afterFinish("advance", "advance", { signingUrl: bad, emailed: true });
+        expect(!o.includes(OPEN_TO_SIGN_LABEL) && !o.includes("alert(1)") && o.includes("emailed you the document to sign"), `"${bad}" was offered as the document`);
+      }
+      expect(!/minute/i.test(seen(afterFinish("advance", "advance", { signingUrl: null, emailed: true }))), "a signing time nobody measured");
+    },
+  },
+  {
+    name: "coming back: a document waiting is one button — Sign my application; signed says thank you; unknown claims neither",
+    run: () => {
+      const toSign = back({ signingUrl: SIGN_URL, stage: "awaiting_signature" });
+      expect(toSign.includes('data-app-state="to-sign"') && new RegExp(`<a href="${SIGN_URL.replace(/[.?]/g, "\\$&")}"[^>]*>${SIGN_LABEL}</a>`).test(toSign) && SIGN_LABEL === "Sign my application", "Sign is not the primary action");
+      expect(!/<input|<select|Continue to|Step \d of/.test(toSign) && count(toSign, /<a href="https:/g) === 1, "the questions are shown again");
+      expect(back({ signingUrl: SIGN_URL }).includes(SIGN_LABEL), "a stored link with no stage is still a document to sign");
+      for (const over of [{ stage: "signed_need_statements" }, { stage: "statements_received" }, { signedAt: "2026-12-29T15:00:00Z" }, { signedAt: "2026-12-29T15:00:00Z", signingUrl: SIGN_URL }] as Partial<PageLoad>[]) {
+        const out = back(over);
+        expect(out.includes('data-app-state="signed"') && out.includes(SIGNED_THANKS) && SIGNED_THANKS === "Signed — thank you", `${JSON.stringify(over)}: no thank-you`);
+        expect(!out.includes(SIGN_LABEL) && !out.includes(SIGN_URL), `${JSON.stringify(over)}: a signed application still offers signing`);
+        expect(out.includes("data-statements=") === !!over.stage, `${JSON.stringify(over)}: the statements step is mounted on the server's stage and only then`);
+      }
+      expect(!back({ stage: "signed_need_statements" }, "advance", "advance", false).includes("data-statements") && back({ stage: "signed_need_statements" }, "advance", "advance", false).includes("We will be in touch"), "with no statements step the signed state is the thank-you alone");
+      for (const over of [{}, { stage: "something_new" }, { stage: "awaiting_signature" }] as Partial<PageLoad>[]) {
+        const out = back(over);
+        expect(out.includes('data-app-state="finished"') && !out.includes(SIGN_LABEL) && !out.includes(SIGNED_THANKS), `${JSON.stringify(over)}: the page claims something the server did not say`);
+      }
+      // What the server sends is read as sent; a link that is not https is not a link.
+      const read = parsePageLoad({ ok: true, state: "completed", view: { stage: "statements_received" }, gaps: [], signingUrl: "javascript:alert(1)" });
+      expect(read?.stage === "statements_received" && read.signingUrl === null && signState(read) === "signed", "stage is read from the view when it is there");
+      const top = parsePageLoad({ ok: true, state: "completed", view: null, gaps: [], stage: "awaiting_signature", signingUrl: SIGN_URL, signedAt: null });
+      expect(top?.signingUrl === SIGN_URL && signState(top) === "to_sign", "a top-level stage and link");
+      expect(signState(parsePageLoad({ ok: true, state: "completed", view: null, gaps: [] })!) === "unknown", "today's answer says neither");
+    },
+  },
+  {
+    name: "signing states: an advance never says a lending word; the loan page does (so the scan is not blind)",
+    run: () => {
+      const all = (product: UProduct, paper: PageLoad["paper"]) => [
+        afterFinish(product, paper, { signingUrl: SIGN_URL, emailed: true }), afterFinish(product, paper, { signingUrl: null, emailed: true }), afterFinish(product, paper, { signingUrl: null, emailed: false }),
+        back({ signingUrl: SIGN_URL }, product, paper), back({ stage: "signed_need_statements" }, product, paper), back({ signedAt: "2026-12-29T15:00:00Z" }, product, paper), back({}, product, paper),
+        draw(pageFor(product, paper, { gaps: [{ key: "business_dba", label: "Trade name", input: "text" }] }), "disclose"),
+      ];
+      for (const out of all("advance", "advance")) expect(!LENDING.test(out), `an advance signing state says a lending word: ${around(out, LENDING)}`);
+      expect(all("term_loan", "loan").some((o) => /loan application/.test(o)), "the loan page should say loan application");
+    },
+  },
+  {
+    name: "questions: one progress line, the reason the sign button is off, and the right keyboard for each box",
+    run: () => {
+      const gaps: Gap[] = [
+        { key: "owner_email", label: "Owner email", input: "email" }, { key: "owner_phone", label: "Owner phone", input: "phone" },
+        { key: "monthly_revenue", label: "Monthly revenue", input: "money" }, { key: "business_zip", label: "Business ZIP", input: "text" },
+        { key: "owner2_email", label: "Second owner email", input: "email" }, { key: "owner_first_name", label: "Owner first name", input: "text" },
+      ];
+      const q = draw(pageFor("advance", "advance", { gaps }));
+      expect(/<strong data-progress="1">6 of 6 left\.<\/strong>/.test(q) && count(q, /data-progress/g) === 1, "one progress line");
+      expect(q.includes("Still to answer: <strong>Owner email, Owner phone, Monthly revenue, Business ZIP, Second owner email, Owner first name</strong>"), "what is left is named under the button");
+      const box = (key: string) => (q.match(new RegExp(`<input[^>]*id="q-${key}"[^>]*>`)) ?? [""])[0];
+      expect(/type="email"/.test(box("owner_email")) && /inputMode="email"/i.test(box("owner_email")) && /autoComplete="email"/i.test(box("owner_email")), `email box: ${box("owner_email")}`);
+      expect(/type="tel"/.test(box("owner_phone")) && /autoComplete="tel"/i.test(box("owner_phone")), `phone box: ${box("owner_phone")}`);
+      expect(/inputMode="numeric"/i.test(box("monthly_revenue")) && /inputMode="numeric"/i.test(box("business_zip")) && /autoComplete="postal-code"/i.test(box("business_zip")), "money and ZIP open the number pad");
+      expect(/autoComplete="given-name"/i.test(box("owner_first_name")) && /autoComplete="off"/i.test(box("owner2_email")), "the visitor's own details are offered for their own boxes only");
+      const d = draw(pageFor("advance", "advance", { gaps: [gaps[0], gaps[2]] }), "disclose");
+      expect(/<button[^>]* disabled=""[^>]*>Continue to sign/.test(d) && d.includes("Before you can sign, still needed: <strong>Owner email, Monthly revenue</strong>"), "the sign button is off without saying what is missing");
+      const tick = draw(pageFor("advance", "advance", { gaps: [] }), "disclose");
+      expect(/<button[^>]* disabled=""[^>]*>Continue to sign/.test(tick) && tick.includes("Tick “I have read this” to continue.") && !tick.includes("still needed"), "with nothing missing, the reason is the tick");
+    },
+  },
   {
     name: "partner page (next=1west): the partner line, neutral words whatever the product, and no lending word in any state",
     run: () => {
