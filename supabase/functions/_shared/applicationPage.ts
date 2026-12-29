@@ -4,6 +4,16 @@
 //   load    what the page may show, and the questions still open. Sends nothing.
 //   save    the merchant's answers to those questions.
 //   finish  hand off to signing: push the fields to GoHighLevel, send the document.
+//   checkSigned  after finish: "has it been signed yet?" — at most ONE GoHighLevel
+//           read a minute per link, recorded through the sweep's own recorder.
+//
+// WHERE THE MERCHANT IS (`stage`, on load and checkSigned)
+//   answering               the link is open
+//   awaiting_signature      the document was made and we hold NO signed record
+//   signed_need_statements  ghl_doc_completions has the signature; no statement on file
+//   statements_received     …and a bank statement (not rejected) is on file
+//   Every one is a read. Handing the merchant a signing link is not a signature,
+//   and a read that fails yields NO stage rather than a guess.
 //   start   no token — a new merchant starting from the website. Makes the
 //           GoHighLevel record (contact through the merchant's contact set, a New
 //           Lead opportunity, provenance + campaign tags) and emails them the link
@@ -33,6 +43,8 @@ import {
 import type { GhlConfig } from "./ghl.ts";
 import { loadMerchantIdentity, recordMerchantContacts } from "./merchantIdentity.ts";
 import { parseHandoff, sendStartLinkEmail, startTags } from "./applicationAutoEmails.ts";
+import { crawlCompletedDocs, flattenCompletions, recordCompletions } from "./ghlDocCompletions.ts";
+import { bankLinkUrl, pickReusableToken, type LiveTokenRow } from "./bankLink.ts";
 import { dndRefusal } from "./merchantDnd.ts";
 import { requireBankLinkOnContact } from "./bankLink.ts";
 import {
@@ -72,12 +84,20 @@ const REAL_ENGINE: FinishEngine = {
   recordMint, recordResend, dropNaOverRealValues, enrollWithRetry,
 };
 
+/** How checkSigned reads and records a signature — the sweep's own two functions. Injected so a test can stand in for GoHighLevel. */
+export interface SignatureReader {
+  crawl: (cfg: GhlConfig, opts: { maxPages: number }) => Promise<Pick<Awaited<ReturnType<typeof crawlCompletedDocs>>, "docs" | "error">>;
+  record: (db: Db, completions: ReturnType<typeof flattenCompletions>, opts: { via: string }) => Promise<{ error: string | null }>;
+}
+const REAL_SIGNATURES: SignatureReader = { crawl: crawlCompletedDocs, record: recordCompletions };
+
 export interface PageDeps {
   db: Db;
   secret: string | null | undefined;
   now?: () => Date;
   getCfg?: (db: Db) => Promise<GhlConfig>;
   engine?: Partial<FinishEngine>;
+  signatures?: SignatureReader;
 }
 
 const str = (v: unknown): string => (v === null || v === undefined ? "" : String(v).trim());
@@ -93,7 +113,8 @@ const digits = (v: unknown) => str(v).replace(/\D/g, "");
 //   load    5 a minute        save   5 every 20 seconds        finish 5 per 10 minutes
 // The key is the caller's IP when we have one, else the link itself, so there is
 // never an unlimited path.
-const SLICE_SECONDS: Record<string, number> = { load: 60, save: 20, finish: 0 };
+const SLICE_SECONDS: Record<string, number> = { load: 60, save: 20, finish: 0, checkSigned: 60 };
+type TokenAction = "load" | "save" | "finish" | "checkSigned";
 
 type RateVerdict = { ok: true } | { ok: false; reply: Reply };
 
@@ -121,7 +142,7 @@ async function rateCheck(db: Db, fn: string, key: { ip: string; email?: string; 
   return { ok: true };
 }
 
-function tokenRate(db: Db, action: "load" | "save" | "finish", linkId: string, ip: string, now: Date): Promise<RateVerdict> {
+function tokenRate(db: Db, action: TokenAction, linkId: string, ip: string, now: Date): Promise<RateVerdict> {
   const slice = SLICE_SECONDS[action];
   const bucket = slice > 0 ? `:${Math.floor(now.getTime() / (slice * 1000))}` : "";
   return rateCheck(db, `application-page:${action}:${linkId}${bucket}`, { ip: ip || `link:${linkId}` });
@@ -342,13 +363,121 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export const templateNameRe = (name: string) => new RegExp(`^\\s*${name.trim().split(/\s+/).map(escapeRe).join("\\s*")}(?![A-Za-z0-9])`, "i");
 const signingUrl = (referenceId: unknown) => (typeof referenceId === "string" && referenceId ? `https://link.vibereach.io/documents/v1/${referenceId}?locale=en-US` : null);
 
+// ── Where the merchant is, after finish ──────────────────────────────────────
+export type PageStage = "answering" | "awaiting_signature" | "signed_need_statements" | "statements_received";
+export interface Progress {
+  /** null = could not be worked out from what we can read. Never a guess. */
+  stage: PageStage | null;
+  /** Only while unsigned, and only when we know it is unsigned. */
+  signingUrl: string | null;
+  signedAt: string | null;
+  /** The merchant's existing bank-statements link. Only once signed. Never minted here. */
+  statementsUrl: string | null;
+}
+const UNKNOWN: Progress = { stage: null, signingUrl: null, signedAt: null, statementsUrl: null };
+
+/**
+ * Database reads only — no GoHighLevel, no writes (email clients pre-fetch links,
+ * so `load` must be free). "Signed" is the row the signature sweep writes after
+ * reading GoHighLevel; nothing this module stamps when it hands over a signing
+ * link counts.
+ */
+async function progressFor(db: Db, link: Row, now: Date): Promise<Progress> {
+  const documentId = str(link.document_id);
+  if (!documentId) return UNKNOWN;
+  const { data: signed, error: sErr } = await db.from("ghl_doc_completions")
+    .select("signed_at, completed_seen_at").eq("document_id", documentId).limit(1);
+  if (sErr) {
+    console.warn("[application-page] signature record unreadable:", sErr.message);
+    return UNKNOWN;
+  }
+  const rec = ((signed ?? []) as Row[])[0];
+  if (!rec) return { stage: "awaiting_signature", signingUrl: str(link.signing_url) || null, signedAt: null, statementsUrl: null };
+
+  const signedAt = str(rec.signed_at) || str(rec.completed_seen_at) || null;
+  let statementsUrl: string | null = null;
+  {
+    const { data, error } = await db.from("merchant_bank_link_tokens").select("token, deal_id, expires_at")
+      .eq("customer_id", link.customer_id).gt("expires_at", now.toISOString()).order("expires_at", { ascending: false }).limit(20);
+    if (error) console.warn("[application-page] bank link unreadable:", error.message);
+    else {
+      const rows = (data ?? []) as LiveTokenRow[];
+      const pick = pickReusableToken(rows, (link.deal_id as string | null) ?? null, now.getTime()).match ?? rows[0] ?? null;
+      statementsUrl = pick ? bankLinkUrl(pick.token) : null;
+    }
+  }
+  const { data: stmts, error: dErr } = await db.from("customer_documents").select("id")
+    .eq("customer_id", link.customer_id).eq("document_type", "bank_statement").neq("status", "rejected").limit(1);
+  if (dErr) {
+    console.warn("[application-page] statements on file unreadable:", dErr.message);
+    return { stage: null, signingUrl: null, signedAt, statementsUrl };
+  }
+  return { stage: ((stmts ?? []) as Row[]).length ? "statements_received" : "signed_need_statements", signingUrl: null, signedAt, statementsUrl };
+}
+
+const CHECK_SIGNED_EVERY_MS = 60_000;
+
+/**
+ * "Has it been signed yet?" — asked by the page when the visitor comes back to
+ * the tab, because the sweep that normally finds a signature runs hourly.
+ *
+ * GoHighLevel cannot be asked about one document by id (ghlDocCompletions.ts), so
+ * this reads the newest page of COMPLETED documents — one call — and looks for
+ * this link's document in it. Found → recorded through recordCompletions, the
+ * same function the sweep and the webhook use, so it is one row whoever sees it
+ * first and the things that follow a signature happen once.
+ *
+ * Not found is not "unsigned" (the page is the newest 21), and unreadable is not
+ * "unsigned" either: both simply leave the stage as our record has it.
+ * At most one GoHighLevel read a minute per link — the page may ask as often as
+ * it likes, and a signed link never asks GoHighLevel again.
+ */
+async function checkSigned(deps: PageDeps, link: Row, state: string, now: Date): Promise<Reply> {
+  const { db } = deps;
+  if (state !== "completed") return reply({ ok: true, state, stage: "answering", signingUrl: null, signedAt: null, statementsUrl: null, checked: false });
+  const before = await progressFor(db, link, now);
+  const answer = (p: Progress, extra: Row) => reply({ ok: true, state, ...p, ...extra });
+  if (before.stage !== "awaiting_signature") return answer(before, { checked: false });
+
+  const last = Date.parse(str(link.signed_checked_at));
+  const wait = Number.isFinite(last) ? CHECK_SIGNED_EVERY_MS - (now.getTime() - last) : 0;
+  if (wait > 0) return answer(before, { checked: false, retryAfterSeconds: Math.ceil(wait / 1000) });
+  // Take the minute: compare-and-swap on the stamp, so two tabs asking at once make one read.
+  {
+    let q = db.from("application_links").update({ signed_checked_at: now.toISOString() }).eq("id", link.id);
+    q = link.signed_checked_at ? q.eq("signed_checked_at", link.signed_checked_at) : q.is("signed_checked_at", null);
+    const { data: won, error } = await q.select("id");
+    if (error || !((won ?? []) as Row[]).length) return answer(before, { checked: false, retryAfterSeconds: Math.ceil(CHECK_SIGNED_EVERY_MS / 1000) });
+  }
+
+  try {
+    const sig = deps.signatures ?? REAL_SIGNATURES;
+    const cfg = await (deps.getCfg ?? getGhlConfig)(db);
+    const crawl = await sig.crawl(cfg, { maxPages: 1 });
+    if (crawl.error) {
+      console.warn("[application-page] checkSigned: GoHighLevel unreadable:", crawl.error);
+      return answer(before, { checked: false });
+    }
+    const documentId = str(link.document_id);
+    const mine = flattenCompletions(crawl.docs.filter((d) => (d._id ?? d.documentId) === documentId));
+    if (!mine.length) return answer(before, { checked: true });
+    const rec = await sig.record(db, mine, { via: "application-page:checkSigned" });
+    if (rec.error) console.error("[application-page] checkSigned: signature not recorded:", rec.error);
+    // The answer is what our record now says — not what we just hoped we wrote.
+    return answer(await progressFor(db, link, now), { checked: true });
+  } catch (e) {
+    console.error("[application-page] checkSigned failed:", e instanceof Error ? e.message : String(e));
+    return answer(before, { checked: false });
+  }
+}
+
 // ── The handler ──────────────────────────────────────────────────────────────
 export async function handleApplicationPage(deps: PageDeps, req: { body: unknown; ip: string }): Promise<Reply> {
   const { db } = deps;
   const now = (deps.now ?? (() => new Date()))();
   const body = (req.body && typeof req.body === "object" ? req.body : {}) as Row;
   const action = str(body.action);
-  if (!["load", "save", "finish", "start"].includes(action)) return reply({ ok: false, reason: "bad_request", message: "Unknown action." }, 400);
+  if (!["load", "save", "finish", "start", "checkSigned"].includes(action)) return reply({ ok: false, reason: "bad_request", message: "Unknown action." }, 400);
 
   // Without the secret no link can be checked or made. Refuse everything.
   if (!deps.secret) {
@@ -363,7 +492,7 @@ export async function handleApplicationPage(deps: PageDeps, req: { body: unknown
   const linkId = await verifyToken(deps.secret, body.token);
   if (!linkId) return refuse("invalid_link", "This link is not valid. Please use the link from your email, or call us.", { state: "invalid" });
   // 2. rate limit (fail closed)
-  const rate = await tokenRate(db, action as "load" | "save" | "finish", linkId, req.ip, now);
+  const rate = await tokenRate(db, action as TokenAction, linkId, req.ip, now);
   if (!rate.ok) return rate.reply;
   // 3. the link
   const { data: link, error: lErr } = await db.from("application_links").select("*").eq("id", linkId).maybeSingle();
@@ -389,8 +518,14 @@ export async function handleApplicationPage(deps: PageDeps, req: { body: unknown
     product, productLabel: PRODUCT_LABELS[product], paper: lane.lane,
   };
 
+  if (action === "checkSigned") return await checkSigned(deps, link as Row, state, now);
+
   if (state === "completed") {
-    if (action === "load") return reply({ ok: true, ...head, view: null, gaps: [], completedAt: link.completed_at });
+    if (action === "load") {
+      // Sign → statements, in the browser: where they are, from what we can read.
+      const progress = await progressFor(db, link as Row, now);
+      return reply({ ok: true, ...head, view: null, gaps: [], completedAt: link.completed_at, ...progress });
+    }
     return refuse("completed", "This application has already been completed. Check your email for the document to sign, or call us.", { state });
   }
 
@@ -402,7 +537,7 @@ export async function handleApplicationPage(deps: PageDeps, req: { body: unknown
     if (error) console.warn("[application-page] open stamp failed:", error.message);
     const answers = answersForRow(row);
     return reply({
-      ok: true, ...head,
+      ok: true, ...head, stage: "answering" as PageStage,
       view: publicApplicationView(row),
       gaps: publicGapsFor(answers, product),
       // What `save` will accept, so the page does not offer an edit that is ignored.
@@ -657,6 +792,12 @@ async function finish(
   {
     const { error } = await db.from("application_links").update({ completed_at: stamp, document_id: documentId }).eq("id", linkId);
     if (error) console.error("[application-page] link completion stamp failed:", error.message);
+  }
+  if (signUrl) {
+    // Kept so the page can offer "Sign my application" again when they come back.
+    // On its own so a failure here cannot cost the completion stamp above.
+    const { error } = await db.from("application_links").update({ signing_url: signUrl }).eq("id", linkId);
+    if (error) console.error("[application-page] signing link not kept:", error.message);
   }
   {
     const { error } = await db.from("mca_applications").update({ merchant_completed_at: stamp }).eq("id", row.id);

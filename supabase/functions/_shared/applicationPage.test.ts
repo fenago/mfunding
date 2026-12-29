@@ -583,6 +583,9 @@ Deno.test("finish: stamps completion, logs it, pushes the fields — and bank st
     const link = db.tables.application_links[0];
     assertEquals(link.completed_at, NOW.toISOString());
     assertEquals(link.document_id, "doc_new");
+    // kept, so the page can offer "Sign my application" again when they come back
+    assertEquals(link.signing_url, r.body.signingUrl);
+    assert(String(link.signing_url).startsWith("https://link.vibereach.io/documents/v1/"));
     const app = db.tables.mca_applications[0];
     assertEquals(app.merchant_completed_at, NOW.toISOString());
 
@@ -999,6 +1002,180 @@ Deno.test("start: a GoHighLevel failure does not stop the merchant — the appli
     assert(typeof r.body.url === "string");
     assertEquals(db.tables.deals[0].ghl_contact_id ?? null, null);
   } finally { net.restore(); }
+});
+
+// ── After finish: where the merchant is (read, never assumed) ────────────────
+const SIGN_URL = "https://link.vibereach.io/documents/v1/ref_kept?locale=en-US";
+const BANK_TOKEN = "abcdefabcdefabcdefabcdefabcdefabcdef";
+const finished = (over: Partial<Record<string, Row[]>> = {}, linkPatch: Row = {}) => open({
+  application_links: [linkRow({ completed_at: "2026-12-29T13:00:00Z", document_id: "doc_app", signing_url: SIGN_URL, signed_checked_at: null, ...linkPatch })],
+  ghl_doc_completions: [], customer_documents: [],
+  merchant_bank_link_tokens: [{ token: BANK_TOKEN, customer_id: IDS.customer, deal_id: IDS.deal, expires_at: "2099-01-01T00:00:00Z" }],
+  ...over,
+});
+const SIGNED_ROW = { document_id: "doc_app", customer_id: IDS.customer, doc_name: "MCA V3", signed_at: "2026-12-29T14:00:00.000Z", completed_seen_at: "2026-12-29T14:20:00.000Z" };
+const progress = (b: Row) => [b.stage ?? null, b.signingUrl ?? null, b.signedAt ?? null, b.statementsUrl ?? null];
+
+Deno.test("load after finish: handing them the document is NOT a signature — no signed record means awaiting_signature, with the kept signing link", async () => {
+  const db = stubDb(finished());
+  const net = stubFetch();
+  try {
+    const r = await page(db, { token: TOKEN, action: "load" });
+    assertEquals([r.body.ok, r.body.state], [true, "completed"]);
+    assertEquals(progress(r.body), ["awaiting_signature", SIGN_URL, null, null]);
+    assertEquals(r.body.view, null);
+    assertEquals(net.calls.length, 0, "load called GoHighLevel");
+    assertEquals(db.writes.length, 0);
+  } finally { net.restore(); }
+});
+
+Deno.test("load after finish: signed is our signed-document record; statements received is a statement on file", async () => {
+  const bankUrl = `https://my.mfunding.net/connect-bank/${BANK_TOKEN}`;
+  {
+    const r = await page(stubDb(finished({ ghl_doc_completions: [SIGNED_ROW] })), { token: TOKEN, action: "load" });
+    assertEquals(progress(r.body), ["signed_need_statements", null, "2026-12-29T14:00:00.000Z", bankUrl]);
+  }
+  { // signed_at missing on the record: when we saw it is the time we have
+    const r = await page(stubDb(finished({ ghl_doc_completions: [{ ...SIGNED_ROW, signed_at: null }] })), { token: TOKEN, action: "load" });
+    assertEquals([r.body.stage, r.body.signedAt], ["signed_need_statements", "2026-12-29T14:20:00.000Z"]);
+  }
+  {
+    const r = await page(stubDb(finished({ ghl_doc_completions: [SIGNED_ROW], customer_documents: [{ id: "d1", customer_id: IDS.customer, document_type: "bank_statement", status: "pending" }] })), { token: TOKEN, action: "load" });
+    assertEquals(progress(r.body), ["statements_received", null, "2026-12-29T14:00:00.000Z", bankUrl]);
+  }
+  { // a rejected statement is not a statement on file; another merchant's is not theirs
+    const r = await page(stubDb(finished({ ghl_doc_completions: [SIGNED_ROW], customer_documents: [
+      { id: "d1", customer_id: IDS.customer, document_type: "bank_statement", status: "rejected" },
+      { id: "d2", customer_id: "someone-else", document_type: "bank_statement", status: "pending" },
+      { id: "d3", customer_id: IDS.customer, document_type: "photo_id", status: "pending" },
+    ] })), { token: TOKEN, action: "load" });
+    assertEquals(r.body.stage, "signed_need_statements");
+  }
+  { // statements on file but NOT signed: still awaiting the signature
+    const r = await page(stubDb(finished({ customer_documents: [{ id: "d1", customer_id: IDS.customer, document_type: "bank_statement", status: "pending" }] })), { token: TOKEN, action: "load" });
+    assertEquals(r.body.stage, "awaiting_signature");
+  }
+  { // no bank link on file: the stage is still said, and no link is invented (load mints nothing)
+    const db = stubDb(finished({ ghl_doc_completions: [SIGNED_ROW], merchant_bank_link_tokens: [] }));
+    const r = await page(db, { token: TOKEN, action: "load" });
+    assertEquals(progress(r.body), ["signed_need_statements", null, "2026-12-29T14:00:00.000Z", null]);
+    assertEquals(db.writes.length, 0);
+  }
+});
+
+Deno.test("load after finish: what cannot be read is not guessed — no stage, no signing link", async () => {
+  { // the signature record unreadable: neither 'sign' nor 'signed'
+    const r = await page(stubDb(finished({ ghl_doc_completions: [SIGNED_ROW] }), { fail: { "ghl_doc_completions:select": "timeout" } }), { token: TOKEN, action: "load" });
+    assertEquals([r.body.ok, r.body.state], [true, "completed"]);
+    assertEquals(progress(r.body), [null, null, null, null]);
+  }
+  { // signed, but the document list unreadable: signed is said, the statements stage is not
+    const r = await page(stubDb(finished({ ghl_doc_completions: [SIGNED_ROW] }), { fail: { "customer_documents:select": "timeout" } }), { token: TOKEN, action: "load" });
+    assertEquals([r.body.stage ?? null, r.body.signedAt], [null, "2026-12-29T14:00:00.000Z"]);
+  }
+  { // finished with no document on record: nothing to sign that we can point at
+    const r = await page(stubDb(finished({}, { document_id: null, signing_url: null })), { token: TOKEN, action: "load" });
+    assertEquals(progress(r.body), [null, null, null, null]);
+  }
+  { // an open link is still being answered
+    const r = await page(stubDb(open()), { token: TOKEN, action: "load" });
+    assertEquals([r.body.stage, r.body.signingUrl ?? null, r.body.signedAt ?? null], ["answering", null, null]);
+  }
+});
+
+// checkSigned — the page asks when the visitor comes back to the tab.
+function signatures(docs: Row[] | { error: string }) {
+  const seen = { crawls: 0, recorded: [] as Row[][] };
+  return {
+    seen,
+    reader: (db: ReturnType<typeof stubDb>) => ({
+      crawl: (_cfg: unknown, opts: { maxPages: number }) => {
+        seen.crawls++;
+        assertEquals(opts.maxPages, 1, "checkSigned read more than one page of GoHighLevel");
+        return Promise.resolve(Array.isArray(docs)
+          ? { docs, reportedTotal: docs.length, ghlCalls: 1, complete: false, error: null, dailyRemaining: 1000 }
+          : { docs: [], reportedTotal: null, ghlCalls: 1, complete: false, error: docs.error, dailyRemaining: null });
+      },
+      // Stands in for recordCompletions: the same table the sweep writes.
+      record: (_db: unknown, completions: Row[], opts: { via: string }) => {
+        seen.recorded.push(completions);
+        assertEquals(opts.via, "application-page:checkSigned");
+        for (const c of completions) db.tables.ghl_doc_completions.push({ document_id: c.documentId, customer_id: IDS.customer, doc_name: c.docName, signed_at: c.signedAt, completed_seen_at: NOW.toISOString() });
+        return Promise.resolve({ recorded: completions.length, error: null });
+      },
+    }),
+  };
+}
+const GHL_DOC = (id: string, hasCompleted: boolean) => ({ _id: id, name: "MCA V3 - Juniper Test Bakery LLC", status: hasCompleted ? "completed" : "viewed", recipients: [{ id: "ct_1", entityName: "contacts", email: "avery@example.com", hasCompleted, signedDate: hasCompleted ? "2026-12-29T14:58:00.000Z" : undefined }] });
+// deno-lint-ignore no-explicit-any
+const check = (db: ReturnType<typeof stubDb>, sig: ReturnType<typeof signatures>, at: Date = NOW) => handleApplicationPage({ db, secret: SECRET, now: () => at, getCfg, signatures: sig.reader(db) as any }, { body: { token: TOKEN, action: "checkSigned" }, ip: "203.0.113.7" });
+
+Deno.test("checkSigned: one GoHighLevel read finds the signature, records THIS document through the sweep's own recorder, and the stage moves", async () => {
+  const db = stubDb(finished());
+  const sig = signatures([GHL_DOC("doc_other", true), GHL_DOC("doc_app", true)]);
+  const r = await check(db, sig);
+  assertEquals([r.body.ok, r.body.checked], [true, true], JSON.stringify(r.body));
+  assertEquals(sig.seen.crawls, 1);
+  assertEquals(sig.seen.recorded.length, 1);
+  assertEquals(sig.seen.recorded[0].map((c) => [c.documentId, c.contactId, c.signedAt]), [["doc_app", "ct_1", "2026-12-29T14:58:00.000Z"]]);
+  assertEquals([r.body.stage, r.body.signedAt, r.body.signingUrl ?? null], ["signed_need_statements", "2026-12-29T14:58:00.000Z", null]);
+  assertEquals(db.tables.application_links[0].signed_checked_at, NOW.toISOString());
+
+  // already signed on our record: the next check costs GoHighLevel nothing
+  const again = await check(db, sig, new Date(NOW.getTime() + 5 * 60_000));
+  assertEquals([again.body.stage, again.body.checked], ["signed_need_statements", false]);
+  assertEquals(sig.seen.crawls, 1);
+});
+
+Deno.test("checkSigned: not signed yet stays awaiting_signature, and GoHighLevel is asked at most once a minute per link", async () => {
+  const db = stubDb(finished());
+  const sig = signatures([GHL_DOC("doc_other", true)]); // theirs is not among the completed
+  const first = await check(db, sig);
+  assertEquals([first.body.stage, first.body.checked, first.body.signingUrl], ["awaiting_signature", true, SIGN_URL]);
+  assertEquals(sig.seen.recorded.length, 0);
+  for (const seconds of [1, 30, 59]) {
+    const r = await check(db, sig, new Date(NOW.getTime() + seconds * 1000));
+    assertEquals([r.body.ok, r.body.stage, r.body.checked], [true, "awaiting_signature", false], `${seconds}s`);
+    assert(Number(r.body.retryAfterSeconds) > 0 && Number(r.body.retryAfterSeconds) <= 60);
+  }
+  assertEquals(sig.seen.crawls, 1, "GoHighLevel was read again inside the minute");
+  await check(db, sig, new Date(NOW.getTime() + 61_000));
+  assertEquals(sig.seen.crawls, 2);
+});
+
+Deno.test("checkSigned: an unreadable GoHighLevel is not 'unsigned' news and records nothing; an unsigned recipient is not a signature", async () => {
+  {
+    const db = stubDb(finished());
+    const sig = signatures({ error: "documents page 0 failed (500)" });
+    const r = await check(db, sig);
+    assertEquals([r.body.ok, r.body.checked, r.body.stage], [true, false, "awaiting_signature"]);
+    assertEquals(sig.seen.recorded.length, 0);
+  }
+  {
+    const db = stubDb(finished());
+    const sig = signatures([GHL_DOC("doc_app", false)]);
+    const r = await check(db, sig);
+    assertEquals([r.body.stage, r.body.signedAt ?? null], ["awaiting_signature", null]);
+    assertEquals(sig.seen.recorded.length, 0);
+  }
+});
+
+Deno.test("checkSigned: nothing to check means no GoHighLevel read — an open link, a link with no document, a bad token", async () => {
+  for (const [name, tables] of [
+    ["open link", open()],
+    ["no document", finished({}, { document_id: null, signing_url: null })],
+  ] as Array<[string, Record<string, Row[]>]>) {
+    const db = stubDb(tables);
+    const sig = signatures([GHL_DOC("doc_app", true)]);
+    const r = await check(db, sig);
+    assertEquals([r.body.ok, r.body.checked], [true, false], name);
+    assertEquals(sig.seen.crawls, 0, name);
+  }
+  const db = stubDb(finished());
+  const sig = signatures([GHL_DOC("doc_app", true)]);
+  const r = await handleApplicationPage({ db, secret: SECRET, now, getCfg, signatures: sig.reader(db) as never }, { body: { token: "nope", action: "checkSigned" }, ip: "203.0.113.7" });
+  assertEquals(r.body.reason, "invalid_link");
+  assertEquals(sig.seen.crawls + db.reads.length, 0);
 });
 
 // ── start: the GoHighLevel record, its tags, and the link email ──────────────

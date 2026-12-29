@@ -19,6 +19,8 @@ import { isFramed, isFramedStart, isStartPath, shouldPrompt } from "@/lib/measur
 import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider } from "@/lib/theme-context";
 import StartPage from "@/pages/StartPage";
+import StatementsStep from "@/components/application/StatementsStep";
+import { safeStatementsUrl, STATEMENTS_BUTTON, STATEMENTS_RECEIVED } from "@/components/application/statementsStepWords";
 import StartApplicationForm, { FINISH_LABEL, NEXT_HEADLINE, NEXT_LABEL, type StartOutcome } from "@/components/application/StartApplicationForm";
 import ApplyPage from "@/pages/ApplyPage";
 import { START_EXISTING } from "@/lib/applicationLinkClient";
@@ -428,6 +430,28 @@ export const checks: Check[] = [
       expect(composeCampaign("SYN-RT-2026-001", "?utm_source=google&utm_medium=cpc") === "SYN-RT-2026-001 | utm google/cpc", "campaign first, utm after");
       expect(composeCampaign(null, "?utm_campaign=spring&utm_source=fb") === "spring | utm fb" && composeCampaign(null, "?campaign=A&utm_campaign=B") === "A", "campaign from the query string");
       expect(composeCampaign(null, "") === null && (composeCampaign("x".repeat(200), "") ?? "").length === 120, "nothing is nothing; never over 120");
+    },
+  },
+  {
+    name: "statements step: shows only what the server said — the button goes to our own bank-statements page, and nothing is drawn for a stage it was not given",
+    run: () => {
+      const link = "https://my.mfunding.net/connect-bank/abcdefabcdefabcdefabcdefabcdefabcdef";
+      const step = (stage: string | null, statementsUrl: string | null = link) => html(<StatementsStep token="test-token" view={{ stage, statementsUrl }} />);
+      const needed = step("signed_need_statements");
+      expect(needed.includes(STATEMENTS_BUTTON) && needed.includes(`href="${link}"`), "the button, to the merchant's own link");
+      expect(/4 most recent months of business bank statements/.test(needed) && /Connect your bank or upload/.test(needed) && /reply to any email from us/.test(needed), "what to send and the three ways");
+      expect(!/target=/.test(needed), "same tab");
+      expect(!/\b(loans?|lend\w*|borrow\w*|approv\w*|guarantee\w*|rates?|fast|quick\w*|instant\w*|credit)\b/i.test(needed.replace(link, "")), `a lending word or a promise: ${around(needed, /\b(loans?|lend\w*|approv\w*|rates?|credit)\b/i)}`);
+      // No link from the server: no button is invented, and connecting a bank is not offered.
+      const noLink = step("signed_need_statements", null);
+      expect(!noLink.includes(STATEMENTS_BUTTON) && !/href="https/.test(noLink) && !/Connect your bank/.test(noLink) && /Reply to any email from us/.test(noLink), "without a link, only the way that needs none");
+      // A link that is not our bank-statements page is never put behind the button.
+      for (const bad of ["https://elsewhere.example/connect-bank/abcdefabcdefabcdefabcdef", "javascript:alert(1)", "https://my.mfunding.net/connect-bank/short", "http://my.mfunding.net/connect-bank/abcdefabcdefabcdefabcdef"]) {
+        expect(safeStatementsUrl(bad) === null && !step("signed_need_statements", bad).includes(STATEMENTS_BUTTON), `a foreign link was used: ${bad}`);
+      }
+      const received = step("statements_received");
+      expect(received.includes(STATEMENTS_RECEIVED) && !received.includes(STATEMENTS_BUTTON), "received: the thank-you, not the request");
+      for (const other of ["awaiting_signature", "answering", "signed", null]) expect(step(other) === "", `drew something for ${other}`);
     },
   },
   {
