@@ -44,7 +44,7 @@ import { applyAppAutofill } from "@/lib/appAutofill";
 import { seedApplicationFields, tenureMonths } from "@/lib/applicationSeed";
 import { dealFieldOf } from "@/lib/maskedDeal";
 import { copyFailureMessage, copyText } from "@/lib/merchantLinks";
-import { readLinkStatus, revokeApplicationLink, sendApplicationLink, type LinkStatus, type StatusRead } from "@/lib/applicationLinkClient";
+import { readLinkStatus, revokeApplicationLink, saveSecondOwner, sendApplicationLink, type LinkStatus, type StatusRead } from "@/lib/applicationLinkClient";
 import { NOT_EDITED_HERE, answersToRowPatch, productFromRow, productPatch, rowToAnswers } from "@/lib/universalAppStorage";
 import { getDealById } from "@/services/dealService";
 import type { DealWithCustomer } from "@/types/deals";
@@ -61,6 +61,7 @@ const PRODUCTS = Object.keys(PRODUCT_LABELS) as UProduct[];
 const PRODUCT_KEY = "product_requested";
 const HIDDEN_FIELDS = new Set<string>([...NOT_EDITED_HERE, "broker_disclosure_ack"]);
 const SSN = (key: string) => key.endsWith("_ssn");
+const OWNER2 = (key: string) => key.startsWith("owner2_");
 export const SSN_NOTE = "The owner enters their SSN on the document when they sign";
 
 type Value = Answers[string];
@@ -247,15 +248,19 @@ export default function UniversalApplication({ dealId, onClose, onSaved, onSent,
 
     const run = (async (): Promise<boolean> => {
       // An SSN is never written from this screen.
-      const keys = [...new Set([...dirty.current, ...pending.current])].filter((k) => !SSN(k));
+      const all = [...new Set([...dirty.current, ...pending.current])].filter((k) => !SSN(k));
+      // The second owner is saved by the server (it merges the stored list there, so
+      // that list — which holds that person's SSN — never comes to this browser).
+      const ownerKeys = all.filter(OWNER2);
+      const keys = all.filter((k) => !OWNER2(k));
       const creating = appId.current === null;
       const snapshot = { ...answersRef.current };
       const withProduct = productDirty.current ? productRef.current : null;
       const first = answersToRowPatch(snapshot, keys, jsonBase.current);
-      const hasWork = first.written.length > 0 || withProduct !== null;
+      const hasWork = first.written.length > 0 || withProduct !== null || ownerKeys.length > 0;
       setFieldErrors((prev) => {
         const next = { ...prev };
-        for (const k of keys) delete next[k];
+        for (const k of all) delete next[k];
         return { ...next, ...first.rejected };
       });
       // An answer that cannot be saved stays in its box, with the reason under it,
@@ -264,16 +269,12 @@ export default function UniversalApplication({ dealId, onClose, onSaved, onSent,
 
       setSave({ kind: "saving" });
       try {
-        let built = first;
+        const built = first;
         const id = await saveApplication({
           applicationId: appId.current,
           dealId,
           customerId: deal.customer_id ?? null,
-          touchesOwners: first.touchesOwners,
-          buildPatch: (owners) => {
-            if (owners !== undefined) built = answersToRowPatch(snapshot, keys, { ...jsonBase.current, additional_owners: owners });
-            return { ...built.patch, ...(withProduct ? productPatch(withProduct) : {}) };
-          },
+          patch: { ...built.patch, ...(withProduct ? productPatch(withProduct) : {}) },
         });
         appId.current = id;
         for (const col of ["equipment", "purchase_details"] as const) if (col in built.patch) jsonBase.current[col] = built.patch[col];
@@ -283,6 +284,21 @@ export default function UniversalApplication({ dealId, onClose, onSaved, onSent,
           if (answersRef.current[k] === snapshot[k]) dirty.current.delete(k);
         }
         if (withProduct && productRef.current === withProduct) productDirty.current = false;
+
+        let ownerRejected = 0;
+        if (ownerKeys.length > 0) {
+          const blank = (v: Value) => v === undefined || v === null || v === "";
+          const posted = Object.fromEntries(ownerKeys.map((k) => [k, blank(snapshot[k]) ? null : (snapshot[k] as string | number | boolean)]));
+          const o = await saveSecondOwner(dealId, posted);
+          ownerRejected = o.rejected.length;
+          if (ownerRejected > 0) setFieldErrors((prev) => ({ ...prev, ...Object.fromEntries(o.rejected.map((r) => [r.key, r.why])) }));
+          const refused = new Set(o.rejected.map((r) => r.key));
+          for (const k of ownerKeys) {
+            if (refused.has(k)) continue; // stays unsaved, with the reason under the box
+            pending.current.delete(k);
+            if (answersRef.current[k] === snapshot[k]) dirty.current.delete(k);
+          }
+        }
 
         // The ask, the use of funds and the revenue also live on the deal / customer.
         const dealPatch: Record<string, unknown> = {};
@@ -310,7 +326,7 @@ export default function UniversalApplication({ dealId, onClose, onSaved, onSent,
         } else savedSinceNotify.current = true;
         // A brand-new application: ask the server once what it now sees.
         if (creating) void refreshStatus();
-        return Object.keys(built.rejected).length === 0;
+        return Object.keys(built.rejected).length === 0 && ownerRejected === 0;
       } catch (e) {
         // Nothing typed is lost: the answers stay on screen and stay marked unsaved.
         setSave({ kind: "error", message: e instanceof Error ? e.message : "The save did not go through." });

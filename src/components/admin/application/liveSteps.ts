@@ -30,7 +30,8 @@ export function liveSteps(local: StageStatus[], server: ServerStep[] | null, why
     if (why) return { ...blank, blockers: [why === "fresh" ? NOT_SAVED_YET : CHECKING] };
     const theirs = server?.find((x) => x.stage === "sign");
     if (!theirs) return { ...blank, blockers: [NOT_CHECKED] };
-    const missing = theirs.missing.filter((k) => !k.endsWith("_ssn")); // typed by the owner on the document itself
+    // The server may name a missing line by key or by label. The SSN is typed by the owner on the document itself.
+    const missing = theirs.missing.filter((k) => !/(_ssn$|\bSSN\b|social security)/i.test(k));
     const blockers = [...theirs.blockers];
     if (missing.length > 0) blockers.push(`The merchant still has to answer: ${missing.map(labelFor).join(", ")}.`);
     return { ...blank, ready: theirs.ready, blockers };

@@ -167,6 +167,25 @@ export async function revokeApplicationLink(dealId: string): Promise<void> {
   if (isObj(data) && data.ok === false) throw new Error(str(data.message) ?? str(data.error) ?? `Not revoked (${String(data.reason ?? "refused").replace(/_/g, " ")}).`);
 }
 
+export type SecondOwnerSave = { saved: string[]; cleared: string[]; ignored: string[]; rejected: { key: string; why: string }[] };
+
+/**
+ * Save second-owner answers. The server merges them into the stored owners list
+ * (which holds that person's SSN), so the list is never read into the browser.
+ * A value saves; null clears that one line. Throws with the server's words when
+ * nothing could be saved.
+ */
+export async function saveSecondOwner(dealId: string, answers: Record<string, string | number | boolean | null>): Promise<SecondOwnerSave> {
+  const data = await invoke("application-link", { action: "saveOwner2", dealId, answers });
+  if (!isObj(data) || data.ok !== true) {
+    throw new Error((isObj(data) && (str(data.message) ?? str(data.error))) || "The second owner's details were not saved. Nothing was changed.");
+  }
+  const rejected = Array.isArray(data.rejected)
+    ? data.rejected.flatMap((r) => (isObj(r) && typeof r.key === "string" ? [{ key: r.key, why: str(r.why) ?? "that answer was not accepted" }] : []))
+    : [];
+  return { saved: strList(data.saved), cleared: strList(data.cleared), ignored: strList(data.ignored), rejected };
+}
+
 // ── The merchant's page ──────────────────────────────────────────────────────
 export type GapInput = "text" | "number" | "money" | "date" | "select" | "yesno" | "phone" | "email" | "state" | "percent";
 export type Gap = { key: string; label: string; input: GapInput; options?: string[]; help?: string };

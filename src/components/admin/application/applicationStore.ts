@@ -33,39 +33,19 @@ function idOnly(builder: Returning): PromiseLike<IdResult> & { select: () => Pro
 }
 
 /**
- * The stored owners list, for merging a second-owner answer into.
- *
- * ⚠ This is the one read that brings a second owner's SSN into the browser's
- * memory (it lives inside the list). It runs only at the moment a second-owner
- * answer is being saved, the result is merged and written straight back, and it is
- * never put in React state or drawn. A server-side merge would remove it.
- */
-async function storedOwners(applicationId: string): Promise<unknown> {
-  const { data, error } = await supabase.from("mca_applications").select("additional_owners").eq("id", applicationId).maybeSingle();
-  if (error) throw new Error(`The second owner's saved details could not be read (${error.message}), so nothing was changed.`);
-  return (data as Row | null)?.additional_owners ?? null;
-}
-
-/**
  * Save one patch. Creates the draft row the first time. Returns the row id.
- * `buildPatch` is called with the stored owners list when (and only when) the
- * patch touches the second owner.
+ * The second owner is NOT saved here — see saveSecondOwner in @/lib/applicationLinkClient:
+ * the server merges that list, so it never has to be read into a browser.
  */
-export async function saveApplication(args: {
-  applicationId: string | null;
-  dealId: string;
-  customerId: string | null;
-  touchesOwners: boolean;
-  buildPatch: (owners: unknown) => Row;
-}): Promise<string> {
-  const { applicationId, dealId, customerId, touchesOwners, buildPatch } = args;
+export async function saveApplication(args: { applicationId: string | null; dealId: string; customerId: string | null; patch: Row }): Promise<string> {
+  const { applicationId, dealId, customerId, patch } = args;
   if (applicationId) {
-    const patch = buildPatch(touchesOwners ? await storedOwners(applicationId) : undefined);
-    await mustWrite("save the application", idOnly(supabase.from("mca_applications").update(patch).eq("id", applicationId)));
+    if (Object.keys(patch).length > 0) {
+      await mustWrite("save the application", idOnly(supabase.from("mca_applications").update(patch).eq("id", applicationId)));
+    }
     return applicationId;
   }
-  const body = { ...buildPatch(undefined), deal_id: dealId, customer_id: customerId, status: "draft" };
-  const rows = await mustWrite<{ id: string }>("save the application", idOnly(supabase.from("mca_applications").insert(body)));
+  const rows = await mustWrite<{ id: string }>("save the application", idOnly(supabase.from("mca_applications").insert({ ...patch, deal_id: dealId, customer_id: customerId, status: "draft" })));
   const id = rows[0]?.id;
   if (!id) throw new Error("The application was saved but its id did not come back. Close and reopen before typing more.");
   return id;
