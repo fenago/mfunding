@@ -16,6 +16,7 @@ import {
   Bar, BarChart, CartesianGrid, Cell, Legend, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import { useUserProfile } from "@/context/UserProfileContext";
+import CampaignVerdictPanel from "@/components/admin/CampaignVerdictPanel";
 import {
   CHANNEL_META, SELECTABLE_CHANNELS, listCampaigns, saveCampaign,
   type Campaign, type CampaignChannel, type CampaignStatus, type ServicingMode, STATUSES,
@@ -154,6 +155,7 @@ export default function CampaignScorecardPage() {
           ) : (
             <>
               <HeadlineStrip rows={visible} combined={combined} />
+              <CampaignVerdictPanel rows={rows} />
               <div className="grid grid-cols-1 xl:grid-cols-5 gap-5">
                 <Card className="xl:col-span-2" title="Funnel" right={
                   <select value={focus} onChange={(e) => setFocus(e.target.value)} className="text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900">
