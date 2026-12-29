@@ -8,6 +8,7 @@
 // change). Only the newest row per deal is touched: older versions stay as they were,
 // unless --row=<deal_underwriting.id> names one (repeatable) — then exactly those rows.
 import { buildUnderwritingFit } from "../supabase/functions/_shared/productFit/underwritingFit.ts";
+import { readStatedFacts } from "../supabase/functions/_shared/productFit/statedFacts.ts";
 import { parseMarketplacesLive } from "../supabase/functions/_shared/productFit/marketplaceCatalog.ts";
 
 const REF = "ehibjeonqpqskhcvizow";
@@ -33,12 +34,12 @@ const KEYS = [
   "worst_month_revenue", "est_open_positions", "est_outstanding_low", "est_outstanding_mid", "est_outstanding_high", "debt_service_pct",
   "max_affordable_advance", "scenarios", "affordability", "conservative_max_affordable_advance", "collection_activity",
   "latest_statement_month", "latest_month_is_partial", "questionable_revenue_by_payer", "document_ledger", "active_positions",
-  // uwFit/v2 reads these too. Without them a backfill would recompute with no credit-shape
+  // uwFit/v2+ reads these too. Without them a backfill would recompute with no credit-shape
   // read (months_covered) and no cross-check against the run's own funder exclusions (profile).
-  "months_covered",
+  "months_covered", "other_obligations_monthly",
 ];
 const rows = await sql(`
-  select u.id, d.deal_number, d.amount_requested, d.use_of_funds,
+  select u.id, d.deal_number, d.amount_requested, d.use_of_funds, d.lead_qual, d.underwriting_context,
          c.monthly_revenue, c.annual_revenue, c.time_in_business, c.credit_score_range, c.industry,
          coalesce(u.metrics->'profile'->>'merchant_state', c.address_state) as state,
          (select count(*) from customer_documents cd where cd.customer_id = d.customer_id and cd.document_type = 'other' and cd.status is distinct from 'rejected') as other_docs,
@@ -73,6 +74,7 @@ for (const r of rows) {
     marketplacesLive: mkt.live,
     metrics: r.metrics, ask: num(r.amount_requested), useOfFunds: r.use_of_funds,
     stated: { monthlyRevenue: num(r.monthly_revenue), annualRevenue: num(r.annual_revenue), monthsInBusiness: num(r.time_in_business), creditScore: r.credit_score_range, state: r.state, industry: r.industry },
+    statedFacts: readStatedFacts({ leadQual: r.lead_qual, notes: r.underwriting_context }),
     otherDocs: { count: Number(r.other_docs), names: [] },
   });
   console.log(`${r.deal_number}  ${fit.status.padEnd(10)} ${fit.recommendation.headline}`);

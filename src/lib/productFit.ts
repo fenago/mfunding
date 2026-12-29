@@ -76,6 +76,30 @@ export const ASSET_MIN = 10_000;
 export const ASSET_PROPERTY_MIN = 100_000;
 export const ASSET_PROPERTY_MAX = 20_000_000;
 export const ASSET_MAX = 10_000_000;
+/**
+ * PAYOFF SIZING (owner, 2026-12-29). A credit product that PAYS OFF the open advances
+ * REPLACES their payments; it does not stack on top of them. Bounds on the amount:
+ *   · the underwriter's own consolidation test (underwrite-deal REFI_*): 1.45× payback
+ *     over 24 months at ≤15% of average revenue, and ≤22% of the WORST month;
+ *   · our 36-month credit estimate, with only the advance payments removed — other
+ *     recurring debt (metrics.other_obligations_monthly) stays.
+ * The tightest one wins, and it must be enough to clear the balance.
+ */
+export const RULE_PAYOFF_FACTOR = 1.45;
+export const RULE_PAYOFF_TERM_MONTHS = 24;
+export const RULE_PAYOFF_REV_SHARE = 0.15;
+export const RULE_PAYOFF_WORST_MONTH_SHARE = 0.22;
+/**
+ * What a funder has TOLD us about payoff files (never an approval of any one file).
+ * 1 West: the owner spoke with Mike Bernier, reported 2026-12-29 — on a file with 6 open
+ * advances asking $100K, with the payoff they might get the full amount. Verbal, not in writing.
+ */
+export const FUNDER_PAYOFF_WORD: Record<string, { ask: string; detail: string }> = {
+  "1 West": {
+    ask: "said by phone it may work with the payoff",
+    detail: "Mike Bernier (1 West) told the owner by phone (reported 2026-12-29) that a file with 6 open advances might get its full $100K with a payoff. Verbal, and about that file only",
+  },
+};
 /** Statements whose latest month is older than this are stale for a submission. */
 export const RULE_STALE_STATEMENT_DAYS = 45;
 /**
@@ -135,11 +159,20 @@ export type FitInput = {
   monthsInBusiness?: number | null;
   /** Free text like "650-699", "700+", "Under 500", "620". */
   creditScore?: string | number | null;
+  /** Set when creditScore is only what the merchant SAID; names where ("the call notes"). It then never passes
+   *  or fails a floor — every credit gate stays a "confirm". */
+  creditStatedIn?: string | null;
   state?: string | null;
   useOfFunds?: UseOfFunds | null;
   wantsSpeed?: boolean | null;
   existingPositions?: number | null;
   owedOnAdvances?: number | null;
+  /** What the merchant SAYS is owed across every open advance, and where they said it. The higher of this and
+   *  our estimate is what a payoff has to clear. */
+  owedStated?: number | null;
+  owedStatedIn?: string | null;
+  /** Recurring non-advance debt payments per month: a payoff of the advances does not remove these. */
+  otherObligationsMonthly?: number | null;
   /** Existing debt service as % of revenue, when verified. */
   debtServicePct?: number | null;
   negDaysLast3?: number | null;
@@ -213,7 +246,7 @@ export type Gate = {
   cite: Cite | null;
   /** "state" = the state-coverage gate (lines.ts STATE_COVERAGE); "run" = this underwriting run ruled the funder out;
    *  "registration" = OUR broker registration for this state × product (lines.ts BROKER_FILING). */
-  kind?: "state" | "run" | "registration";
+  kind?: "state" | "run" | "registration" | "payoff";
 };
 
 export type Verdict = "fits" | "fits_if" | "no" | "stop";
@@ -226,6 +259,20 @@ export type FunderFit = {
   verdict: Verdict;
   gates: Gate[];
   reach: Range | null;
+};
+
+/** This line only works by PAYING OFF the open advances (sized as replacing their payments). */
+export type Payoff = {
+  /** What has to be cleared: the higher of our estimate and the merchant's figure. */
+  balance: number;
+  estimate: number | null;
+  stated: number | null;
+  statedIn: string | null;
+  /** The most this file carries once the advance payments are gone. */
+  supports: number;
+  /** Advance payments that stop. */
+  monthlyNow: number | null;
+  positions: number;
 };
 
 export type LineFit = {
@@ -252,6 +299,7 @@ export type LineFit = {
   cautions: string[];
   /** True when the cautions pushed this credit line behind the advance lines. */
   demoted: boolean;
+  payoff?: Payoff | null;
 };
 
 export type HardStop = { title: string; body: string; scope: "advance" | "all" };
@@ -369,7 +417,7 @@ export function normalizeUseOfFunds(v: string | null | undefined): UseOfFunds | 
 /** Annuity present value: principal supportable by `payment` per month. */
 const pvAnnuity = (payment: number, r: number, months: number) => (payment * (1 - Math.pow(1 + r, -months))) / r;
 /** Amortised monthly payment for `principal`. */
-const amortPayment = (principal: number, r: number, months: number) => (principal * r) / (1 - Math.pow(1 + r, -months));
+export const amortPayment = (principal: number, r: number, months: number) => (principal * r) / (1 - Math.pow(1 + r, -months));
 
 const STATE_ALIASES: Record<string, string> = { texas: "TX", "north dakota": "ND", california: "CA", "new york": "NY", oregon: "OR" };
 const normState = (s: string | null | undefined): string | null => {
@@ -411,6 +459,11 @@ function gateMax(label: string, value: number | null, max: number, unit: string,
 function gateCredit(ctx: Ctx, min: number, c: Cite): Gate {
   const label = `Credit ${min}+`;
   if (!ctx.credit) return { label, status: "unknown", detail: `need ${min}+`, ask: "What's your credit score, roughly?", cite: c };
+  if (ctx.i.creditStatedIn) {
+    const said = `merchant says ${String(ctx.i.creditScore).trim()} (${ctx.i.creditStatedIn}, not verified)`;
+    const where = ctx.credit.low >= min ? `would clear ${min}` : ctx.credit.high < min ? `under the ${min} floor` : `may or may not clear ${min}`;
+    return { label, status: "unknown", detail: `${said} — ${where}`, ask: `Verify the credit score: ${said}, ${where}`, cite: c };
+  }
   if (ctx.credit.low >= min) return { label, status: "pass", detail: `${ctx.credit.low}+ ≥ ${min}`, cite: c };
   if (ctx.credit.high < min) return { label, status: "fail", detail: `≤ ${ctx.credit.high} < ${min}`, cite: c };
   return { label, status: "unknown", detail: `band ${ctx.credit.low}–${ctx.credit.high} straddles ${min}`, ask: `Is your score above ${min}?`, cite: c };
@@ -669,6 +722,47 @@ export function creditReach(i: FitInput): Range | null {
   };
 }
 
+/** The balance a payoff has to clear: the higher of our estimate and what the merchant says. */
+export function balanceToClear(i: FitInput): number | null {
+  const xs = [n(i.owedOnAdvances), n(i.owedStated)].filter((x): x is number => x !== null && x > 0);
+  return xs.length ? Math.max(...xs) : null;
+}
+
+/**
+ * Can credit REPLACE the open advances? Verified runs only (a payoff is sized on
+ * measured payments). Null = not a payoff file, or the numbers cannot carry it.
+ * Never while a debt-settlement program runs: those balances are being negotiated.
+ */
+export function payoffOf(i: FitInput): Payoff | null {
+  const rev = n(i.monthlyRevenue);
+  const positions = n(i.existingPositions) ?? 0;
+  const balance = balanceToClear(i);
+  if (i.revenueSource !== "verified" || i.inDebtSettlement || rev === null || rev <= 0 || positions <= 0 || balance === null) return null;
+  const perMonth = RULE_PAYOFF_TERM_MONTHS / RULE_PAYOFF_FACTOR;
+  const room = Math.max(0, RULE_DEBT_SERVICE_CAP.high * rev - (n(i.otherObligationsMonthly) ?? 0));
+  const caps = [rev * RULE_PAYOFF_REV_SHARE * perMonth, pvAnnuity(room, RULE_CREDIT_RATE_MONTHLY.high, RULE_CREDIT_TERM_MONTHS)];
+  const worst = n(i.worstMonthRevenue);
+  if (worst !== null) caps.push(Math.max(0, worst) * RULE_PAYOFF_WORST_MONTH_SHARE * perMonth);
+  const supports = Math.min(...caps);
+  if (supports < balance) return null;
+  return {
+    balance, supports, positions,
+    estimate: n(i.owedOnAdvances), stated: n(i.owedStated), statedIn: i.owedStatedIn ?? null,
+    monthlyNow: existingDebtMonthly(i, rev),
+  };
+}
+
+/**
+ * How much a payoff deal is FOR: the full ask when the statements carry it once the advance
+ * payments are gone (owner, 2026-12-29 — clearing the balance is the minimum, not the offer),
+ * never less than what clears every advance, never more than the file supports.
+ */
+export function payoffDealAmount(p: Payoff, ask: number | null): number {
+  const clears = Math.min(Math.ceil(p.balance / 1_000) * 1_000, Math.floor(p.supports));
+  if (ask === null || ask <= clears) return clears;
+  return Math.max(clears, ask <= p.supports ? ask : Math.floor(p.supports / 1_000) * 1_000);
+}
+
 const clip = (r: Range | null, fmin: number, fmax: number): Range | null =>
   r ? { low: Math.min(Math.max(r.low, fmin), fmax), high: Math.min(r.high, fmax) } : null;
 
@@ -812,31 +906,14 @@ function buildBridge(ctx: Ctx, line: ProductLine, adv: Range | null): Built {
   return { product: "Bridge advance", reach: adv, funders: [funder(ctx, line, "primary", len, lReach), funder(ctx, line, "secondary", lcf, cReach), oneWest(ctx, line, "bridge", adv)] };
 }
 
-// Term & LOC order (owner's ruling 2026-12-06): 1 West PRIMARY so a file can
-// start immediately; UCS (`secondary`) and GoKapital (`secondary2`) behind it.
+// Term & LOC order: 1 West PRIMARY (owner's ruling 2026-12-06), GoKapital behind it.
+// United Capital Source is NOT considered here — owner, 2026-12-29: "just get rid of them."
+// (Their lines.ts slot, agreement and lender record are untouched; this is routing only.)
 function buildTerm(ctx: Ctx, line: ProductLine, cred: Range | null): Built {
   const use = ctx.i.useOfFunds;
-  if (use === "equipment") {
-    const g: Gate[] = [
-      gateMin("3+ months trading", ctx.tib, 3, " mo", cite("term", "secondary", "Also"), "How long have you been in business?"),
-      gateCredit(ctx, 575, cite("term", "secondary", "Also")),
-    ];
-    // Equipment is secured by the asset — size off affordability, up to $10M.
-    const r = clip(cred, 0, 10_000_000);
-    g.push(gateAmount(ctx, r, 0, 10_000_000, cite("term", "secondary", "Also"), ""));
-    return { product: "Equipment financing", reach: cred, funders: [oneWest(ctx, line, "term", cred, "primary", "Equipment financing"), funder(ctx, line, "secondary", g, r, "Equipment financing")] };
-  }
+  if (use === "equipment")
+    return { product: "Equipment financing", reach: cred, funders: [oneWest(ctx, line, "term", cred, "primary", "Equipment financing")] };
   const loc = use === "inventory";
-  const ucs: Gate[] = [
-    gateMin("12+ months trading", ctx.tib, 12, " mo", cite("term", "secondary", "Time in business"), "How long have you been in business?"),
-    gateCredit(ctx, 575, cite("term", "secondary", "Credit")),
-    gateMin("$25K+/mo revenue", ctx.rev, 25_000, "$", cite("term", "secondary", "Revenue"), "What are your monthly deposits?"),
-  ];
-  const uMin = loc ? 1_000 : 5_000;
-  const uMax = loc ? 1_000_000 : 10_000_000;
-  const uReach = clip(cred, uMin, uMax);
-  ucs.push(gateAmount(ctx, uReach, uMin, uMax, cite("term", "secondary", loc ? "Line of credit" : "Term loan"), ""));
-
   const gk: Gate[] = loc
     ? [
         gateMin("36+ months trading", ctx.tib, 36, " mo", cite("term", "secondary2", "Line of credit — CONTESTED"), "How long have you been in business?"),
@@ -858,7 +935,7 @@ function buildTerm(ctx: Ctx, line: ProductLine, cred: Range | null): Built {
   return {
     product,
     reach: cred,
-    funders: [oneWest(ctx, line, "term", cred, "primary", product), funder(ctx, line, "secondary", ucs, uReach, product), funder(ctx, line, "secondary2", gk, gReach, product)],
+    funders: [oneWest(ctx, line, "term", cred, "primary", product), funder(ctx, line, "secondary2", gk, gReach, product)],
   };
 }
 
@@ -950,13 +1027,19 @@ function buildGig(ctx: Ctx, line: ProductLine, adv: Range | null): Built {
 }
 
 function buildRelief(ctx: Ctx, line: ProductLine): Built {
-  const owed = n(ctx.i.owedOnAdvances);
+  const est = n(ctx.i.owedOnAdvances);
+  const owed = balanceToClear(ctx.i) ?? est;
+  // A minimum met only on the merchant's own figure is a question for the payoff letters, never a pass.
+  const onHisWord = (min: number) => owed !== null && owed >= min && (est === null || est < min);
+  const hisWord = `merchant says ${money(owed ?? 0)} (${ctx.i.owedStatedIn ?? "stated"})${est !== null ? `; our estimate from the debits is ${money(est)}` : ""} — payoff letters decide`;
   const wantsConsol = ctx.i.useOfFunds === "consolidation";
   const dsp = n(ctx.i.debtServicePct);
   const crushing = dsp !== null && dsp / 100 >= RULE_RELIEF_DEBT_SERVICE;
   const restruct: Gate[] = [
     owed === null
       ? { label: "$50K+ of advance debt", status: wantsConsol || crushing ? "unknown" : "fail", detail: wantsConsol || crushing ? "balance unknown" : "no existing advance debt on file", ask: "Roughly how much do you still owe across your advances?", cite: cite("relief", "primary", "Qualifier") }
+      : onHisWord(50_000)
+        ? { label: "$50K+ of advance debt", status: "unknown", detail: hisWord, ask: "Get payoff letters on every open advance", cite: cite("relief", "primary", "Qualifier") }
       : owed >= 50_000
         ? { label: "$50K+ of advance debt", status: "pass", detail: `${money(owed)} owed`, cite: cite("relief", "primary", "Qualifier") }
         : { label: "$50K+ of advance debt", status: "fail", detail: `${money(owed)} owed < $50K`, cite: cite("relief", "primary", "Qualifier") },
@@ -973,6 +1056,8 @@ function buildRelief(ctx: Ctx, line: ProductLine): Built {
     gateMin("$250K+/yr revenue", ctx.rev === null ? null : ctx.rev * 12, 250_000, "$", cite("relief", "secondary", "Revenue"), "What are your annual sales?"),
     owed === null
       ? { label: "$100K+ to refinance", status: "unknown", detail: "minimum $100K", ask: "Roughly how much do you owe?", cite: cite("relief", "secondary", "Amount") }
+      : onHisWord(100_000)
+        ? { label: "$100K+ to refinance", status: "unknown", detail: hisWord, ask: "Get payoff letters on every open advance", cite: cite("relief", "secondary", "Amount") }
       : owed >= 100_000
         ? { label: "$100K+ to refinance", status: "pass", detail: `${money(owed)}`, cite: cite("relief", "secondary", "Amount") }
         : { label: "$100K+ to refinance", status: "fail", detail: `${money(owed)} < $100K`, cite: cite("relief", "secondary", "Amount") },
@@ -1156,11 +1241,45 @@ export function evaluateProductFit(input: FitInput): FitResult {
   const dsp = n(input.debtServicePct);
   const needsRelief = input.useOfFunds === "consolidation" || (owed !== null && owed >= 50_000) || (dsp !== null && dsp / 100 >= RULE_RELIEF_DEBT_SERVICE);
 
+  // ── Term & LOC: new money on top, or a payoff that replaces the advances? ──
+  // Asked to consolidate → sized as a payoff. Otherwise only when new money on top
+  // does not work. The payoff's own cap replaces the run's ceiling, because that
+  // ceiling is "revenue share MINUS the advance payments" — the payments it removes.
+  const stackedTerm = assemble("term", buildTerm(ctx, byId("term"), cred), ctx, stops);
+  const payoff = input.useOfFunds === "equipment" ? null : payoffOf(input);
+  let term = stackedTerm;
+  if (payoff && (input.useOfFunds === "consolidation" || stackedTerm.verdict === "no")) {
+    const need = payoffDealAmount(payoff, ctx.ask);
+    // The gates test the amount the payoff needs, not a smaller ask that would leave advances open.
+    const pctx: Ctx = { ...ctx, ask: need, target: { ...ctx.target, credit: need } };
+    const built = buildTerm(pctx, byId("term"), { low: payoff.balance, high: payoff.supports });
+    for (const f of built.funders) {
+      const word = FUNDER_PAYOFF_WORD[f.name];
+      f.gates.push(
+        {
+          kind: "payoff", label: `Payoff letters on ${payoff.positions} open position${payoff.positions === 1 ? "" : "s"}`, status: "unknown",
+          detail: `about ${money(payoff.balance)} to clear — an estimate until the letters are in`,
+          ask: `Get a payoff letter for each of the ${payoff.positions} open position${payoff.positions === 1 ? "" : "s"}`, cite: null,
+        },
+        {
+          kind: "payoff", label: `${f.name} will pay off the open advances`, status: "unknown",
+          detail: word ? word.detail : `whether ${f.name} takes a file with ${payoff.positions} open position${payoff.positions === 1 ? "" : "s"} and pays them off is not on file`,
+          ask: word
+            ? `Get ${f.name}'s yes on this file in writing: about ${money(need)}, ${payoff.positions} open position${payoff.positions === 1 ? "" : "s"}, and they pay them off at closing (${word.ask})`
+            : `Ask ${f.name} whether they take a file with ${payoff.positions} open position${payoff.positions === 1 ? "" : "s"} and pay them off at closing`, cite: null,
+        },
+      );
+      f.verdict = verdictOf(f.gates);
+    }
+    const viaPayoff = assemble("term", built, pctx, stops);
+    if (viaPayoff.verdict === "fits_if") term = { ...viaPayoff, payoff };
+  }
+
   const lines: LineFit[] = [
     assemble("micro", buildMicro(ctx, byId("micro"), adv), ctx, stops),
     assemble("wc", buildWc(ctx, byId("wc"), adv), ctx, stops),
     assemble("bridge", buildBridge(ctx, byId("bridge"), adv), ctx, stops),
-    assemble("term", buildTerm(ctx, byId("term"), cred), ctx, stops),
+    term,
     assemble("asset", buildAsset(ctx, byId("asset")), ctx, stops),
     assemble("gig", buildGig(ctx, byId("gig"), adv), ctx, stops),
     assemble("relief", buildRelief(ctx, byId("relief")), ctx, stops),
@@ -1190,7 +1309,8 @@ export function evaluateProductFit(input: FitInput): FitResult {
   for (const l of lines) {
     if (l.vocab !== "credit") continue;
     l.cautions = cautions.map((c) => c.text);
-    l.demoted = !creditShaped && viableV(l) === 0 && lines.some((x) => x.vocab === "advance" && viableV(x) === 0);
+    // A payoff the merchant did not ask for never outranks an advance that already fits.
+    l.demoted = (!creditShaped || (!!l.payoff && input.useOfFunds !== "consolidation")) && viableV(l) === 0 && lines.some((x) => x.vocab === "advance" && viableV(x) === 0);
   }
   const unverified = (l: LineFit) => (l.funders.find((f) => f.verdict !== "no")?.gates ?? []).filter((g) => g.status === "unknown").length;
   const ranked = [...lines].sort((a, b) => {
@@ -1268,8 +1388,8 @@ function realityCheck(ctx: Ctx, adv: Range | null, multiple: number | null): Rea
   if (ctx.ask) {
     const pl = amortPayment(ctx.ask, RULE_CREDIT_RATE_MONTHLY.low, RULE_CREDIT_TERM_MONTHS);
     const ph = amortPayment(ctx.ask, RULE_CREDIT_RATE_MONTHLY.high, RULE_CREDIT_TERM_MONTHS);
-    // Revenue needed: the payment must fit inside our debt-service cap, and UCS's own $25K/mo floor.
-    creditNeed = { paymentLow: pl, paymentHigh: ph, revenueNeeded: Math.max(25_000, ph / RULE_DEBT_SERVICE_CAP.high) };
+    // Revenue needed: the payment must fit inside our debt-service cap.
+    creditNeed = { paymentLow: pl, paymentHigh: ph, revenueNeeded: ph / RULE_DEBT_SERVICE_CAP.high };
   }
   if (multiple === null) {
     return { multiple: null, tone: "unknown", verdict: ctx.rev === null ? "Get monthly revenue (deposits) to size the ask." : "Get the ask to size it against revenue.", creditNeed, advanceReach: adv };
@@ -1404,6 +1524,7 @@ export function inputFromMetrics(m: Record<string, unknown>): Partial<FitInput> 
     worstMonthRevenue: deposits.length ? Math.min(...deposits) : n(m.worst_month_revenue),
     existingPositions: n(m.est_open_positions),
     owedOnAdvances: n(m.est_outstanding_mid),
+    otherObligationsMonthly: n(m.other_obligations_monthly),
     debtServicePct: n(m.debt_service_pct),
     maxAffordableAdvance: verifiedMaxAdvance(m),
     // The run's BROAD ceiling — what a credit line is capped at (see FitInput.creditCeiling).

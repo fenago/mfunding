@@ -10,6 +10,7 @@
 // --all           print every changed recommendation, not a sample.
 // To WRITE recomputed snapshots use scripts/backfill-uw-product-fit.ts --force.
 import { buildUnderwritingFit } from "../supabase/functions/_shared/productFit/underwritingFit.ts";
+import { readStatedFacts } from "../supabase/functions/_shared/productFit/statedFacts.ts";
 import { normalizeUseOfFunds } from "../supabase/functions/_shared/productFit/productFit.ts";
 import { checkUwFitInvariants } from "../supabase/functions/_shared/uwFitInvariants.ts";
 
@@ -38,10 +39,10 @@ export const FIT_METRIC_KEYS = [
   "worst_month_revenue", "est_open_positions", "est_outstanding_low", "est_outstanding_mid", "est_outstanding_high", "debt_service_pct",
   "max_affordable_advance", "scenarios", "affordability", "conservative_max_affordable_advance", "collection_activity",
   "latest_statement_month", "latest_month_is_partial", "questionable_revenue_by_payer", "document_ledger", "active_positions",
-  "months_covered",
+  "months_covered", "other_obligations_monthly",
 ];
 const QUERY = `
-  select u.id, u.version, u.created_at, d.deal_number, d.amount_requested, d.use_of_funds,
+  select u.id, u.version, u.created_at, d.deal_number, d.amount_requested, d.use_of_funds, d.lead_qual, d.underwriting_context,
          c.monthly_revenue, c.annual_revenue, c.time_in_business, c.credit_score_range, c.industry, c.address_state,
          (select count(*) from customer_documents cd where cd.customer_id = d.customer_id and cd.document_type = 'other' and cd.status is distinct from 'rejected') as other_docs,
          (select jsonb_object_agg(k, u.metrics->k) from unnest(array[${FIT_METRIC_KEYS.map((k) => `'${k}'`).join(",")}]) k)
@@ -86,6 +87,7 @@ for (const r of rows) {
     fit = buildUnderwritingFit({
       metrics: r.metrics, ask: num(r.amount_requested), useOfFunds: r.use_of_funds,
       stated: { monthlyRevenue: num(r.monthly_revenue), annualRevenue: num(r.annual_revenue), monthsInBusiness: num(r.time_in_business), creditScore: r.credit_score_range, state, industry: r.industry },
+      statedFacts: readStatedFacts({ leadQual: r.lead_qual, notes: r.underwriting_context }),
       otherDocs: { count: Number(r.other_docs), names: [] },
     });
   } catch (e) {

@@ -140,6 +140,10 @@ export interface UnderwritingInput {
   affordabilityRating: string | null; // strong | adequate | tight | unaffordable
   maxAffordableAdvance: number | null;
   criticalFlagCount: number;
+  /** Dollars. Set when Product Fit's pick is a workable PAYOFF of the open advances (product_fit.recommendation.payoff):
+   *  "unaffordable" then describes new money on top, not this deal. Omitted otherwise, so the inputs hash of
+   *  every other deal is unchanged. */
+  payoffAmount?: number;
 }
 
 export interface ScoreInputs {
@@ -212,7 +216,10 @@ export function scoreLead(i: ScoreInputs): ScoreResult {
   } else if (i.amountRequested != null && i.amountRequested > 0) {
     fundableAmount = i.amountRequested; // no revenue known — the ask is all we have
   }
-  if (uw?.maxAffordableAdvance != null && uw.maxAffordableAdvance >= 0) {
+  if (uw?.payoffAmount) {
+    // The payoff replaces the advance payments, so the new-money ceiling is not its bound.
+    fundableAmount = Math.min(fundableAmount, uw.payoffAmount);
+  } else if (uw?.maxAffordableAdvance != null && uw.maxAffordableAdvance >= 0) {
     fundableAmount = Math.min(fundableAmount, uw.maxAffordableAdvance);
   }
 
@@ -331,7 +338,13 @@ export function scoreLead(i: ScoreInputs): ScoreResult {
         note: `underwriting risk ${uw.riskRating ?? "?"}${uw.criticalFlagCount ? ` with ${uw.criticalFlagCount} critical flag(s)` : ""} — grade capped at C`,
       });
     }
-    if (uw.affordabilityRating === "unaffordable") {
+    if (uw.affordabilityRating === "unaffordable" && uw.payoffAmount) {
+      capC = true; // never better than C: payoff letters and the funder's yes are still open
+      reasons.push({
+        factor: "underwriting", points: 0, max: 0,
+        note: "new money on top is unaffordable, but a payoff of the open advances works on paper — not forced to D; capped at C until payoff letters and a funder's yes",
+      });
+    } else if (uw.affordabilityRating === "unaffordable") {
       forceD = true;
       reasons.push({
         factor: "underwriting", points: 0, max: 0,

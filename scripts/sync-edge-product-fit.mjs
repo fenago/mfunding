@@ -30,6 +30,7 @@ const FILES = [
   { src: "src/lib/oneWestBackup.ts", out: "oneWestBackup.ts" },
   { src: "src/lib/otherMarketplaces.ts", out: "otherMarketplaces.ts" },
   { src: "src/lib/productFit.ts", out: "productFit.ts" },
+  { src: "src/lib/statedFacts.ts", out: "statedFacts.ts" },
   { src: "src/lib/underwritingFit.ts", out: "underwritingFit.ts" },
 ];
 const ALIAS = {
@@ -40,6 +41,7 @@ const ALIAS = {
   "@/lib/oneWestBackup": "./oneWestBackup.ts",
   "@/lib/otherMarketplaces": "./otherMarketplaces.ts",
   "@/lib/productFit": "./productFit.ts",
+  "@/lib/statedFacts": "./statedFacts.ts",
   "@/lib/underwritingFit": "./underwritingFit.ts",
 };
 

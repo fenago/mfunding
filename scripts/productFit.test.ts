@@ -9,7 +9,7 @@ function ok(cond: unknown, msg: string) {
   if (!cond) throw new Error(msg);
 }
 
-Deno.test("Solar Wholesale (verified $212K/mo, $176K ADB, clean, ask $100–200K) → Term (UCS), fallback Working Capital", () => {
+Deno.test("Solar Wholesale (verified $212K/mo, $176K ADB, clean, ask $100–200K) → Term (1 West first), fallback Working Capital", () => {
   for (const ask of [100_000, 200_000]) {
     const r = evaluateProductFit({
       monthlyRevenue: 211_645, revenueSource: "verified", ask, avgDailyBalance: 175_870,
@@ -18,7 +18,7 @@ Deno.test("Solar Wholesale (verified $212K/mo, $176K ADB, clean, ask $100–200K
     });
     eq(r.best?.id, "term", `best line at ask ${ask}`);
     eq(r.best?.product, "Term loan", "product");
-    eq(r.best?.funderOrder[0], "United Capital Source", "first funder");
+    eq(r.best?.funderOrder[0], "1 West", "first funder");
     eq(r.runnerUp?.id, "wc", "fallback");
     ok(r.runnerUp?.funderOrder.includes("Green Note Capital"), "Green Note on the fallback line");
     eq(r.hardStops.length, 0, "no hard stops");
@@ -63,7 +63,7 @@ Deno.test("Stated $10K/mo asking $100K → reality check redirect", () => {
   eq(r.reality.tone, "red", "tone");
   ok(/too big for an advance/.test(r.reality.verdict), "verdict text");
   ok((r.reality.advanceReach?.high ?? 0) <= 10_000, "advance tops out ≤ $10K");
-  ok((r.reality.creditNeed?.revenueNeeded ?? 0) >= 25_000, "term needs $25K+/mo");
+  ok((r.reality.creditNeed?.revenueNeeded ?? 0) > 10_000, "term needs more than they make");
   eq(r.ranked.find((l) => l.id === "term")?.verdict, "no", "term fails on revenue");
   ok(r.best && r.best.vocab === "advance" && r.best.coversAsk === "partial", "best is a partial advance");
 });

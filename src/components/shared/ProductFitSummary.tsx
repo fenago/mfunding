@@ -262,7 +262,7 @@ export default function ProductFitSummary({ fit }: { fit: UwFitSnapshot | null |
   // v2 carries the picked funder's open requirements as `confirm`; the same items are
   // also on to_check (for older readers) — don't print them twice.
   const alsoCheck = confirm.length
-    ? fit.to_check.filter((t) => !(rec.funder && t.startsWith(`${rec.funder} needs `)) && !/^Confirm .+ funds /.test(t))
+    ? fit.to_check.filter((t) => !confirm.includes(t.replace(/\.$/, "")) && !(rec.funder && t.startsWith(`${rec.funder} needs `)) && !/^Confirm .+ funds /.test(t))
     : fit.to_check;
   const ceiling = rec.ceiling;
   return (
@@ -275,7 +275,7 @@ export default function ProductFitSummary({ fit }: { fit: UwFitSnapshot | null |
       </div>
 
       {/* The recommendation first — it is what the reader came for. */}
-      <div className={`mx-4 mb-3 rounded-lg border px-3 py-2 ${REC_CLS[rec.kind] ?? REC_CLS.none}`}>
+      <div className={`mx-4 mb-3 rounded-lg border px-3 py-2 ${rec.payoff ? REC_CLS.line_if : REC_CLS[rec.kind] ?? REC_CLS.none}`}>
         <p className="text-sm font-semibold text-gray-900 dark:text-white">{rec.headline}</p>
         <p className="text-xs text-gray-700 dark:text-gray-300 mt-0.5">{rec.detail}</p>
         {rec.if_registered && (
@@ -306,7 +306,10 @@ export default function ProductFitSummary({ fit }: { fit: UwFitSnapshot | null |
             {ceiling.advance != null && <>{fmtCeil(ceiling.advance)} as an advance (on a weekly payment)</>}
             {ceiling.advance != null && ceiling.credit != null && " · "}
             {ceiling.credit != null && <>{fmtCeil(ceiling.credit)} as a loan or line of credit</>}
-            {ceiling.ask != null && <> · asked for {fmtK(ceiling.ask)}</>}. No amount here goes above that.
+            {ceiling.ask != null && <> · asked for {fmtK(ceiling.ask)}</>}.{" "}
+            {rec.payoff
+              ? `That is new money on top of the advances. Paying them off instead, the statements carry up to ${fmtCeil(rec.payoff.supports)}.`
+              : "No amount here goes above that."}
           </p>
         )}
       </div>

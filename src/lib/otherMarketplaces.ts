@@ -88,6 +88,8 @@ export type OtherMarketplacesArgs = {
   monthsInBusiness: number | null;
   monthlyRevenue: number | null;
   creditScore: string | number | null;
+  /** Set when the score is only what the merchant said (names where) — then it is a confirm, never a pass or fail. */
+  creditStatedIn?: string | null;
   ask: number | null;
   need?: { b2bInvoices?: boolean | null; equipmentInvoice?: boolean | null; commercialProperty?: boolean | null } | null;
   brokerRegistrations: BrokerRegistrations | null;
@@ -155,6 +157,7 @@ function judge(a: OtherMarketplacesArgs, m: Marketplace, p: MarketplaceProduct, 
     const label = `Credit score ${p.minCredit}+`;
     const r = parseCredit(a.creditScore);
     if (!r) checks.push({ label, status: "confirm", detail: `the credit score is not on file — ${m.name} prints ${p.minCredit}`, source: src });
+    else if (a.creditStatedIn) checks.push({ label, status: "confirm", detail: `merchant says ${String(a.creditScore).trim()} (${a.creditStatedIn}, not verified) — ${m.name} prints ${p.minCredit}`, source: src });
     else if (r.high < p.minCredit) checks.push({ label, status: "fail", detail: `score ${r.low === r.high ? r.high : `${r.low}–${r.high}`} is under ${p.minCredit}`, source: src });
     else if (r.low >= p.minCredit) checks.push({ label, status: "pass", detail: `score ${r.low === r.high ? r.low : `${r.low}+`} clears ${p.minCredit}`, source: src });
     else checks.push({ label, status: "confirm", detail: `the score band on file straddles ${p.minCredit} — get the exact score`, source: src });

@@ -99,9 +99,9 @@ Deno.test("3G fixture with NO weekly figure: falls back to the daily figure (nev
   ok(checkUwFitInvariants(s, m, TXI).length === 0, "invariants");
 });
 
-Deno.test("3G fixture: shows its work — engine v2, gates passed (with cite) and gates unverified", () => {
+Deno.test("3G fixture: shows its work — engine v3, gates passed (with cite) and gates unverified", () => {
   const s = fit(fx("6c067702-03be-4175-9197-903645d99185"), {}, TX_REG);
-  ok(s.engine === "uwFit/v2", `engine ${s.engine}`);
+  ok(s.engine === "uwFit/v3", `engine ${s.engine}`);
   const rec = s.recommendation;
   ok(Array.isArray(rec.passed) && rec.passed.length >= 2, `passed gates: ${J(rec.passed)}`);
   ok(rec.passed.every((g: any) => g.label && g.detail), "every passed gate carries what was compared");
@@ -223,10 +223,8 @@ Deno.test("state rules are per PRODUCT: GoKapital's 30-state term list does not 
   ok(st(gk("CA", "expansion")).status === "pass", "term loan in CA (on the list) passes");
   ok(st(gk("TX", "inventory")).status === "pass", `line of credit in TX is NOT gated by the term-loan list: ${J(st(gk("TX", "inventory")))}`);
   ok(st(gk("ND", "inventory")).status === "fail", "line of credit in ND fails (VT/ND/SD)");
-  // Coverage not on file (UCS) → unknown with a confirm ask; never a fail, never a pass.
-  const ucs = evaluateProductFit({ ...base, state: "TX", useOfFunds: "expansion" }).ranked.find((l) => l.id === "term")!.funders.find((f) => f.name === "United Capital Source")!;
-  const g = ucs.gates.find((x) => x.kind === "state")!;
-  ok(g.status === "unknown" && g.ask === "Confirm United Capital Source funds TX", `UCS ${J(g)}`);
+  // United Capital Source is out of the routing (owner, 2026-12-29).
+  ok(!evaluateProductFit({ ...base, state: "TX", useOfFunds: "expansion" }).ranked.some((l) => l.funders.some((f) => /United Capital/.test(f.name))), "UCS is not considered on any line");
   // Utah: Lendini excludes it (lender_programs, 2026-12-27); California is held back by US, and says so.
   const len = (state: string) => evaluateProductFit({ ...base, ask: 20_000, state }).ranked.find((l) => l.id === "bridge")!.funders[0].gates.find((x) => x.kind === "state")!;
   ok(len("UT").status === "fail" && len("CA").status === "fail" && /held back by us/.test(len("CA").detail) && len("FL").status === "pass", `Lendini UT ${J(len("UT"))} CA ${J(len("CA"))}`);

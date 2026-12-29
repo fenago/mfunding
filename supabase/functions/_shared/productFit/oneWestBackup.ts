@@ -85,6 +85,8 @@ export type OneWestBackupArgs = {
   /** Monthly revenue the fit was judged on. */
   monthlyRevenue: number | null;
   creditScore: string | number | null;
+  /** Set when the score is only what the merchant said (names where) — then it is a confirm, never a pass or fail. */
+  creditStatedIn?: string | null;
   ask: number | null;
   useOfFunds: UseOfFunds | null;
   /** The merchant's own words for the need, when we have them. */
@@ -194,7 +196,8 @@ function judge(a: OneWestBackupArgs, p: OneWestProduct): Judged {
     const both = c ? c.values.map((v) => `${v.value}+ (${v.source})`).join(" vs ") : null;
     const label = c ? `FICO ${p.minFico}+ or ${strict}+ — 1 West's sheets disagree` : `FICO ${p.minFico}+`;
     const r = parseCredit(a.creditScore);
-    if (!r) checks.push({ label, status: "confirm", detail: both ? `FICO is not on file. 1 West prints it two ways: ${both}` : `FICO is not on file — ${says}`, source: src });
+    if (r && a.creditStatedIn) checks.push({ label, status: "confirm", detail: `merchant says ${String(a.creditScore).trim()} (${a.creditStatedIn}, not verified)${both ? ` — 1 West prints it two ways: ${both}` : ` — ${says}`}`, source: src });
+    else if (!r) checks.push({ label, status: "confirm", detail: both ? `FICO is not on file. 1 West prints it two ways: ${both}` : `FICO is not on file — ${says}`, source: src });
     else if (r.high < p.minFico) checks.push({ label, status: "fail", detail: `score ${r.low === r.high ? r.high : `${r.low}–${r.high}`} is under ${p.minFico}${both ? ` — the lower of ${both}` : ""}`, source: src });
     else if (r.low >= strict) checks.push({ label, status: "pass", detail: `score ${r.low === r.high ? r.low : `${r.low}+`} clears ${both ? `both figures: ${both}` : `${p.minFico}`}`, source: src });
     else

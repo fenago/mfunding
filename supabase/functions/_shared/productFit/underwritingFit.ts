@@ -51,7 +51,15 @@ import {
   type Gate,
   type LineFit,
   type LineId,
+  amortPayment,
+  RULE_CREDIT_RATE_MONTHLY,
+  RULE_CREDIT_TERM_MONTHS,
+  RULE_PAYOFF_FACTOR,
+  RULE_PAYOFF_TERM_MONTHS,
+  payoffDealAmount,
+  FUNDER_PAYOFF_WORD,
 } from "./productFit.ts";
+import type { StatedFacts } from "./statedFacts.ts";
 import { LINES, BROKER_FILING, type BrokerRegistrations } from "./lines.ts";
 import { buildOneWestBackup, type OneWestBackup } from "./oneWestBackup.ts";
 import { buildOtherMarketplaces, type OtherMarketplaces } from "./otherMarketplaces.ts";
@@ -61,7 +69,11 @@ import type { MarketplacesLive } from "./marketplaceCatalog.ts";
 // is the ceiling on every line's amount; a funder the same run ruled out cannot be
 // picked; state coverage is gated for every funder slot; an unverified pick is
 // worded "Best path … — confirm … first"; the recommendation shows its work.
-export const UW_FIT_ENGINE = "uwFit/v2";
+// v3 (2026-12-29, Lormi Xpress): a credit line that pays off the open advances is sized
+// as REPLACING their payments, and shown as "Possible: payoff required"; what the merchant
+// SAID about credit and balance (lead form, call notes) is read, always as unverified;
+// United Capital Source is out of the routing.
+export const UW_FIT_ENGINE = "uwFit/v3";
 
 /** The owner's table order: the advance lines first, credit last. */
 export const UW_FIT_ORDER: LineId[] = ["wc", "micro", "bridge", "gig", "relief", "term", "asset"];
@@ -110,6 +122,12 @@ export type UwFitRecommendation = {
   ruled_out?: { line_id: LineId; line: string; reason: string; workable?: boolean }[];
   /** The line that WOULD lead if we held the broker registration this merchant's state needs — blocked, not recommended. */
   if_registered?: { line_id: LineId; line: string; funder: string | null; amount: number | null; reason: string } | null;
+  /** Set when the pick only works by PAYING OFF the open advances. Never a clean fit: payoff letters and the
+   *  funder's yes are still open. `amount` is the whole deal: the ask when the statements carry it, never less than what clears the advances. */
+  payoff?: {
+    balance: number; /** What is left for the business after the advances are cleared. */ cash_left: number; estimate: number | null; stated: number | null; stated_in: string | null; supports: number; positions: number;
+    monthly_now: number | null; monthly_after_low: number; monthly_after_high: number;
+  } | null;
   /** kind "none" only — the closest workable path and what would open it. Never empty on a no-fit. */
   closest?: { line_id: LineId; line: string; funder: string; opens: string[] } | null;
   /** What this underwriting run supports — no amount above is over these. */
@@ -154,6 +172,8 @@ export type UwFitContext = {
     state?: string | null;
     industry?: string | null;
   };
+  /** What the merchant SAID (lead form / call notes) — src/lib/statedFacts.ts. Used only where nothing better is on file. */
+  statedFacts?: StatedFacts | null;
   /** Documents on file NOT typed as bank statements (so the run did not read them). */
   otherDocs?: { count: number; names: string[] } | null;
   /** Facts about the NEED that no bank statement shows — they pick the 1 West backup product. null/absent = not known → "confirm". */
@@ -349,12 +369,18 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
         ? `Judged on ${money(firmRev!)}/mo, not ${money(fullRev!)}/mo: ${money(fullRev! - consRev!)}/mo of deposits (${questionablePayers(m)}) may not be business revenue, so we left them out.`
         : `Judged on ${money(firmRev!)}/mo — what the application states — not the ${money(fullRev!)}/mo on the statements, until the gap is explained.`;
 
+  // A score on the customer record wins; what the merchant said fills the gap, marked unverified.
+  const saidCredit = st.creditScore ? null : ctx.statedFacts?.credit ?? null;
+  const saidBalance = (n(m.est_open_positions) ?? 0) > 0 ? ctx.statedFacts?.advanceBalance ?? null : null;
   const base: FitInput = {
     monthlyRevenue: null,
     revenueSource: "verified",
     ask: ctx.ask,
     monthsInBusiness: n(st.monthsInBusiness),
-    creditScore: st.creditScore ?? null,
+    creditScore: st.creditScore ?? saidCredit?.value ?? null,
+    creditStatedIn: saidCredit?.source ?? null,
+    owedStated: saidBalance?.value ?? null,
+    owedStatedIn: saidBalance?.source ?? null,
     state: st.state ?? null,
     useOfFunds: normalizeUseOfFunds(ctx.useOfFunds ?? null),
     industry: st.industry ?? null,
@@ -436,6 +462,15 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
   });
   // Never quote more than was asked for.
   if (ctx.ask !== null) for (const r of rows) if (r.amount !== null) r.amount = Math.min(r.amount, ctx.ask);
+  // A payoff row says what it is: the amount is the whole deal, payoff included (even above a small ask).
+  for (const r of rows) {
+    const p = r.verdict === "maybe" ? (viable(firm.ranked.find((l) => l.id === r.id)!.verdict) ? firm : full).ranked.find((l) => l.id === r.id)?.payoff : null;
+    if (!p) continue;
+    r.needs = `Pay off ${p.positions} open advance${p.positions === 1 ? "" : "s"}`;
+    r.merchant = `about ${money(p.balance)} to clear`;
+    r.note = r.note.startsWith("only if") ? `possible, payoff required — ${r.note}` : "possible — payoff required";
+    if (!r.note.includes("only if")) r.amount = payoffDealAmount(p, ctx.ask);
+  }
 
   // Debt Relief: VCF's test is $50K+ of COMBINED advance debt. Our balance is an
   // estimate from the debits (the underwriter says payoff letters are required),
@@ -482,9 +517,12 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
   // ── Showing the work (v2) ──
   const leadOf = (l: LineFit) => l.funders.find((f) => f.verdict !== "no") ?? null;
   const amountOf = (l: LineFit): number | null => {
+    if (l.payoff) return payoffAmount(l);
     const reach = l.reach && l.reach.high > 0 ? roundDown(l.reach.high) : null;
     return reach !== null ? (ctx.ask !== null ? Math.min(reach, ctx.ask) : reach) : null;
   };
+  const payoffAmount = (l: LineFit): number | null =>
+    l.payoff ? payoffDealAmount(l.payoff, ctx.ask) : null;
   const lc = (x: string) => (/^[A-Z][a-z]/.test(x) ? x[0].toLowerCase() + x.slice(1) : x);
 
   // ── What a registration we do not hold costs THIS file ──
@@ -508,6 +546,7 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
   /** One unverified requirement, as something a closer can go and do. */
   const confirmItem = (g: Gate): string => {
     if (g.kind === "state" && g.ask?.startsWith("Confirm ")) return g.ask;
+    if ((g.kind === "payoff" || g.ask?.startsWith("Verify the credit")) && g.ask) return g.ask;
     if (g.kind === "registration" && g.ask) return g.ask.startsWith("Which state") ? `${g.ask} (${g.detail})` : g.ask;
     if (g.detail.startsWith("not recorded") && g.ask) return `${g.ask} (${lc(g.label)} is not on file)`;
     return g.ask ? `${g.label} — ${g.ask}` : `${g.label} — not on file`;
@@ -569,8 +608,41 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
     };
     return { shown, open };
   };
+  /** A payoff pick, in words: what it clears, what the payment does, and what is still open. */
+  const payoffWords = (l: LineFit) => {
+    const p = l.payoff!;
+    const amount = payoffAmount(l)!;
+    const low = amortPayment(amount, RULE_CREDIT_RATE_MONTHLY.low, RULE_CREDIT_TERM_MONTHS);
+    const high = (amount * RULE_PAYOFF_FACTOR) / RULE_PAYOFF_TERM_MONTHS;
+    const now = n((m.affordability as Record<string, unknown> | null | undefined)?.existing_monthly_debt_service) ?? p.monthlyNow;
+    const s = p.positions === 1 ? "" : "s";
+    const src =
+      p.stated !== null && p.stated > (p.estimate ?? 0)
+        ? ` (merchant's figure, from ${p.statedIn}; our estimate from the debits is ${p.estimate !== null ? money(p.estimate) : "not available"})`
+        : " (our estimate from the debits)";
+    const ask = ctx.ask;
+    const beyond =
+      ask !== null && ask > amount
+        ? ` The ${money(ask)} ask is more than the statements carry; about ${money(Math.floor(p.supports / 1_000) * 1_000)} is the top.`
+        : ask !== null && ask < amount
+          ? ` That is more than the ${money(ask)} ask, because every advance has to be cleared for this to work.`
+          : "";
+    const cashLeft = Math.max(0, amount - p.balance);
+    const extra = cashLeft >= 1_000;
+    const word = FUNDER_PAYOFF_WORD[leadOf(l)?.name ?? ""];
+    return {
+      headline: `Possible: payoff required — ${lineName(l.id)}, ${leadOf(l)?.name ?? "see funders"}, about ${money(amount)}${extra ? `: clears ${p.positions} open advance${s} and leaves about ${money(cashLeft)}` : ` to clear ${p.positions} open advance${s}`}`,
+      detail:
+        `New money on top of the advances does not work, but credit that pays them off might. About ${money(p.balance)} to clear${src}${extra ? `, leaving about ${money(cashLeft)} for the business` : ""}. ` +
+        `Payments would go from ${now !== null ? `about ${money(now)}/mo` : "the current daily and weekly debits"} to roughly ${money(low)}–${money(high)}/mo (our estimate).${beyond}` +
+        (word ? ` ${word.detail}.` : "") +
+        ` This is not an approval: the payoff letters and the funder's yes on this file are both still open, and ${p.positions} open advance${s} make${p.positions === 1 ? "s" : ""} it a harder file.`,
+      payoff: { balance: p.balance, cash_left: Math.round(cashLeft), estimate: p.estimate, stated: p.stated, stated_in: p.statedIn, supports: Math.floor(p.supports), positions: p.positions, monthly_now: now, monthly_after_low: Math.round(low), monthly_after_high: Math.round(high) },
+    };
+  };
   const listOf = (xs: string[]) => (xs.length <= 2 ? xs.join(" and ") : `${xs.slice(0, 2).join(", ")} and ${xs.length - 2} more`);
 
+  const termPayoff = firm.ranked.find((l) => l.id === "term" && !!l.payoff && viable(l.verdict)) ?? null;
   if (crushing) {
     // OUR side of the relief referral: an "unclear" licence question is a confirm item, never a block.
     const reliefRegs = Array.from(
@@ -591,8 +663,25 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
         `Existing daily debits already take ${Math.round(dsp!)}% of revenue; new money on top makes it worse.` +
         (reliefRow.verdict === "no"
           ? " Debt Relief doesn't fit either (" + reliefRow.note + ")."
-          : ` Debt Relief restructures what they already owe — VCF needs $50K+ combined${estLow !== null && estHigh !== null ? `; our estimate is ${money(estLow)}–${money(estHigh)}` : ""}.`),
+          : ` Debt Relief restructures what they already owe — VCF needs $50K+ combined${estLow !== null && estHigh !== null ? `; our estimate is ${money(estLow)}–${money(estHigh)}` : ""}.`) +
+        (termPayoff ? ` Also possible, payoff required: ${lineName("term")} (${leadOf(termPayoff)?.name ?? "see funders"}) at about ${money(payoffAmount(termPayoff)!)} including the payoff of the advances — needs payoff letters and the funder's yes.` : ""),
       ...(reliefRegs.length ? { confirm: reliefRegs } : {}),
+    };
+  } else if (best?.payoff) {
+    const { shown } = work(firm, best);
+    const w = payoffWords(best);
+    const next = shown.alternatives[0];
+    recommendation = {
+      kind: "line", line_id: best.id, line: lineName(best.id), funder: leadOf(best)?.name ?? null, amount: payoffAmount(best),
+      headline: w.headline,
+      detail:
+        w.detail +
+        (best.cautions.length && !firm.creditShaped ? ` The statements do not read like a term file yet: ${best.cautions.join("; ")}.` : "") +
+        (next ? ` If it falls through: ${next.line}${next.funder ? ` (${next.funder})` : ""}${next.amount ? ` at about ${money(next.amount)}` : ""}.` : "") +
+        blockedNote,
+      ...shown,
+      payoff: w.payoff,
+      ...(ifRegistered ? { if_registered: ifRegistered } : {}),
     };
   } else if (best) {
     // "Best path" wording: a pick with unverified requirements is a path to confirm,
@@ -644,8 +733,9 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
       funder: lead?.name ?? null,
       amount,
       headline: `Nothing fits on the numbers we can stand behind (${money(firmRev!)}/mo counted)`,
-      detail: `Only if ${condition}: ${lineName(b.id)} (${lead?.name ?? "—"})${amount ? ` at about ${money(amount)}` : ""}. Confirm that before anything goes out.`,
+      detail: `Only if ${condition}: ${lineName(b.id)} (${lead?.name ?? "—"})${amount ? ` at about ${money(amount)}` : ""}. Confirm that before anything goes out.${b.payoff ? ` ${payoffWords(b).detail}` : ""}`,
       ...shown,
+      ...(b.payoff ? { payoff: payoffWords(b).payoff } : {}),
     };
   } else {
     const settle = !!v.debtSettlement;
@@ -683,7 +773,8 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
   // The gates above already hold these by construction (the run's ceiling caps every
   // reach; a funder the run ruled out fails its slot). This is the belt to those
   // braces: an amount can never leave here above the run's ceiling for its kind of money.
-  if (recommendation.amount !== null && recommendation.line_id) {
+  // (A payoff is held to its own cap instead — payoffOf: the run's ceiling still counts the payments it removes.)
+  if (recommendation.amount !== null && recommendation.line_id && !recommendation.payoff) {
     const vocab = LINES.find((l) => l.id === recommendation.line_id)?.vocab;
     const src = recommendation.kind === "line_if" ? full : firm;
     const cap = vocab === "credit" ? src.ceilings.credit : vocab === "advance" ? src.ceilings.advance : null;
@@ -731,7 +822,7 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
   if (recRow && recLead && recommendation.kind !== "relief") {
     for (const g of recLead.gates.filter((x) => x.status === "unknown"))
       toCheck.push(
-        g.kind === "registration"
+        g.kind === "registration" || g.kind === "payoff" || g.ask?.startsWith("Verify the credit")
           ? `${confirmItem(g)}.`
           : g.kind === "state" && g.ask?.startsWith("Confirm ")
           ? `${g.ask} — their state coverage is not on file.`
@@ -745,7 +836,9 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
     toCheck.push(`${v.latestStatementMonth} is a partial month — a full statement will firm up the numbers.`);
 
   // ── 1 West is always the backup ──
-  const backupOn = recommendation.kind === "line_if" ? full : firm;
+  const judgedOn = recommendation.kind === "line_if" ? full : firm;
+  // A payoff's backup is sized on the payoff too — otherwise 1 West's own line of credit reads as "$0 supported".
+  const backupOn: FitResult = recommendation.payoff ? { ...judgedOn, ceilings: { ...judgedOn.ceilings, credit: recommendation.payoff.supports } } : judgedOn;
   const backupIn = recommendation.kind === "line_if" ? fullInput : firmInput;
   recommendation.one_west_backup = buildOneWestBackup({
     result: backupOn,
@@ -754,6 +847,7 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
     monthsInBusiness: n(backupIn.monthsInBusiness),
     monthlyRevenue: n(backupIn.monthlyRevenue),
     creditScore: backupIn.creditScore ?? null,
+    creditStatedIn: backupIn.creditStatedIn ?? null,
     ask: ctx.ask,
     useOfFunds: backupIn.useOfFunds ?? null,
     useText: ctx.useOfFunds ?? null,
@@ -774,6 +868,7 @@ export function buildUnderwritingFit(ctx: UwFitContext): UwFitSnapshot {
     monthsInBusiness: n(backupIn.monthsInBusiness),
     monthlyRevenue: n(backupIn.monthlyRevenue),
     creditScore: backupIn.creditScore ?? null,
+    creditStatedIn: backupIn.creditStatedIn ?? null,
     ask: ctx.ask,
     need: ctx.need ?? null,
     brokerRegistrations: ctx.brokerRegistrations ?? null,

@@ -18,15 +18,16 @@
 import { LINES, STATE_COVERAGE, BROKER_FILING, brokerClassOf, type BrokerRegistrations, type FunderSlot, type ProductLine } from "./productFit/lines.ts";
 
 export type UwFitViolation = {
-  rule: "amount_over_ceiling" | "funder_excluded_by_run" | "state_violation" | "registration_violation" | "no_closest_path" | "no_one_west_backup" | "backup_violation";
+  rule: "amount_over_ceiling" | "funder_excluded_by_run" | "state_violation" | "registration_violation" | "no_closest_path" | "no_one_west_backup" | "backup_violation" | "payoff_violation";
   detail: string;
 };
 
 type Snap = {
   status?: string;
-  rows?: { id: string; funder?: string; verdict?: string; amount?: number | null }[];
+  rows?: { id: string; funder?: string; verdict?: string; amount?: number | null; note?: string }[];
   recommendation?: {
-    kind?: string; line_id?: string | null; funder?: string | null; amount?: number | null; product?: string | null;
+    kind?: string; line_id?: string | null; funder?: string | null; amount?: number | null; product?: string | null; headline?: string; detail?: string; confirm?: string[];
+    payoff?: { balance?: number; estimate?: number | null; supports?: number } | null;
     closest?: { line?: string; funder?: string; opens?: string[] } | null;
     one_west_backup?: {
       kind?: string; product_id?: string | null; our_words?: string | null; why?: string; headline?: string;
@@ -83,8 +84,31 @@ export function checkUwFitInvariants(
     if (c !== null && amount > c + 1)
       out.push({ rule: "amount_over_ceiling", detail: `${where}: ${lineId} at $${Math.round(amount)} exceeds the run's ${v} ceiling $${Math.round(c)}` });
   };
-  if (rec && rec.kind !== "none") over(rec.amount, rec.line_id, "recommendation");
-  for (const r of s.rows ?? []) if (r.verdict && r.verdict !== "no") over(r.amount, r.id, "row");
+  // A PAYOFF replaces the advance payments, so the run's ceiling (which subtracts them) is not its bound.
+  // Its own bound, written independently of the engine: 1.45x payback over 24 months within 15% of revenue.
+  const isPayoffRow = (r: { note?: string }) => /payoff required/.test(r.note ?? "");
+  const rev = num(m.true_avg_monthly_revenue);
+  const payoffCap = rev !== null ? (rev * 0.15 * 24) / 1.45 : null;
+  const payoffOver = (amount: number | null | undefined, where: string) => {
+    if (amount != null && (payoffCap === null || amount > payoffCap + 1))
+      out.push({ rule: "payoff_violation", detail: `${where}: payoff at $${Math.round(amount)} is above what revenue carries ($${Math.round(payoffCap ?? 0)})` });
+  };
+  if (rec?.payoff) {
+    payoffOver(rec.amount, "recommendation");
+    if ((num(m.est_open_positions) ?? 0) <= 0) out.push({ rule: "payoff_violation", detail: "payoff recommended with no open positions" });
+    if (rec.amount != null && rec.amount + 1 < (num(m.est_outstanding_mid) ?? 0)) out.push({ rule: "payoff_violation", detail: "the payoff amount does not clear our own balance estimate" });
+    if (rec.kind === "line" && !/^Possible: payoff required/.test(rec.headline ?? "")) out.push({ rule: "payoff_violation", detail: "a payoff pick is not worded as 'Possible: payoff required'" });
+    if (!(rec.confirm ?? []).some((c) => /payoff letter/i.test(c)) || !(rec.confirm ?? []).some((c) => /pay them off/i.test(c))) out.push({ rule: "payoff_violation", detail: "a payoff pick does not list payoff letters and the funder's yes" });
+  } else if (rec && rec.kind !== "none") over(rec.amount, rec.line_id, "recommendation");
+  for (const r of s.rows ?? []) {
+    if (!r.verdict || r.verdict === "no") continue;
+    if (isPayoffRow(r)) {
+      payoffOver(r.amount, "row");
+      if (r.verdict === "fits") out.push({ rule: "payoff_violation", detail: "a payoff row reads as a clean fit" });
+    } else over(r.amount, r.id, "row");
+  }
+  if (/United Capital/i.test(JSON.stringify([s.rows ?? [], rec ?? null])) && (s as { engine?: string }).engine === "uwFit/v3")
+    out.push({ rule: "payoff_violation", detail: "United Capital Source is out of the routing (owner, 2026-12-29)" });
 
   // 4. BROKER REGISTRATION (lines.ts BROKER_FILING): no recommendable line may sit in a
   //    state × product class that needs a filing we do not hold, at an amount the

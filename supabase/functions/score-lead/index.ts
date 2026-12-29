@@ -32,6 +32,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders, serviceClient } from "../_shared/ghl.ts";
+import { creditFromNotes } from "../_shared/productFit/statedFacts.ts";
 import {
   SCORE_VERSION, scoreLead, numFromText, positionsFromText, monthsFromOwnerText, yesish,
   type ProgramGate, type ScoreInputs, type UnderwritingInput,
@@ -100,7 +101,7 @@ async function scoreOne(
   // Latest underwriting run (bank-statement truth beats stated numbers).
   const { data: uwRow } = await db
     .from("deal_underwriting")
-    .select("metrics, flags, risk_rating, affordability_rating, version")
+    .select("metrics, flags, risk_rating, affordability_rating, version, product_fit")
     .eq("deal_id", deal.id)
     .order("version", { ascending: false })
     .limit(1)
@@ -116,6 +117,8 @@ async function scoreOne(
       maxAffordableAdvance: metrics.max_affordable_advance != null ? Number(metrics.max_affordable_advance) : null,
       criticalFlagCount: flags.filter((f) => f?.severity === "critical").length,
     };
+    const rec = (uwRow.product_fit as Any | null)?.recommendation as Any | undefined;
+    if (rec?.kind === "line" && rec.payoff && Number(rec.amount) > 0) underwriting.payoffAmount = Number(rec.amount);
   }
 
   // Funder responses: a decline removes that funder from the pool; an offer
@@ -135,7 +138,9 @@ async function scoreOne(
     (cust.monthly_revenue != null ? Number(cust.monthly_revenue) : null);
   const tibMonths = (cust.time_in_business != null ? Number(cust.time_in_business) : null) ??
     monthsFromOwnerText(lq["time_as_owner"]);
-  const fico = numFromText(lq["fico"]) ?? ficoFromRange(cust.credit_score_range ?? null);
+  const fico = numFromText(lq["fico"]) ?? ficoFromRange(cust.credit_score_range ?? null) ??
+    // What the merchant said on the call, when nothing else is on file ("above 650" → 650).
+    ficoFromRange(creditFromNotes(deal.underwriting_context as string | null)?.replace(/^Under (\d+)$/, (_m, x) => String(Number(x) - 1)) ?? null);
   const amountRequested = deal.amount_requested != null ? Number(deal.amount_requested) : numFromText(lq["requested_amount"]);
 
   const inputs: ScoreInputs = {
@@ -320,7 +325,7 @@ Deno.serve(async (req) => {
       }));
 
     const DEAL_SELECT =
-      "id, deal_number, deal_type, status, amount_requested, is_renewal, use_of_funds, temperature, lead_qual, " +
+      "id, deal_number, deal_type, status, amount_requested, is_renewal, use_of_funds, temperature, lead_qual, underwriting_context, " +
       // Stored score — read so a no-op re-score can skip the row write entirely
       // (an identical UPDATE still fires deals_updated_at).
       "lead_grade, lead_score, expected_value, score_version, " +
@@ -328,7 +333,8 @@ Deno.serve(async (req) => {
 
     let deals: Any[] = [];
     if (body.dealId) {
-      const { data: d, error } = await db.from("deals").select(DEAL_SELECT).eq("id", body.dealId).maybeSingle();
+      const { data, error } = await db.from("deals").select(DEAL_SELECT).eq("id", body.dealId).maybeSingle();
+      const d = data as Any | null; // DEAL_SELECT is concatenated, so supabase-js cannot type the row
       if (error || !d) return json({ error: `deal not found: ${error?.message ?? body.dealId}` }, 404);
       if (d.deal_type === "vcf") return json({ ok: true, skipped: true, reason: "vcf deals are not lead-scored" });
       deals = [d];

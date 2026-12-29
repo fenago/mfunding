@@ -42,6 +42,7 @@ import { getPlaidSettings } from "../_shared/plaid.ts";
 import { loadMerchantIdentity } from "../_shared/merchantIdentity.ts";
 import { BANK_STATEMENTS_OVERWRITABLE_OR_FILTER } from "../_shared/positionsSource.ts";
 import { buildUnderwritingFit, UW_FIT_ENGINE } from "../_shared/productFit/underwritingFit.ts";
+import { readStatedFacts } from "../_shared/productFit/statedFacts.ts";
 import { readProgramStateGate, type ProgramStateRow } from "../_shared/programStateGate.ts";
 import { BROKER_REGISTRATIONS_SETTING_KEY, type BrokerRegistrations } from "../_shared/productFit/lines.ts";
 import { MARKETPLACES_LIVE_SETTING_KEY, parseMarketplacesLive } from "../_shared/productFit/marketplaceCatalog.ts";
@@ -805,7 +806,7 @@ Deno.serve(async (req) => {
     // --- Deal + customer. ---
     const { data: deal, error: dErr } = await db
       .from("deals")
-      .select("id, deal_number, deal_type, amount_requested, use_of_funds, underwriting_context, customer_id, vcf_active_positions, vcf_daily_debit, customer:customers!customer_id(business_name, monthly_revenue, annual_revenue, time_in_business, industry, business_type, address_state, address_zip, phone, credit_score_range, ghl_contact_id)")
+      .select("id, deal_number, deal_type, amount_requested, use_of_funds, underwriting_context, lead_qual, customer_id, vcf_active_positions, vcf_daily_debit, customer:customers!customer_id(business_name, monthly_revenue, annual_revenue, time_in_business, industry, business_type, address_state, address_zip, phone, credit_score_range, ghl_contact_id)")
       .eq("id", dealId).maybeSingle();
     if (dErr || !deal) return json({ error: `deal not found: ${dErr?.message ?? dealId}` }, 404);
     const cust = (deal.customer ?? {}) as Any;
@@ -5290,6 +5291,7 @@ Deno.serve(async (req) => {
           state: merchantState ?? (cust.address_state as string | null) ?? null,
           industry: (cust.industry as string | null) ?? null,
         },
+        statedFacts: readStatedFacts({ leadQual: deal.lead_qual, notes: ownerContext }),
         otherDocs: otherErr
           ? null
           : { count: (otherRows ?? []).length, names: ((otherRows ?? []) as Any[]).map((r) => String(r.filename ?? "")).slice(0, 40) },
