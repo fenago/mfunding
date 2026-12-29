@@ -42,16 +42,26 @@ export const START_NEXT_CAMPAIGN: Record<StartNext, string> = { "1west": "lp-1we
  * lending word, and no claim about amounts, speed, credit or approval. A label
  * left out is the form's usual one.
  */
-export const START_NEXT_WORDS: Record<StartNext, { partner: string; heading: string; business?: string; revenue?: string }> = {
-  "1west": { partner: "1 West", heading: "Start your funding request" },
+export const START_NEXT_WORDS: Record<StartNext, { partner: string; heading: string; under: string; business?: string; revenue?: string }> = {
+  "1west": {
+    partner: "1 West",
+    heading: "Start your funding request",
+    under: "After you submit, you'll continue to an application on the website of 1 West, a separate company that is not Momentum Funding. Your details are entered there, and 1 West may send your application to its network of funders. Momentum Funding is a broker and does not make the funding decision.",
+  },
   giggle: {
     partner: "Giggle Finance",
     heading: "Funding for self-employed and gig workers",
+    under: "After you submit, you'll continue to an application on the website of Giggle Finance, a separate company that is not Momentum Funding. Your details are entered there. Momentum Funding is a broker and does not make the funding decision.",
     business: "Business or trade name (your own name is fine)",
     revenue: "Monthly income deposited",
   },
 };
-export const partnerLine = (next: StartNext) => `After you submit, you'll continue to an application provided by our funding partner, ${START_NEXT_WORDS[next].partner}.`;
+/** Under the button on a partner page. "Your details are entered there" is true because we pass the partner nothing: the address in START_NEXT is used as written. */
+export const partnerLine = (next: StartNext) => START_NEXT_WORDS[next].under;
+/** After a submit that went through, on a partner page. */
+export const partnerAfterLine = (next: StartNext) => `We have your details. The next step is an application on the website of ${START_NEXT_WORDS[next].partner}, a separate company.`;
+/** The one fee claim the start form makes — about our own service, not about any product. */
+export const NO_FEE_LINE = "We charge no upfront fees for our service.";
 export function nextFromQuery(search: string): StartNext | null {
   const n = new URLSearchParams(search).get("next");
   return n !== null && Object.prototype.hasOwnProperty.call(START_NEXT, n) ? (n as StartNext) : null;

@@ -22,7 +22,7 @@ import StartPage from "@/pages/StartPage";
 import StartApplicationForm, { FINISH_LABEL, NEXT_HEADLINE, NEXT_LABEL, type StartOutcome } from "@/components/application/StartApplicationForm";
 import ApplyPage from "@/pages/ApplyPage";
 import { START_EXISTING } from "@/lib/applicationLinkClient";
-import { checkStart, composeCampaign, EMPTY_START, formatMoneyTyped, formatPhoneTyped, nextFromQuery, partnerLine, productFromQuery, startBody, START_NEXT, START_NEXT_CAMPAIGN, START_PRODUCTS, type StartNext, type StartProduct } from "@/lib/startApplication";
+import { checkStart, composeCampaign, EMPTY_START, formatMoneyTyped, formatPhoneTyped, nextFromQuery, NO_FEE_LINE, partnerAfterLine, partnerLine, productFromQuery, startBody, START_NEXT, START_NEXT_CAMPAIGN, START_PRODUCTS, type StartNext, type StartProduct } from "@/lib/startApplication";
 
 const html = (el: ReactElement) => renderToStaticMarkup(el);
 const LENDING = /loan|lend|borrow/i;
@@ -115,11 +115,18 @@ export const checks: Check[] = [
         }
         const form = partnerForm(undefined, product);
         expect(form.includes("Start your funding request"), "the partner heading is the neutral one");
-        expect(seen(form).includes("After you submit, you&#x27;ll continue to an application provided by our funding partner, 1 West.") && partnerLine("1west").endsWith("1 West."), "the partner line is under the button");
+        expect(partnerLine("1west") === "After you submit, you'll continue to an application on the website of 1 West, a separate company that is not Momentum Funding. Your details are entered there, and 1 West may send your application to its network of funders. Momentum Funding is a broker and does not make the funding decision.", "the 1 West line under the button was changed");
+        expect(seen(form).includes(partnerLine("1west").replace("'", "&#x27;")), "the partner line is under the button");
         expect(form.indexOf("sa-partner\"") > form.indexOf("<button"), "the partner line comes after the button");
       }
       const page = startPage("/start?next=1west&product=term_loan");
-      expect(page.includes("funding partner, 1 West") && !LENDING.test(page), "the /start page in partner mode");
+      expect(page.includes("on the website of 1 West, a separate company that is not Momentum Funding") && !LENDING.test(page), "the /start page in partner mode");
+      for (const next of ["1west", "giggle"] as const) {
+        for (const o of START_OUTCOMES) expect(!/funding partner/i.test(partnerForm(o, undefined, next)), `${next} (${o?.kind ?? "form"}) still says "funding partner"`);
+        expect(!/funding partner/i.test(startPage(`/start?next=${next}`)), `the ${next} /start page still says "funding partner"`);
+        for (const o of [START_OUTCOMES[1], START_OUTCOMES[2]]) expect(partnerForm(o, undefined, next).includes(partnerAfterLine(next)), `${next}: the after-submit line`);
+      }
+      expect(partnerAfterLine("1west") === "We have your details. The next step is an application on the website of 1 West, a separate company." && partnerAfterLine("giggle") === "We have your details. The next step is an application on the website of Giggle Finance, a separate company.", "the after-submit lines were changed");
       expect(!startForm().includes("1 West"), "without next, nothing about a partner is shown");
     },
   },
@@ -158,7 +165,8 @@ export const checks: Check[] = [
       expect(read.includes("Funding for self-employed and gig workers"), "the gig heading");
       expect(read.includes("Business or trade name (your own name is fine)") && !/>Business name</.test(form), "the business question is relabelled");
       expect(read.includes("Monthly income deposited") && !read.includes("Monthly revenue"), "the revenue question is relabelled");
-      expect(read.includes("After you submit, you&#x27;ll continue to an application provided by our funding partner, Giggle Finance.") && !read.includes("1 West"), "the gig partner line");
+      expect(partnerLine("giggle") === "After you submit, you'll continue to an application on the website of Giggle Finance, a separate company that is not Momentum Funding. Your details are entered there. Momentum Funding is a broker and does not make the funding decision.", "the Giggle line under the button was changed");
+      expect(read.includes(partnerLine("giggle").replace("'", "&#x27;")) && !read.includes("1 West"), "the gig partner line");
       expect(count(form, /data-question=/g) === 6, "still six questions");
       expect(!/credit|approv|\b24\b|\b48\b|same day|\brate|up to|\$\d/i.test(read.replace(/express written consent[\s\S]*?Terms/, "")), "a claim about amounts, speed, credit or approval");
       for (const o of [START_OUTCOMES[1], START_OUTCOMES[2]]) {
@@ -270,7 +278,12 @@ export const checks: Check[] = [
       expect(!/how long|in business|months/i.test(seen(out)), "time in business is not asked");
       expect(/sa-trap[^>]*aria-hidden="true"/.test(out) && /tabindex="-1"[^>]*name="company_url"|name="company_url"[^>]*tabindex="-1"/i.test(out), "the trap box is hidden from people");
       expect(out.includes("express written consent") && out.includes('target="_blank"'), "the site's own consent wording, policy links in a new tab");
-      expect(out.includes("No upfront fees") && !/credit|approv|24|48|same day|rate/i.test(seen(out).replace(/express written consent[\s\S]*?Terms/, "")), "no claim beyond the ones the site already makes");
+      expect(NO_FEE_LINE === "We charge no upfront fees for our service." && out.includes(NO_FEE_LINE) && startForm(START_OUTCOMES[1]).includes(NO_FEE_LINE), "the fee line is about our own service, on the form and after it");
+      for (const text of [out, startForm(START_OUTCOMES[1]), startForm(undefined, "term_loan"), partnerForm(), partnerForm(undefined, undefined, "giggle"), applyPage("universal"), applyPage("universal", "/apply?product=sba")]) {
+        expect(!/no upfront fees(?! for our service)/i.test(text), `the broad fee claim is still printed: ${around(text, /no upfront fees(?! for our service)/i)}`);
+      }
+      expect(applyPage("legacy").includes("No upfront fees."), "the legacy /apply page is not to change");
+      expect(!/credit|approv|24|48|same day|rate/i.test(seen(out).replace(/express written consent[\s\S]*?Terms/, "")), "no claim beyond the ones the site already makes");
     },
   },
   {

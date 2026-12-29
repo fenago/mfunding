@@ -51,7 +51,7 @@ function StartApplyPage() {
   return (
     <div className="os-root">
       <style>{OS_CSS}</style>
-      <SEO title="Apply for Business Funding" description="Start your business funding request in a few quick answers. No upfront fees." keywords="apply for business funding, business funding application" />
+      <SEO title="Apply for Business Funding" description="Start your business funding request in a few quick answers. We charge no upfront fees for our service." keywords="apply for business funding, business funding application" />
       <ScrollToTop />
       <OSNav />
       <main>

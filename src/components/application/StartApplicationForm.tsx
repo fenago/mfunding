@@ -14,7 +14,7 @@ import TcpaConsent from "@/components/ui/TcpaConsent";
 import { recordConsent } from "@/lib/consent";
 import { startApplication, START_EXISTING, type StartResult } from "@/lib/applicationLinkClient";
 import {
-  checkStart, composeCampaign, EMPTY_START, formatMoneyTyped, formatPhoneTyped, startBody, START_FIELD_HINT, partnerLine, START_NEXT, START_NEXT_CAMPAIGN, START_NEXT_WORDS, START_WORDS,
+  checkStart, composeCampaign, EMPTY_START, formatMoneyTyped, formatPhoneTyped, startBody, START_FIELD_HINT, NO_FEE_LINE, partnerAfterLine, partnerLine, START_NEXT, START_NEXT_CAMPAIGN, START_NEXT_WORDS, START_WORDS,
   type StartAnswers, type StartField, type StartNext, type StartProduct,
 } from "@/lib/startApplication";
 import { SUPPORT_PHONE, SUPPORT_TEL } from "./MerchantApplicationView";
@@ -129,7 +129,7 @@ export default function StartApplicationForm({ product: asked = "advance", campa
         <style>{SA_CSS}</style>
         <div className="sa-card sa-done" role="status">
           <h2 className="sa-h">{NEXT_HEADLINE}</h2>
-          <p className="sa-sub">We have your details. The next step is an application provided by our funding partner, {words?.partner}.</p>
+          <p className="sa-sub">{next ? partnerAfterLine(next) : null}</p>
           <a href={onward} target="_top" rel="noopener" className="sa-btn">{NEXT_LABEL}</a>
         </div>
       </div>
@@ -142,7 +142,7 @@ export default function StartApplicationForm({ product: asked = "advance", campa
         <style>{SA_CSS}</style>
         <div className="sa-card sa-done" role="status">
           <h2 className="sa-h">Got it — we&rsquo;ll be in touch.</h2>
-          <p className="sa-sub">We have your request and will contact you at the number and email you gave us. <strong>No upfront fees.</strong></p>
+          <p className="sa-sub">We have your request and will contact you at the number and email you gave us. <strong>{NO_FEE_LINE}</strong></p>
           {/* Never automatic: the record exists; going on is the visitor's choice. _top leaves an iframe. */}
           <a href={outcome.url} target="_top" rel="noopener" className="sa-btn">{FINISH_LABEL}</a>
           <p className="sa-fine">Optional — you can also do it later from the link we send, or with us on the phone: {call}</p>
@@ -178,7 +178,7 @@ export default function StartApplicationForm({ product: asked = "advance", campa
       <style>{SA_CSS}</style>
       <form className="sa-card" onSubmit={submit} noValidate>
         <h2 className="sa-h">{heading ?? words?.heading ?? START_WORDS[product].heading}</h2>
-        <p className="sa-sub">{subheading ?? <>A few quick answers and we&rsquo;ll take it from there. <strong>No upfront fees.</strong></>}</p>
+        <p className="sa-sub">{subheading ?? <>A few quick answers and we&rsquo;ll take it from there. <strong>{NO_FEE_LINE}</strong></>}</p>
 
         {q("name", "Your name", ["owner_first_name", "owner_last_name"],
           <div className="sa-two">
