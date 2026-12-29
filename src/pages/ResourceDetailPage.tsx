@@ -10,12 +10,16 @@ import OSNav from "../components/landing/os/OSNav";
 import OSFooter from "../components/landing/os/OSFooter";
 import { getPostBySlug, type BlogPost } from "../services/blogService";
 import SEO, { generateArticleSchema } from "../components/seo/SEO";
+import { getPrerenderData } from "../lib/prerenderData";
 
 export default function ResourceDetailPage() {
   useOSFonts();
   const { slug } = useParams<{ slug: string }>();
-  const [post, setPost] = useState<BlogPost | null>(null);
-  const [loading, setLoading] = useState(true);
+  // The static copy of an article is built with the published post (public data);
+  // start from it so the first paint matches, then refresh as before.
+  const seed = getPrerenderData()?.posts?.find((p) => p.slug === slug) ?? null;
+  const [post, setPost] = useState<BlogPost | null>(seed);
+  const [loading, setLoading] = useState(!seed);
 
   useEffect(() => {
     if (!slug) return;

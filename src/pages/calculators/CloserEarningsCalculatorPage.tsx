@@ -9,6 +9,7 @@ import {
 } from "@heroicons/react/24/outline";
 import SEO from "../../components/seo/SEO";
 import supabase from "../../supabase";
+import { trackRecruitApply } from "../../lib/measure";
 import { mustWrite } from "@/supabase/writes";
 import { OSSection } from "../../components/landing/os/OSKit";
 import {
@@ -74,6 +75,7 @@ export default function CloserEarningsCalculatorPage() {
         }),
       );
       setUnlocked(true);
+      trackRecruitApply("closer_earnings");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong. Please try again.");
     } finally {

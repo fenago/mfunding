@@ -850,9 +850,87 @@ export function track(name: string, props?: TrackProps): void {
   if (queue.length < 40) queue.push([name, clean]); // consented, waiting for the lazy start
 }
 
+// ── Leads and softer signals ─────────────────────────────────────────────────
+// One vocabulary for the whole site (growth/tracking.md lists every path):
+//   generate_lead   a visitor's details were ACCEPTED by our server (a real
+//                   success answer — never a click, a page view or a failed send).
+//                   GA4's recommended event; `lead_source` is its own parameter.
+//   tool_complete   a calculator or assessment showed the visitor a result.
+//   recruit_apply   someone applied to work with us (not a customer lead).
+// Parameters are fixed labels from the lists below and nothing else: no name,
+// email, phone, business, amount or free text ever travels with these events.
+// All three go through track(), so every rule above still decides whether
+// anything is sent (consent "yes", not GPC, not staff, not an excluded path, not
+// the framed /start form).
+export type LeadSource = "apply" | "start" | "contact" | "optin" | "calculator" | "assessment" | "partners" | "chat";
+export type LeadFormId =
+  | "apply_long"            // /apply, the long form
+  | "start_application"     // the short start form (/apply in its short mode, and /start)
+  | "contact"               // /contact
+  | "optin"                 // /optin
+  | "calc_advance_cost"     // /calculators/advance-cost
+  | "calc_funding_amount"   // /calculators/how-much-can-i-get
+  | "assess_funding_readiness"
+  | "assess_funding_matcher"
+  | "assess_funding_affordability"
+  | "assess_business_health"
+  | "assess_cash_flow_gap"
+  | "partner_signup"        // /partners
+  | "chat_prechat"          // Tawk.to pre-chat form
+  | "chat_offline";         // Tawk.to offline ("leave a message") form
+export type ToolName =
+  | "advance_cost_calculator"
+  | "funding_amount_calculator"
+  | "funding_readiness_score"
+  | "funding_matcher"
+  | "funding_affordability"
+  | "business_health_scorecard"
+  | "cash_flow_gap_analyzer";
+
+// Once per page load for each key: a re-render, a double submit, a "start over"
+// on an assessment or a second message from the same visitor is not a second lead.
+const sentOnce = new Set<string>();
+function trackOnce(key: string, name: string, props: TrackProps): void {
+  if (sentOnce.has(key)) return;
+  sentOnce.add(key);
+  track(name, props);
+}
+
+/** A lead form was accepted. Call ONLY after the server's success answer. */
+export function trackLead(source: LeadSource, formId: LeadFormId): void {
+  trackOnce(`lead:${formId}`, "generate_lead", { lead_source: source, form_id: formId });
+}
+
+/** A calculator or assessment showed its result. Not a lead on its own. */
+export function trackToolComplete(tool: ToolName): void {
+  trackOnce(`tool:${tool}`, "tool_complete", { tool_name: tool });
+}
+
+/** A closer/recruiting application was saved. Kept apart from customer leads. */
+export function trackRecruitApply(formId: "closer_earnings"): void {
+  trackOnce(`recruit:${formId}`, "recruit_apply", { form_id: formId });
+}
+
+// ── Tawk.to chat forms ───────────────────────────────────────────────────────
+// index.html loads the widget and already reports chat_open / chat_start (that a
+// chat happened — not a lead: nobody has given us a way to reach them yet). The
+// two callbacks below are the moments a visitor DOES hand over contact details
+// in the chat: the pre-chat form and the offline "leave a message" form (Tawk
+// JavaScript API, developer.tawk.to/jsapi, read 2026-12-29). Tawk passes the
+// form's contents to the callback; they are deliberately not read.
+// Neither callback is set anywhere else — if index.html ever sets them, remove
+// these, or the later assignment silently replaces the earlier one.
+function hookChatForms(): void {
+  const w = window as unknown as { Tawk_API?: Record<string, unknown> };
+  const api = (w.Tawk_API = w.Tawk_API || {});
+  if (!api.onPrechatSubmit) api.onPrechatSubmit = () => { trackLead("chat", "chat_prechat"); };
+  if (!api.onOfflineSubmit) api.onOfflineSubmit = () => { trackLead("chat", "chat_offline"); };
+}
+
 // ── Passive click events (same names as the reference) ───────────────────────
 if (typeof window !== "undefined" && ANALYTICS_CONFIGURED) {
   window.privacyChoices = openPrivacyChoices;
+  hookChatForms();
   document.addEventListener(
     "click",
     (e) => {

@@ -5,6 +5,7 @@ import { MEASURE_CONFIGURED } from "@/lib/measure";
 import StartApplicationForm from "@/components/application/StartApplicationForm";
 import { nextFromQuery, productFromQuery } from "@/lib/startApplication";
 import { OS_CSS, useOSFonts } from "@/components/landing/os/OSKit";
+import SEO from "@/components/seo/SEO";
 
 /**
  * StartPage — the public route /start: ONLY the short start form, for embedding.
@@ -76,6 +77,11 @@ export default function StartPage() {
   return (
     <div className="os-root" style={{ background: "transparent" }}>
       <style>{OS_CSS}</style>
+      <SEO
+        title="Start a Business Funding Request"
+        description="Answer six short questions to start a business funding request with Momentum Funding. No upfront fees for our service."
+        keywords="start business funding request, business funding application"
+      />
       <div ref={box} style={{ padding: "12px" }}>
         <StartApplicationForm product={productFromQuery(search)} campaign={new URLSearchParams(search).get("campaign")} next={nextFromQuery(search)} />
         {/* Opened directly: the consent card sits here, under the form, never over the button.

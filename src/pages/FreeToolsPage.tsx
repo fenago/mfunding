@@ -121,7 +121,7 @@ export default function FreeToolsPage() {
       <OSSection tone="ink">
         <div className="ost-herobox">
           <Eyebrow>FREE FOR BUSINESS OWNERS</Eyebrow>
-          <Display>
+          <Display as="h1">
             TOOLS &amp; <span className="os-go">CALCULATORS</span>
           </Display>
           <Lede>

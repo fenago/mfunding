@@ -8,6 +8,7 @@ import { OS_CSS, useOSFonts, OSSection, Eyebrow, Display, Lede, CTAPrimary } fro
 import OSNav from "../components/landing/os/OSNav";
 import OSFooter from "../components/landing/os/OSFooter";
 import supabase from "../supabase";
+import { trackLead } from "../lib/measure";
 
 const contactInfo = [
   { label: "PHONE", value: "(954) 737-5692", href: "tel:+19547375692", description: "Mon–Fri · 9am–6pm EST" },
@@ -64,6 +65,7 @@ export default function ContactPage() {
     }
 
     setIsSubmitted(true);
+    trackLead("contact", "contact");
   };
 
   return (
@@ -77,7 +79,7 @@ export default function ContactPage() {
       <OSSection tone="ink">
         <div className="ct-head">
           <Eyebrow>GET IN TOUCH</Eyebrow>
-          <Display>
+          <Display as="h1">
             WE'RE HERE<br /><span className="os-go">TO HELP.</span>
           </Display>
           <Lede>

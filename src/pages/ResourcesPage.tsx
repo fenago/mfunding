@@ -9,11 +9,15 @@ import OSNav from "../components/landing/os/OSNav";
 import OSFooter from "../components/landing/os/OSFooter";
 import { listPublishedPosts, type BlogPost } from "../services/blogService";
 import SEO from "../components/seo/SEO";
+import { getPrerenderData } from "../lib/prerenderData";
 
 export default function ResourcesPage() {
   useOSFonts();
-  const [posts, setPosts] = useState<BlogPost[]>([]);
-  const [loading, setLoading] = useState(true);
+  // The static copy of this page is built with the published list (public data);
+  // start from it so the first paint matches, then refresh as before.
+  const seed = getPrerenderData()?.posts;
+  const [posts, setPosts] = useState<BlogPost[]>(seed ?? []);
+  const [loading, setLoading] = useState(!seed);
 
   useEffect(() => { listPublishedPosts().then(setPosts).catch(() => setPosts([])).finally(() => setLoading(false)); }, []);
 
@@ -32,7 +36,7 @@ export default function ResourcesPage() {
       <OSSection tone="panel" id="resources">
         <div className="osres-head">
           <Eyebrow>FIELD DISPATCH</Eyebrow>
-          <Display>
+          <Display as="h1">
             GUIDES FROM THE<br /><span className="os-go">FUNDING DESK.</span>
           </Display>
           <Lede>

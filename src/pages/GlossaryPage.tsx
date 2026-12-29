@@ -61,7 +61,7 @@ export default function GlossaryPage() {
             <Link to="/resources">RESOURCES</Link> · GLOSSARY
           </p>
           <Eyebrow>REFERENCE</Eyebrow>
-          <Display>
+          <Display as="h1">
             BUSINESS FUNDING <span className="os-go">GLOSSARY</span>
           </Display>
           <Lede>

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import SEO from '../components/seo/SEO';
 import { CheckCircleIcon } from '@heroicons/react/24/outline';
 import supabase from '../supabase';
+import { trackLead } from '../lib/measure';
 import SmsConsentCheckbox from '../components/ui/SmsConsentCheckbox';
 import { recordConsent, SMS_ACCOUNT_CONSENT_TEXT, SMS_MARKETING_CONSENT_TEXT } from '../lib/consent';
 import { OSSection, Eyebrow, Display, Lede } from '../components/landing/os/OSKit';
@@ -75,6 +76,7 @@ export default function OptinPage() {
     }
 
     setIsSubmitted(true);
+    trackLead("optin", "optin");
   };
 
   return (

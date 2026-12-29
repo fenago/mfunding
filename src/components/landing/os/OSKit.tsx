@@ -39,8 +39,9 @@ export function Eyebrow({ children }: { children: ReactNode }) {
 }
 
 /** Anton display heading (uppercase billboard). Pass a green run via <span className="os-go">. */
-export function Display({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <h2 className={`os-display ${className}`}>{children}</h2>;
+/** `as="h1"` for the ONE heading that names the page (its hero); every other use stays an h2. */
+export function Display({ children, className = "", as: Tag = "h2" }: { children: ReactNode; className?: string; as?: "h1" | "h2" }) {
+  return <Tag className={`os-display ${className}`}>{children}</Tag>;
 }
 
 export function Lede({ children, className = "" }: { children: ReactNode; className?: string }) {

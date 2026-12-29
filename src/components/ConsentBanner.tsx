@@ -45,6 +45,10 @@ export default function ConsentBanner({ pathname, inFlow = false }: { pathname: 
   const [, bump] = useState(0);
   useEffect(() => subscribe(() => bump((n) => n + 1)), []);
 
+  // Build-time prerender (no browser): a visitor's answer cannot be known there,
+  // so the banner is never written into static HTML. It appears in the browser,
+  // where the visitor's own stored choice decides.
+  if (typeof window === "undefined") return null;
   if (!shouldPrompt(pathname)) return null;
 
   const gpc = gpcOn();

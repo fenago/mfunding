@@ -30,7 +30,10 @@ try {
 }
 
 // https://vitejs.dev/config/
-export default defineConfig({
+// `isSsrBuild` is true only for the build-time prerender bundle
+// (scripts/prerender.mjs). That bundle leaves react & co. as Node imports, and
+// Rollup refuses to put an external module in a manual chunk.
+export default defineConfig(({ isSsrBuild }) => ({
   plugins: [react(), tailwindcss()],
   define: {
     __BUILD_ID__: JSON.stringify(buildId),
@@ -45,14 +48,16 @@ export default defineConfig({
     // load lighter and these chunks cache independently across deploys.
     rollupOptions: {
       output: {
-        manualChunks: {
-          'vendor-react': ['react', 'react-dom', 'react-router-dom'],
-          'vendor-charts': ['recharts'],
-          'vendor-xlsx': ['xlsx'],
-          'vendor-motion': ['framer-motion'],
-        },
+        manualChunks: isSsrBuild
+          ? undefined
+          : {
+              'vendor-react': ['react', 'react-dom', 'react-router-dom'],
+              'vendor-charts': ['recharts'],
+              'vendor-xlsx': ['xlsx'],
+              'vendor-motion': ['framer-motion'],
+            },
       },
     },
     chunkSizeWarningLimit: 1200,
   },
-})
+}))

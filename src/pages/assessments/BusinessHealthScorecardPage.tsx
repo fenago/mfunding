@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ClipboardDocumentCheckIcon,
@@ -11,6 +11,7 @@ import {
 } from "@heroicons/react/24/outline";
 import SEO from "../../components/seo/SEO";
 import supabase from "../../supabase";
+import { trackLead, trackToolComplete } from "../../lib/measure";
 import {
   AssessLayout,
   AssessHero,
@@ -274,6 +275,11 @@ export default function BusinessHealthScorecardPage() {
     return acc;
   }
 
+  // The result screen came up (before the contact form): a softer signal than a lead.
+  useEffect(() => {
+    if (onResults) trackToolComplete("business_health_scorecard");
+  }, [onResults]);
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
@@ -309,6 +315,7 @@ export default function BusinessHealthScorecardPage() {
       if (error) throw new Error(error.message);
       if ((data as { error?: string })?.error) throw new Error((data as { error: string }).error);
       setUnlocked(true);
+      trackLead("assessment", "assess_business_health");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong. Please try again.");
     } finally {

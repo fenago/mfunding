@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState } from "react";
 import supabase from "../supabase";
 import LoadingPage from "../pages/LoadingPage";
 import { Session } from "@supabase/supabase-js";
+import { WAS_PRERENDERED } from "../lib/prerenderData";
 
 const SessionContext = createContext<{
   session: Session | null;
@@ -20,7 +21,13 @@ export const useSession = () => {
 type Props = { children: React.ReactNode };
 export const SessionProvider = ({ children }: Props) => {
   const [session, setSession] = useState<Session | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  // A page that arrived as prerendered HTML is a public page already showing its
+  // content. Starting in the loading state there would replace that content with
+  // a spinner for a moment and then draw it again. Start signed-out instead; the
+  // listener below fills the session in as soon as Supabase reports it. Only
+  // public pages are prerendered, so no protected route ever takes this path on
+  // first load.
+  const [isLoading, setIsLoading] = useState(!WAS_PRERENDERED);
 
   useEffect(() => {
     const authStateListener = supabase.auth.onAuthStateChange(

@@ -4,12 +4,19 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
-    <!-- Primary SEO Meta Tags -->
-    <title>Fast Business Funding When Banks Say No | Momentum Funding</title>
-    <meta name="description" content="Get $5K-$3M business funding in 24-48 hours. 93% approval rate. No collateral required. Merchant cash advance, business lines of credit & equipment financing for small business owners." />
-    <meta name="keywords" content="small business funding, merchant cash advance, business line of credit, equipment financing, fast business funding, working capital, business funding bad credit, alternative business financing, MCA funding, quick business funding" />
     <meta name="author" content="Momentum Funding" />
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+
+    <!-- Everything between the two "prerender:page-head" markers describes ONE page
+         (the home page). scripts/prerender.mjs replaces the whole block with each
+         page's own tags when it builds the static copies; this file itself stays
+         the plain app shell. Do not move or rename the markers: the build stops
+         if it cannot find them. -->
+    <!-- prerender:page-head:start -->
+    <!-- Primary SEO Meta Tags -->
+    <title>Fast Business Funding When Banks Say No | Momentum Funding</title>
+    <meta name="description" content="Get $5K-$3M business funding in 24-48 hours. Flexible approvals for imperfect credit. No collateral required. Merchant cash advance, business lines of credit & equipment financing for small business owners." />
+    <meta name="keywords" content="small business funding, merchant cash advance, business line of credit, equipment financing, fast business funding, working capital, business funding bad credit, alternative business financing, MCA funding, quick business funding" />
     <!-- No canonical here on purpose: every route is served this same file, so a
          static one would tell crawlers each page is a copy of the home page.
          src/components/seo/SEO.tsx adds the one self-referencing canonical per page. -->
@@ -18,7 +25,7 @@
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://mfunding.net/" />
     <meta property="og:title" content="Fast Business Funding When Banks Say No | Momentum Funding" />
-    <meta property="og:description" content="Get $5K-$3M business funding in 24-48 hours. 93% approval rate. No collateral. Merchant cash advance, lines of credit & equipment financing." />
+    <meta property="og:description" content="Get $5K-$3M business funding in 24-48 hours. Flexible approvals for imperfect credit. No collateral. Merchant cash advance, lines of credit & equipment financing." />
     <meta property="og:image" content="https://mfunding.net/og-image.jpg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
@@ -30,9 +37,10 @@
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:url" content="https://mfunding.net/" />
     <meta name="twitter:title" content="Fast Business Funding When Banks Say No | Momentum Funding" />
-    <meta name="twitter:description" content="Get $5K-$3M business funding in 24-48 hours. 93% approval rate. Merchant cash advance & more." />
+    <meta name="twitter:description" content="Get $5K-$3M business funding in 24-48 hours. Flexible approvals for imperfect credit. Merchant cash advance & more." />
     <meta name="twitter:image" content="https://mfunding.net/og-image.jpg" />
     <meta name="twitter:image:alt" content="Momentum Funding - Fast Business Funding" />
+    <!-- prerender:page-head:end -->
 
     <!-- Additional SEO Meta Tags -->
     <meta name="geo.region" content="US" />
@@ -45,6 +53,7 @@
     <!-- Theme & App Meta -->
     <meta name="theme-color" content="#0A2342" />
     <meta name="msapplication-TileColor" content="#00D49D" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Momentum Funding" />
@@ -73,7 +82,7 @@
       "alternateName": "Momentum Business Funding",
       "url": "https://mfunding.net",
       "logo": "https://mfunding.net/logo.png",
-      "description": "Fast business funding solutions for small business owners. Merchant cash advance, business lines of credit, and equipment financing with 93% approval rate.",
+      "description": "Fast business funding solutions for small business owners. Merchant cash advance, business lines of credit, and equipment financing.",
       "foundingDate": "2020",
       "areaServed": [
         { "@type": "Country", "name": "United States" },
@@ -131,6 +140,10 @@
     }
     </script>
 
+    <!-- The three blocks between the "prerender:home-only" markers (products, FAQ,
+         breadcrumb) describe the home page; the prerender drops them from every
+         other page, which carries its own structured data. -->
+    <!-- prerender:home-only:start -->
     <!-- Structured Data: Product Offerings -->
     <script type="application/ld+json">
     {
@@ -232,7 +245,7 @@
           "name": "Can I get business funding if the bank turned me down?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Yes! We specialize in helping business owners who have been declined by traditional banks. Our 93% approval rate means we find solutions when others can't. We look at your business's current performance and cash flow, not just your past credit history."
+            "text": "Yes! We specialize in helping business owners who have been declined by traditional banks. We look at your business's current performance and cash flow, not just your past credit history."
           }
         },
         {
@@ -294,6 +307,7 @@
       ]
     }
     </script>
+    <!-- prerender:home-only:end -->
   </head>
   <body>
     <div id="root"></div>
