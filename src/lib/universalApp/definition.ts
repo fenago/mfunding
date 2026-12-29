@@ -1,0 +1,271 @@
+// Universal application (PREVIEW) — the ONE list of application fields.
+//
+// Keys and `storage` are the columns the app already writes today
+// (src/lib/applicationCompleteness.ts REQUIRED_APPLICATION_FIELDS, the AppForm in
+// MerchantApplicationModal.tsx, CreditForm in application/CreditProductSections.tsx),
+// so a later switch-over maps 1:1. Nothing here is read by the live application.
+//
+// Stage rulings (owner): SEND asks only what gets the application to the merchant;
+// SUBMIT asks what a funder prices on; FUND asks for the bank numbers. Bank numbers
+// never block Send or Submit.
+import { BITTY_PREFERRED, BITTY_PROHIBITED, BITTY_STANDARD } from "../../components/admin/funder/bittyIndustries";
+import type { Answers, FieldDef, FieldGroup, FieldInput, Stage, UProduct } from "./types";
+
+export const ALL_PRODUCTS: UProduct[] = ["advance", "term_loan", "line_of_credit", "equipment", "sba"];
+export const LOAN_PRODUCTS: UProduct[] = ["term_loan", "line_of_credit", "equipment", "sba"];
+
+export const PRODUCT_LABELS: Record<UProduct, string> = {
+  advance: "Working capital advance",
+  term_loan: "Term loan",
+  line_of_credit: "Line of credit",
+  equipment: "Equipment financing",
+  sba: "SBA loan",
+};
+
+/** Our product id → the value mca_applications.product_requested holds today (CreditProductSections PRODUCT_OPTIONS). */
+export const STORED_PRODUCT_VALUE: Record<UProduct, string> = {
+  advance: "mca",
+  term_loan: "term_loan",
+  line_of_credit: "line_of_credit",
+  equipment: "equipment_financing",
+  sba: "sba_loan",
+};
+
+// ── Answer options (OUR form wording, not a funder's) ────────────────────────
+export const USE_OF_FUNDS = {
+  running: "Payroll, rent or other running costs",
+  inventory: "Inventory or materials",
+  contract: "Staff or materials for a won contract",
+  bridge: "Bridging slow payers or a seasonal dip",
+  equipmentPurchase: "Buying equipment or a vehicle",
+  oneLargePurchase: "One large purchase",
+  downPayment: "Down payment or installation",
+  ownedEquipment: "Cash against equipment already owned",
+  expansion: "Expansion or construction",
+  refinance: "Refinancing existing debt",
+  buyBusiness: "Buying an existing business",
+  losses: "Cover ongoing losses",
+  other: "Other",
+} as const;
+
+export const FUNDING_TIMELINE = { days: "Within days", weeks: "Within a few weeks", noRush: "No rush" } as const;
+
+export const REAL_ESTATE_OWNED = ["none", "residential", "commercial", "both"];
+
+// ── Placeholders ─────────────────────────────────────────────────────────────
+/** QuickAppModal's default DOB (src/components/admin/processor/QuickAppModal.tsx). */
+export const PLACEHOLDER_DOB = "1980-10-01";
+const BANK_NUMBER_KEYS = new Set(["bank_routing_number", "bank_account_number"]);
+
+/** True when the value is a stand-in the app typed for the merchant, not something the merchant said. */
+export function isPlaceholder(key: string, value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const v = value.trim();
+  if (key === "owner_dob" || key === "owner2_dob") return v === PLACEHOLDER_DOB;
+  // "XXXX", "xxxxxxxxx", "XXXX-XXXX" — appAutofill.ts fills XXXX; any all-X value is the same stand-in.
+  if (BANK_NUMBER_KEYS.has(key)) return /^x+$/i.test(v.replace(/[\s\-_.]/g, ""));
+  return false;
+}
+
+/** Answered = present, not blank, not a placeholder. `0` and `false` ARE answers. */
+export function isAnswered(key: string, value: unknown): boolean {
+  if (value === null || value === undefined) return false;
+  if (typeof value === "number") return Number.isFinite(value);
+  if (typeof value === "boolean") return true;
+  if (typeof value !== "string") return false;
+  if (value.trim() === "") return false;
+  return !isPlaceholder(key, value);
+}
+
+// ── Reading typed answers ────────────────────────────────────────────────────
+/** A number out of "$125,000" / "125000" / 125000. null = not answered or not a number. */
+export function num(answers: Answers, key: string): number | null {
+  const v = answers[key];
+  if (!isAnswered(key, v)) return null;
+  if (typeof v === "number") return v;
+  if (typeof v !== "string") return null;
+  const cleaned = v.replace(/[^0-9.-]/g, "");
+  if (cleaned === "" || !Number.isFinite(Number(cleaned))) return null;
+  return Number(cleaned);
+}
+
+export function text(answers: Answers, key: string): string | null {
+  const v = answers[key];
+  if (!isAnswered(key, v)) return null;
+  return String(v).trim();
+}
+
+/** true / false / null (not answered). Accepts booleans and "yes"/"no". */
+export function yesNo(answers: Answers, key: string): boolean | null {
+  const v = answers[key];
+  if (typeof v === "boolean") return v;
+  if (typeof v !== "string") return null;
+  const s = v.trim().toLowerCase();
+  if (s === "yes" || s === "true") return true;
+  if (s === "no" || s === "false") return false;
+  return null;
+}
+
+/**
+ * Whole months in business. The start date wins when it is a real date; otherwise
+ * the merchant's own "how long" answer. null = unknown.
+ */
+export function monthsInBusiness(answers: Answers, now: Date = new Date()): number | null {
+  const start = text(answers, "business_start_date");
+  if (start) {
+    const d = new Date(start);
+    if (!Number.isNaN(d.getTime()) && d.getTime() <= now.getTime()) {
+      let months = (now.getFullYear() - d.getFullYear()) * 12 + (now.getMonth() - d.getMonth());
+      if (now.getDate() < d.getDate()) months -= 1;
+      return Math.max(0, months);
+    }
+  }
+  const typed = num(answers, "time_in_business_months");
+  return typed !== null && typed >= 0 ? typed : null;
+}
+
+// ── The field list ───────────────────────────────────────────────────────────
+const col = (k: string) => `mca_applications.${k}`;
+type Extra = Partial<Pick<FieldDef, "options" | "products" | "merchantFacing" | "help">> & { storage?: string | null };
+function f(key: string, label: string, group: FieldGroup, input: FieldInput, requiredAt: Stage | null, extra: Extra = {}): FieldDef {
+  return {
+    key, label, group, input, requiredAt,
+    products: extra.products ?? "all",
+    storage: extra.storage === undefined ? col(key) : extra.storage,
+    merchantFacing: extra.merchantFacing ?? false,
+    ...(extra.options ? { options: extra.options } : {}),
+    ...(extra.help ? { help: extra.help } : {}),
+  };
+}
+const M = { merchantFacing: true };
+const owner2 = (k: string) => ({ storage: `mca_applications.additional_owners[0].${k}` });
+const equip = (k: string) => ({ storage: `mca_applications.equipment.${k}`, products: ["equipment"] as UProduct[] });
+const purchase = (k: string) => ({ storage: `mca_applications.purchase_details.${k}`, products: ["sba"] as UProduct[] });
+const LOANS = { products: LOAN_PRODUCTS };
+
+export const FIELDS: FieldDef[] = [
+  // ── Request ──
+  f("product_requested", "What kind of funding", "request", "select", "send", {
+    ...M, options: ALL_PRODUCTS.map((p) => PRODUCT_LABELS[p]),
+    help: "Stored today as mca / term_loan / line_of_credit / equipment_financing / sba_loan (see STORED_PRODUCT_VALUE).",
+  }),
+  f("amount_requested", "Amount requested", "request", "money", "send", M),
+  f("use_of_funds", "Use of funds", "request", "select", "submit", { ...M, options: Object.values(USE_OF_FUNDS), help: "Free text in today's application; the choices here are ours." }),
+  f("funding_timeline", "How soon the money is needed", "request", "select", null, { ...M, storage: null, options: Object.values(FUNDING_TIMELINE) }),
+
+  // ── Business ──
+  f("business_legal_name", "Business legal name", "business", "text", "send", M),
+  f("business_dba", "DBA (if any)", "business", "text", null),
+  f("business_type", "Entity type", "business", "select", "submit", { options: ["LLC", "S-Corp", "C-Corp", "Sole Proprietor", "Partnership", "LP", "LLP", "Non-profit"], help: "Same choices as today's application (ENTITY_TYPES)." }),
+  f("ein", "EIN", "business", "text", "submit"),
+  f("business_start_date", "Business start date", "business", "date", "submit"),
+  f("time_in_business_months", "Months in business", "business", "number", null, {
+    ...M, storage: null, help: "The merchant's own answer. The start date replaces it once we have one.",
+  }),
+  f("industry", "Industry", "business", "text", "submit", M),
+  f("business_phone", "Business phone", "business", "phone", "submit"),
+  f("business_email", "Business email", "business", "email", "submit"),
+  f("business_address", "Business street address", "business", "text", "submit"),
+  f("business_city", "Business city", "business", "text", "submit"),
+  f("business_state", "Business state", "business", "state", "submit"),
+  f("business_zip", "Business ZIP", "business", "text", "submit"),
+  f("business_website", "Business website", "business", "text", null),
+  f("number_of_employees", "Number of employees", "business", "number", null),
+  f("bitty_industry", "Bitty industry value", "business", "select", null, {
+    storage: null, products: ["advance"],
+    options: [...BITTY_PREFERRED, ...BITTY_STANDARD, ...BITTY_PROHIBITED],
+    help: "Needed before a file goes to Bitty. The list is from Bitty's October 2026 underwriting guide; Bitty's own application dropdown is not identical — pick the value you will click there.",
+  }),
+
+  // ── Owner ──
+  f("owner_first_name", "Owner first name", "owner", "text", "send", M),
+  f("owner_last_name", "Owner last name", "owner", "text", "send", M),
+  f("owner_phone", "Owner phone", "owner", "phone", "send", M),
+  f("owner_email", "Owner email", "owner", "email", "send", M),
+  f("owner_title", "Owner title", "owner", "text", "submit"),
+  f("owner_ownership_pct", "Ownership %", "owner", "percent", "submit"),
+  f("owner_dob", "Owner date of birth", "owner", "date", "submit", { help: `${PLACEHOLDER_DOB} is the quick-application placeholder and does not count as answered.` }),
+  f("owner_ssn", "Owner SSN", "owner", "text", null, { help: "Optional here. It lives on the signed document." }),
+  f("owner_home_address", "Home address", "owner", "text", "submit"),
+  f("owner_home_city", "Home city", "owner", "text", "submit"),
+  f("owner_home_state", "Home state", "owner", "state", "submit"),
+  f("owner_home_zip", "Home ZIP", "owner", "text", "submit"),
+  f("owner_dl_number", "Driver's licence number (if any)", "owner", "text", null),
+  f("owner_dl_state", "Driver's licence state (if any)", "owner", "state", null),
+  // Second owner — capturable on every product, advance included.
+  f("owner2_first_name", "Second owner first name", "owner", "text", null, owner2("first")),
+  f("owner2_last_name", "Second owner last name", "owner", "text", null, owner2("last")),
+  f("owner2_title", "Second owner title", "owner", "text", null, owner2("title")),
+  f("owner2_ownership_pct", "Second owner ownership %", "owner", "percent", null, owner2("ownership_pct")),
+  f("owner2_dob", "Second owner date of birth", "owner", "date", null, owner2("dob")),
+  f("owner2_ssn", "Second owner SSN", "owner", "text", null, owner2("ssn")),
+  f("owner2_email", "Second owner email", "owner", "email", null, owner2("email")),
+  f("owner2_phone", "Second owner mobile", "owner", "phone", null, owner2("cell")),
+  f("owner2_home_address", "Second owner home address", "owner", "text", null, owner2("home_address")),
+  f("owner2_home_city", "Second owner home city", "owner", "text", null, owner2("home_city")),
+  f("owner2_home_state", "Second owner home state", "owner", "state", null, owner2("home_state")),
+  f("owner2_home_zip", "Second owner home ZIP", "owner", "text", null, owner2("home_zip")),
+
+  // ── Financials ──
+  f("monthly_revenue", "Monthly revenue", "financials", "money", "submit", M),
+  f("annual_gross_revenue", "Annual gross revenue", "financials", "money", null),
+  f("average_monthly_deposits", "Average monthly deposits", "financials", "money", null),
+  f("average_daily_balance", "Average daily balance", "financials", "money", null),
+  f("existing_positions", "Open advance positions (if any)", "financials", "number", null),
+  f("existing_balance", "Balance owed on open positions (if any)", "financials", "money", null),
+  f("has_bankruptcy", "Any bankruptcy", "financials", "yesno", null),
+  f("bankruptcy_details", "Bankruptcy details", "financials", "text", null),
+  f("has_tax_liens", "Any tax liens or judgments", "financials", "yesno", null),
+  f("tax_lien_details", "Tax lien details", "financials", "text", null),
+
+  // ── Bank (FUND stage — never blocks Send or Submit) ──
+  f("bank_name", "Bank name", "bank", "text", "fund"),
+  f("bank_routing_number", "Routing number", "bank", "text", "fund", { help: "XXXX is a placeholder and does not count as answered." }),
+  f("bank_account_number", "Account number", "bank", "text", "fund", { help: "XXXX is a placeholder and does not count as answered." }),
+  f("bank_account_type", "Account type", "bank", "select", null, { options: ["Checking", "Savings"] }),
+  f("business_checking_account", "The account is a business checking account (not personal)", "bank", "yesno", null, {
+    storage: null, products: ["advance"],
+    help: "Needed before a file goes to Bitty. Today's application records checking or savings, not business or personal.",
+  }),
+
+  // ── Credit ──
+  f("credit_score_self_reported", "Credit score (merchant's own estimate)", "credit", "number", null, {
+    ...M, help: "A single score, or a band such as 500-549.",
+  }),
+  f("prior_defaults", "Any prior default on business credit", "credit", "yesno", null, LOANS),
+  f("prior_defaults_details", "Prior default details", "credit", "text", null, LOANS),
+  f("net_income_annual", "Annual net income", "credit", "money", null, LOANS),
+  f("debt_schedule", "Business debt schedule", "credit", "text", null, { ...LOANS, help: "Stored as a list of creditors: creditor, type, balance, payment, frequency." }),
+  f("premises_ownership", "Business premises", "credit", "select", null, { ...LOANS, options: ["own", "rent"] }),
+  f("monthly_rent_or_mortgage", "Monthly rent or mortgage", "credit", "money", null, LOANS),
+  f("landlord_name", "Landlord name", "credit", "text", null, LOANS),
+  f("landlord_contact_name", "Landlord contact", "credit", "text", null, LOANS),
+  f("landlord_phone", "Landlord phone", "credit", "phone", null, LOANS),
+  f("real_estate_owned", "Real estate owned", "credit", "select", null, { ...LOANS, options: REAL_ESTATE_OWNED }),
+  f("monthly_card_processing", "Monthly card processing volume", "credit", "money", null, LOANS),
+
+  // ── Equipment ──
+  f("equipment_description", "Equipment description", "equipment", "text", "submit", equip("description")),
+  f("equipment_vendor", "Vendor", "equipment", "text", null, equip("vendor")),
+  f("equipment_cost", "Equipment cost", "equipment", "money", "submit", equip("cost")),
+  f("equipment_new_or_used", "New or used", "equipment", "select", null, { ...equip("new_or_used"), options: ["new", "used"] }),
+  f("equipment_private_party_sale", "Private sale (not from a dealer)", "equipment", "yesno", null, equip("private_party_sale")),
+
+  // ── SBA ──
+  f("owner_us_citizen", "Owner is a U.S. citizen", "sba", "yesno", null, { products: ["sba"] }),
+  f("purchase_what", "What is being purchased", "sba", "text", null, purchase("what")),
+  f("purchase_price", "Purchase price", "sba", "money", null, purchase("price")),
+  f("purchase_description", "Purchase details", "sba", "text", null, purchase("description")),
+
+  // ── Disclosure ──
+  f("broker_disclosure_ack", "Broker disclosure acknowledged", "disclosure", "yesno", "submit", {
+    storage: null, help: "Satisfied by the signed application — the disclosure is part of the signed document.",
+  }),
+];
+
+export function fieldsFor(product: UProduct): FieldDef[] {
+  return FIELDS.filter((x) => x.products === "all" || x.products.includes(product));
+}
+
+/** Fields a funder needs before a file goes to them, beyond the product's own list. */
+export const BITTY_SUBMIT_FIELD_KEYS = ["business_checking_account", "bitty_industry"];
