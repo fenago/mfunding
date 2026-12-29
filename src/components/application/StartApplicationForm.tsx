@@ -9,19 +9,24 @@
 // IN AN IFRAME (the /start page inside a GoHighLevel landing page): the finish
 // button opens the application in the top window, and the host page is told an
 // application started — with no personal detail in the message.
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import TcpaConsent from "@/components/ui/TcpaConsent";
 import { recordConsent } from "@/lib/consent";
 import { startApplication, START_EXISTING, type StartResult } from "@/lib/applicationLinkClient";
 import {
-  checkStart, composeCampaign, EMPTY_START, formatMoneyTyped, formatPhoneTyped, startBody, START_FIELD_HINT, START_WORDS,
-  type StartAnswers, type StartField, type StartProduct,
+  checkStart, composeCampaign, EMPTY_START, formatMoneyTyped, formatPhoneTyped, startBody, START_FIELD_HINT, START_NEXT, START_NEXT_CAMPAIGN, START_WORDS,
+  type StartAnswers, type StartField, type StartNext, type StartProduct,
 } from "@/lib/startApplication";
 import { SUPPORT_PHONE, SUPPORT_TEL } from "./MerchantApplicationView";
 
 /** What the host page of an iframe hears. Nothing about the person. */
 export const STARTED_MESSAGE = { type: "mfunding:application-started" } as const;
 export const FINISH_LABEL = "Finish my application now (about 3 minutes)";
+/** Partner mode (`next`): said under the button, and after a submit that went through. */
+export const PARTNER_LINE = "After you submit, you'll continue to an application provided by our funding partner, 1 West.";
+export const NEXT_HEADLINE = "Thanks — taking you to the application now…";
+export const NEXT_LABEL = "Continue to the application";
+const NEXT_AFTER_MS = 1500;
 const NETWORK = "That didn't go through — nothing was lost. Your answers are still here.";
 
 /** `network` is ours: the call never got an answer. Everything else is the server's. */
@@ -34,6 +39,13 @@ type Props = {
   campaign?: string | null;
   heading?: string;
   subheading?: string;
+  /**
+   * Partner mode: after a submit that went through, send the visitor on to this
+   * named destination (START_NEXT) instead of offering our own application. The
+   * visitor is not choosing a product here, so the words are neutral whatever
+   * `product` says, and `start` is sent "advance" because it will not accept none.
+   */
+  next?: StartNext | null;
   /** The call itself — a prop so the form can be drawn and tested without a network. */
   start?: typeof startApplication;
   /** For tests and static renders: draw the form as it looks after this answer. */
@@ -48,7 +60,9 @@ function tellHost() {
   }
 }
 
-export default function StartApplicationForm({ product = "advance", campaign = null, heading, subheading, start = startApplication, initialOutcome }: Props) {
+export default function StartApplicationForm({ product: asked = "advance", campaign = null, heading, subheading, next = null, start = startApplication, initialOutcome }: Props) {
+  const product: StartProduct = next ? "advance" : asked;
+  const onward = next ? START_NEXT[next] : null;
   const [a, setA] = useState<StartAnswers>(EMPTY_START);
   const [trap, setTrap] = useState("");
   const [sending, setSending] = useState(false);
@@ -80,7 +94,7 @@ export default function StartApplicationForm({ product = "advance", campaign = n
         consentRecorded.current = true;
         await recordConsent({ name: `${a.first} ${a.last}`.trim(), email: a.email.trim(), phone: a.phone, source: "start-application", page });
       }
-      const r = await start(startBody(a, product, composeCampaign(campaign, search), trap));
+      const r = await start(startBody(a, product, composeCampaign(campaign, search, next ? START_NEXT_CAMPAIGN[next] : undefined), trap));
       setOutcome(r);
       if (r.kind === "invalid") setBad(new Set(r.fields));
       if (r.kind === "link") tellHost();
@@ -91,7 +105,36 @@ export default function StartApplicationForm({ product = "advance", campaign = n
     }
   }
 
+  // Partner mode: once the answers are in (a new application, or one we already
+  // hold — a known visitor is sent on too), move the TOP window, not the iframe.
+  // If the browser blocks the move, the link on screen does the same thing.
+  const leaving = !!onward && (outcome?.kind === "link" || outcome?.kind === "existing");
+  useEffect(() => {
+    if (!leaving || !onward) return;
+    const t = setTimeout(() => {
+      try {
+        (window.top ?? window).location.href = onward;
+      } catch {
+        /* blocked: the Continue link is on screen */
+      }
+    }, NEXT_AFTER_MS);
+    return () => clearTimeout(t);
+  }, [leaving, onward]);
+
   const call = <a href={SUPPORT_TEL} className="sa-call">{SUPPORT_PHONE}</a>;
+
+  if (leaving && onward) {
+    return (
+      <div className="sa-root" data-start-state="next">
+        <style>{SA_CSS}</style>
+        <div className="sa-card sa-done" role="status">
+          <h2 className="sa-h">{NEXT_HEADLINE}</h2>
+          <p className="sa-sub">We have your details. The next step is an application provided by our funding partner, 1 West.</p>
+          <a href={onward} target="_top" rel="noopener" className="sa-btn">{NEXT_LABEL}</a>
+        </div>
+      </div>
+    );
+  }
 
   if (outcome?.kind === "link") {
     return (
@@ -175,6 +218,7 @@ export default function StartApplicationForm({ product = "advance", campaign = n
         <button type="submit" className="sa-btn" disabled={sending}>
           {sending ? "Sending…" : outcome?.kind === "network" ? "Try again" : "Send my request"}
         </button>
+        {onward && <p className="sa-fine sa-partner">{PARTNER_LINE}</p>}
       </form>
     </div>
   );
@@ -220,5 +264,6 @@ const SA_CSS = `
 .sa-btn:focus-visible{outline:2px solid var(--sa-tx);outline-offset:3px}
 .sa-done{text-align:center}
 .sa-done .sa-sub{margin-bottom:18px}
+.sa-partner{text-align:center}
 .sa-fine{font-size:13px;line-height:1.5;color:var(--sa-muted);margin:12px 0 0}
 `;

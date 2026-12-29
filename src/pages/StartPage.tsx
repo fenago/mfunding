@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
 import StartApplicationForm from "@/components/application/StartApplicationForm";
-import { productFromQuery } from "@/lib/startApplication";
+import { nextFromQuery, productFromQuery } from "@/lib/startApplication";
 import { OS_CSS, useOSFonts } from "@/components/landing/os/OSKit";
 
 /**
@@ -12,7 +12,9 @@ import { OS_CSS, useOSFonts } from "@/components/landing/os/OSKit";
  *   <iframe src="https://mfunding.net/start?product=advance&campaign=SYN-RT-2026-001">
  *
  * `product` (one of the five, else an advance) and `campaign` come from the query
- * string. The host page hears two messages, neither with anything about the person:
+ * string. `next=1west` makes it a partner page: after the six answers the visitor
+ * is sent on to our co-branded 1 West application (a fixed address — the query
+ * string can name it, never supply it). The host page hears two messages, neither with anything about the person:
  *   { type: "mfunding:application-started" }        fire the conversion event
  *   { type: "mfunding:start-height", height }       size the iframe to the form
  *
@@ -46,7 +48,7 @@ export default function StartPage() {
     <div className="os-root" style={{ background: "transparent" }}>
       <style>{OS_CSS}</style>
       <div ref={box} style={{ padding: "12px" }}>
-        <StartApplicationForm product={productFromQuery(search)} campaign={new URLSearchParams(search).get("campaign")} />
+        <StartApplicationForm product={productFromQuery(search)} campaign={new URLSearchParams(search).get("campaign")} next={nextFromQuery(search)} />
       </div>
     </div>
   );

@@ -15,10 +15,11 @@ import { stageStatus } from "@/lib/universalApp";
 import { MemoryRouter } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider } from "@/lib/theme-context";
-import StartApplicationForm, { FINISH_LABEL, type StartOutcome } from "@/components/application/StartApplicationForm";
+import StartPage from "@/pages/StartPage";
+import StartApplicationForm, { FINISH_LABEL, NEXT_HEADLINE, NEXT_LABEL, PARTNER_LINE, type StartOutcome } from "@/components/application/StartApplicationForm";
 import ApplyPage from "@/pages/ApplyPage";
 import { START_EXISTING } from "@/lib/applicationLinkClient";
-import { checkStart, composeCampaign, EMPTY_START, formatMoneyTyped, formatPhoneTyped, productFromQuery, startBody, START_PRODUCTS, type StartProduct } from "@/lib/startApplication";
+import { checkStart, composeCampaign, EMPTY_START, formatMoneyTyped, formatPhoneTyped, nextFromQuery, productFromQuery, startBody, START_NEXT, START_NEXT_CAMPAIGN, START_PRODUCTS, type StartProduct } from "@/lib/startApplication";
 
 const html = (el: ReactElement) => renderToStaticMarkup(el);
 const LENDING = /loan|lend|borrow/i;
@@ -97,7 +98,56 @@ const applyPage = (mode?: "legacy" | "both" | "universal", url = "/apply") => ht
 const seen = (markup: string) => markup.replace(/<(style|script)[^>]*>[\s\S]*?<\/\1>/g, " ").replace(/<[^>]+>/g, " ");
 const count = (s: string, re: RegExp) => (s.match(re) ?? []).length;
 
+const partnerForm = (outcome?: StartOutcome, product?: StartProduct) => html(<StartApplicationForm next="1west" product={product} initialOutcome={outcome} />);
+const startPage = (url: string) => html(<MemoryRouter initialEntries={[url]}><StartPage /></MemoryRouter>);
+
 export const checks: Check[] = [
+  {
+    name: "partner page (next=1west): the partner line, neutral words whatever the product, and no lending word in any state",
+    run: () => {
+      for (const product of [undefined, "term_loan", "sba"] as const) {
+        for (const o of START_OUTCOMES) {
+          const out = partnerForm(o, product);
+          expect(!LENDING.test(out), `partner form (${product ?? "default"}, ${o?.kind ?? "form"}) says a lending word: ${around(out, LENDING)}`);
+        }
+        const form = partnerForm(undefined, product);
+        expect(form.includes("Start your funding request"), "the partner heading is the neutral one");
+        expect(seen(form).includes("After you submit, you&#x27;ll continue to an application provided by our funding partner, 1 West.") && PARTNER_LINE.endsWith("1 West."), "the partner line is under the button");
+        expect(form.indexOf("sa-partner\"") > form.indexOf("<button"), "the partner line comes after the button");
+      }
+      const page = startPage("/start?next=1west&product=term_loan");
+      expect(page.includes("funding partner, 1 West") && !LENDING.test(page), "the /start page in partner mode");
+      expect(!startForm().includes("1 West"), "without next, nothing about a partner is shown");
+    },
+  },
+  {
+    name: "partner page: a new application AND one we already hold both show the continue link; ours is never offered; failures do not forward",
+    run: () => {
+      const dest = START_NEXT["1west"];
+      expect(dest === "https://mfunding.1west.com/intro" && !/[?#&=]/.test(dest) && new URL(dest).search === "", "the destination is one fixed address with nothing after it");
+      for (const o of [START_OUTCOMES[1], START_OUTCOMES[2]]) {
+        const out = partnerForm(o);
+        expect(out.includes(NEXT_HEADLINE) && out.includes(`<a href="${dest}" target="_top"`) && out.includes(NEXT_LABEL), `${o!.kind}: no continue link to the application`);
+        expect(count(out, /href="https?:/g) === 1, `${o!.kind}: a second outside link is drawn`);
+        expect(!out.includes(FINISH_LABEL) && !out.includes("example.com/application") && !out.includes("We already have your application") && !out.includes("<form"), `${o!.kind}: our own application or the form is still shown`);
+      }
+      for (const o of [START_OUTCOMES[3], START_OUTCOMES[4], START_OUTCOMES[5]]) {
+        const out = partnerForm(o);
+        expect(out.includes("<form") && !out.includes(NEXT_HEADLINE) && !out.includes(`href="${dest}"`), `${o!.kind}: forwarded without a submit that went through`);
+      }
+    },
+  },
+  {
+    name: "partner page: only the named key is honoured — an address in the query string is ignored",
+    run: () => {
+      expect(nextFromQuery("?next=1west") === "1west", "the named key");
+      for (const bad of ["?next=https://evil.example", "?next=//evil.example", "?next=1WEST", "?next=", "?next=constructor", "?next=__proto__", ""]) expect(nextFromQuery(bad) === null, `"${bad}" was honoured`);
+      const evil = startPage("/start?next=https%3A%2F%2Fevil.example");
+      expect(!/evil\.example|1 West|1west/.test(evil) && evil.includes("Send my request"), "an address as next changed the page");
+      expect(composeCampaign(null, "", START_NEXT_CAMPAIGN["1west"]) === "lp-1west-partner", "the partner campaign when none is given");
+      expect(composeCampaign(null, "?campaign=LP-9", "lp-1west-partner") === "LP-9" && composeCampaign(null, "?utm_source=fb", "lp-1west-partner") === "lp-1west-partner | utm fb", "a given campaign wins; utm values still follow");
+    },
+  },
   {
     name: "start form: an advance (and the default) never says a lending word — the form and every answer it can show",
     run: () => {

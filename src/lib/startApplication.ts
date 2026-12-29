@@ -25,14 +25,28 @@ export const START_WORDS: Record<StartProduct, { heading: string }> = {
 };
 
 /**
+ * Where a partner landing page sends the visitor AFTER our six questions. Only a
+ * named key is honoured — never an address from the query string — and the
+ * address is used exactly as written: nothing is added to it, so nothing about
+ * the visitor or the campaign leaves with them.
+ */
+export const START_NEXT = { "1west": "https://mfunding.1west.com/intro" } as const;
+export type StartNext = keyof typeof START_NEXT;
+export const START_NEXT_CAMPAIGN: Record<StartNext, string> = { "1west": "lp-1west-partner" };
+export function nextFromQuery(search: string): StartNext | null {
+  const n = new URLSearchParams(search).get("next");
+  return n !== null && Object.prototype.hasOwnProperty.call(START_NEXT, n) ? (n as StartNext) : null;
+}
+
+/**
  * `start` has ONE campaign field (120 characters, stored on the deal as
  * lead_source_detail). The campaign tag goes first and whole, so a search for the
  * code still finds the deal; the utm source / medium / content follow if there is room.
  */
-export function composeCampaign(fixed: string | null | undefined, search: string): string | null {
+export function composeCampaign(fixed: string | null | undefined, search: string, whenNone?: string): string | null {
   const q = new URLSearchParams(search);
   const clean = (v: string | null | undefined) => (v ?? "").replace(/[<>|]/g, "").trim();
-  const campaign = clean(fixed) || clean(q.get("campaign")) || clean(q.get("utm_campaign"));
+  const campaign = clean(fixed) || clean(q.get("campaign")) || clean(q.get("utm_campaign")) || clean(whenNone);
   const utm = [clean(q.get("utm_source")), clean(q.get("utm_medium")), clean(q.get("utm_content"))];
   while (utm.length && !utm[utm.length - 1]) utm.pop();
   const tail = utm.length ? `utm ${utm.map((v) => v || "-").join("/")}` : "";
