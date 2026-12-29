@@ -8,7 +8,10 @@
 // React's `prerender` (react-dom/static) is the API React documents for static
 // generation: it resolves only when every Suspense boundary has finished.
 import { StrictMode } from "react";
-import { prerender } from "react-dom/static";
+// prerenderToNodeStream, not prerender: the lockfile pins react-dom 19.1, whose
+// Node build of react-dom/static exports only the Node-stream form (Netlify's
+// build failed on the missing `prerender` export). Both exist from 19.2 on.
+import { prerenderToNodeStream } from "react-dom/static";
 import {
   createStaticHandler,
   createStaticRouter,
@@ -77,7 +80,7 @@ export async function render(path: string, data: PrerenderData = {}): Promise<Re
 
   setPrerenderData(data);
   try {
-    const { prelude } = await prerender(
+    const { prelude } = await prerenderToNodeStream(
       <StrictMode>
         <HelmetProvider context={helmetContext}>
           <StaticRouterProvider router={router} context={context} hydrate={false} />
@@ -89,7 +92,9 @@ export async function render(path: string, data: PrerenderData = {}): Promise<Re
         },
       },
     );
-    const html = await new Response(prelude).text();
+    const chunks: Buffer[] = [];
+    for await (const chunk of prelude) chunks.push(Buffer.from(chunk));
+    const html = Buffer.concat(chunks).toString("utf8");
     const h = helmetContext.helmet;
     return {
       html,
