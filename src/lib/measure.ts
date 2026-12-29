@@ -206,6 +206,28 @@ export function isExcludedPath(pathname: string): boolean {
   return NO_ANALYTICS_PATHS.some((p) => pathname === p || pathname.startsWith(p + "/"));
 }
 
+// ── /start: the embeddable start form ────────────────────────────────────────
+// Inside another site's iframe the form is all there is room for: no consent
+// banner is shown there, and with nobody asked, the answer is "not given" — GA4,
+// PostHog and session replay stay off (essential-only). Opened directly, /start
+// is an ordinary public page, except that the banner is drawn below the form
+// instead of floating over it (see StartPage).
+export function isStartPath(pathname: string): boolean {
+  return pathname === "/start" || pathname === "/start/";
+}
+/** Is this page inside a frame? A parent we may not look at is still a parent. */
+export function isFramed(win?: { self: unknown; top: unknown }): boolean {
+  try {
+    const w = win ?? (typeof window === "undefined" ? null : window);
+    return !!w && w.self !== w.top;
+  } catch {
+    return true;
+  }
+}
+export function isFramedStart(pathname: string, win?: { self: unknown; top: unknown }): boolean {
+  return isStartPath(pathname) && isFramed(win);
+}
+
 export function getConsent(): ConsentChoice {
   const v = lsGet(CONSENT_KEY);
   if (v === "yes" || v === "no") return v;
@@ -218,13 +240,15 @@ function analyticsAllowed(pathname: string): boolean {
     getConsent() === "yes" &&
     !gpcOn() &&
     !isStaffBrowser() &&
-    !isExcludedPath(pathname)
+    !isExcludedPath(pathname) &&
+    !isFramedStart(pathname)
   );
 }
 
 /** Should the consent banner be on screen for this path right now? */
 export function shouldPrompt(pathname: string): boolean {
   if (!ANALYTICS_CONFIGURED) return false;
+  if (isFramedStart(pathname)) return false; // never inside the embedded form, whatever else is true
   if (promptForced) return true;
   return getConsent() === null && !gpcOn() && !isStaffBrowser() && !isExcludedPath(pathname);
 }
@@ -488,6 +512,7 @@ function wantsSessionReplay(pathname: string): boolean {
     !gpcOn() &&
     !isStaffBrowser() &&
     !isExcludedPath(pathname) &&
+    !isFramedStart(pathname) &&
     sessionReplaySampled()
   );
 }

@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
+import ConsentBanner from "@/components/ConsentBanner";
+import { MEASURE_CONFIGURED } from "@/lib/measure";
 import StartApplicationForm from "@/components/application/StartApplicationForm";
 import { nextFromQuery, productFromQuery } from "@/lib/startApplication";
 import { OS_CSS, useOSFonts } from "@/components/landing/os/OSKit";
@@ -20,11 +22,15 @@ import { OS_CSS, useOSFonts } from "@/components/landing/os/OSKit";
  *   { type: "mfunding:application-started" }        fire the conversion event
  *   { type: "mfunding:start-height", height }       size the iframe to the form
  *
+ * Nothing floats over the form: the chat widget is never loaded on /start
+ * (index.html), and the cookie card is under the form when the page is opened
+ * directly and absent — with nothing measured — when it is framed.
+ *
  * Framing is allowed for this path only — see netlify/edge-functions/start-frame.ts.
  */
 export default function StartPage() {
   useOSFonts();
-  const { search } = useLocation();
+  const { pathname, search } = useLocation();
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -33,6 +39,27 @@ export default function StartPage() {
     document.body.style.background = "transparent";
     return () => {
       document.body.style.background = was;
+    };
+  }, []);
+
+  useEffect(() => {
+    // Reached from another page of the site without a reload, the chat bubble may
+    // already be there: hide it while the form is on screen. (A fresh load of /start
+    // never loads it — index.html.)
+    type Chat = { hideWidget?: () => void; showWidget?: () => void };
+    const w = window as unknown as { __mfNoChat?: boolean; Tawk_API?: Chat };
+    const chat = (fn: "hideWidget" | "showWidget") => {
+      try {
+        w.Tawk_API?.[fn]?.();
+      } catch {
+        /* the widget is not there to hide */
+      }
+    };
+    w.__mfNoChat = true;
+    chat("hideWidget");
+    return () => {
+      w.__mfNoChat = false;
+      chat("showWidget");
     };
   }, []);
 
@@ -51,6 +78,9 @@ export default function StartPage() {
       <style>{OS_CSS}</style>
       <div ref={box} style={{ padding: "12px" }}>
         <StartApplicationForm product={productFromQuery(search)} campaign={new URLSearchParams(search).get("campaign")} next={nextFromQuery(search)} />
+        {/* Opened directly: the consent card sits here, under the form, never over the button.
+            In an iframe it is not shown at all and nothing is measured (shouldPrompt, measure.ts). */}
+        {MEASURE_CONFIGURED && <ConsentBanner pathname={pathname} inFlow />}
       </div>
     </div>
   );

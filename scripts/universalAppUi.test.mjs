@@ -46,7 +46,8 @@ await build({
   // Some packages the public pages use (react-helmet-async) are CommonJS and `require` React.
   banner: { js: 'import { createRequire as __cr } from "node:module"; const require = __cr(import.meta.url);' },
   // Made-up values: src/config.ts stops without them, and the client that would use them is stubbed.
-  define: { "import.meta.env": '{"MODE":"test","VITE_SUPABASE_URL":"https://example.invalid","VITE_SUPABASE_ANON_KEY":"test-key"}' },
+  // The made-up GA4 id makes the consent card drawable; no script is ever loaded (there is no window).
+  define: { "import.meta.env": '{"MODE":"test","VITE_SUPABASE_URL":"https://example.invalid","VITE_SUPABASE_ANON_KEY":"test-key","VITE_GA4_ID":"G-TEST000000"}' },
   loader: { ".css": "empty", ".svg": "empty", ".png": "empty", ".jpg": "empty", ".webp": "empty" },
   plugins: [stubSupabase],
   logLevel: "error",

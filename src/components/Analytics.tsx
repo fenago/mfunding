@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useLocation } from "react-router-dom";
 import { useUserProfile } from "../context/UserProfileContext";
-import { MEASURE_CONFIGURED, markStaff, onRoute } from "../lib/measure";
+import { MEASURE_CONFIGURED, isStartPath, markStaff, onRoute } from "../lib/measure";
 import ConsentBanner from "./ConsentBanner";
 
 // Mount point for measurement (GA4 + PostHog + Sentry). All behaviour lives in
@@ -24,5 +24,7 @@ export default function Analytics() {
   }, [pathname, search]);
 
   if (!MEASURE_CONFIGURED) return null;
+  // /start is only a form: it draws the banner itself, below the form (and not at all when framed).
+  if (isStartPath(pathname)) return null;
   return <ConsentBanner pathname={pathname} />;
 }

@@ -299,19 +299,25 @@
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
 
-    <!-- Tawk.to live chat — every page (this is the SPA shell, so every route gets it).
+    <!-- Tawk.to live chat — every page except /start (this is the SPA shell, so every other route gets it).
          Loaded once the visitor moves/scrolls, or 6s after load, so it never delays first paint.
          Widget colours are set in the tawk.to dashboard (Administration → Chat Widget → Appearance). -->
     <script type="text/javascript">
       var Tawk_API = Tawk_API || {}, Tawk_LoadStart = new Date();
       (function () {
+        // Never on /start: that page is only the short start form (often inside a landing
+        // page's iframe) and the chat bubble would sit on top of its tick and its button.
+        if (/^\/start\/?$/.test(location.pathname)) return;
         var done = false;
         // Only THAT a chat happened — never names, emails or what was said.
         function say(name) { if (window.gtag) window.gtag("event", name); }
         Tawk_API.onChatMaximized = function () { say("chat_open"); };
         Tawk_API.onChatStarted = function () { say("chat_start"); };
+        // Arriving at /start from another page of the site (no reload): StartPage sets this
+        // flag while it is on screen, and the bubble is hidden if it loads meanwhile.
+        Tawk_API.onLoad = function () { if (window.__mfNoChat && Tawk_API.hideWidget) Tawk_API.hideWidget(); };
         function load() {
-          if (done) return;
+          if (done || window.__mfNoChat) return;
           done = true;
           var s1 = document.createElement("script"), s0 = document.getElementsByTagName("script")[0];
           s1.async = true;

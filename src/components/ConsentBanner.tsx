@@ -34,7 +34,12 @@ function joinNames(names: readonly string[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
-export default function ConsentBanner({ pathname }: { pathname: string }) {
+/**
+ * `inFlow` — for a page that is nothing but a form (/start): the card takes its
+ * place in the page, under the form, instead of floating over the tick and the
+ * button. Same words, same two buttons.
+ */
+export default function ConsentBanner({ pathname, inFlow = false }: { pathname: string; inFlow?: boolean }) {
   const [, bump] = useState(0);
   useEffect(() => subscribe(() => bump((n) => n + 1)), []);
 
@@ -46,11 +51,10 @@ export default function ConsentBanner({ pathname }: { pathname: string }) {
   return (
     <section
       aria-label="Privacy choices"
-      className="bottom-[5.5rem] w-[calc(100vw-2rem)] max-w-[26rem] rounded-2xl p-5 text-sm leading-relaxed shadow-2xl sm:bottom-4"
+      data-consent-banner={inFlow ? "in-flow" : "floating"}
+      className={`${inFlow ? "" : "bottom-[5.5rem] sm:bottom-4 "}w-[calc(100vw-2rem)] max-w-[26rem] rounded-2xl p-5 text-sm leading-relaxed shadow-2xl`}
       style={{
-        position: "fixed",
-        left: "1rem",
-        zIndex: 70,
+        ...(inFlow ? { position: "static", margin: "16px auto 0" } : { position: "fixed", left: "1rem", zIndex: 70 }),
         background: "#06231A",
         color: "#FFFFFF",
         border: "1px solid rgba(255,255,255,0.22)",

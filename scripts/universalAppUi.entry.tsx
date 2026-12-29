@@ -13,6 +13,9 @@ import { parseDelivery, parsePageLoad, parseSend, parseStart, parseStatus, type 
 import { liveSteps, AFTER_SIGNING, NOT_CHECKED } from "@/components/admin/application/liveSteps";
 import { stageStatus } from "@/lib/universalApp";
 import { MemoryRouter } from "react-router-dom";
+import { readFileSync } from "node:fs";
+import ConsentBanner from "@/components/ConsentBanner";
+import { isFramed, isFramedStart, isStartPath, shouldPrompt } from "@/lib/measure";
 import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider } from "@/lib/theme-context";
 import StartPage from "@/pages/StartPage";
@@ -170,6 +173,53 @@ export const checks: Check[] = [
       const page = startPage("/start?next=giggle&utm_source=fb&campaign=X&product=sba");
       expect(page.includes("Giggle Finance") && !LENDING.test(page) && !page.includes("gigglefinance.com"), "the /start page in gig mode");
       expect(composeCampaign(null, "", START_NEXT_CAMPAIGN.giggle) === "lp-gig", "the gig campaign when none is given");
+    },
+  },
+  {
+    name: "/start: nothing floats over the form — the consent card is under it when opened directly, and absent when framed",
+    run: () => {
+      const page = startPage("/start");
+      const card = page.indexOf('data-consent-banner="in-flow"');
+      expect(card > page.indexOf("Send my request") && page.indexOf("Send my request") > 0, "opened directly, the consent card should come after the button");
+      expect(/data-consent-banner="in-flow"[^>]*style="[^"]*position:static/.test(page), "the card on /start is not in the page flow");
+      expect(!/style="[^"]*position:\s*(fixed|sticky)/.test(page) && !/class="[^"]*\b(fixed|sticky)\b/.test(page), "something on /start is fixed or sticky");
+      expect(page.includes("Yes, that’s fine") && page.includes("No thanks"), "the card keeps both answers");
+      // Every other route: the card is exactly as it was.
+      const floating = html(<MemoryRouter><ConsentBanner pathname="/" /></MemoryRouter>);
+      expect(floating.includes('data-consent-banner="floating"') && /style="position:fixed;left:1rem;z-index:70;/.test(floating) && floating.includes("bottom-[5.5rem] sm:bottom-4 "), "the floating card changed on other routes");
+      // Framed: never asked, never measured.
+      const framed = { self: 1, top: 2 };
+      const alone = { self: 1, top: 1 };
+      expect(isStartPath("/start") && isStartPath("/start/") && !isStartPath("/starting") && !isStartPath("/apply"), "which path is /start");
+      expect(isFramed(framed) && !isFramed(alone), "framed or not");
+      expect(isFramed({ get self(): unknown { throw new Error("blocked"); }, top: 1 }), "a parent we cannot look at is still a parent");
+      expect(isFramedStart("/start", framed) && !isFramedStart("/start", alone) && !isFramedStart("/apply", framed), "only /start, only framed");
+      const g = globalThis as { window?: unknown };
+      const had = "window" in g, was = g.window;
+      try {
+        g.window = framed;
+        expect(shouldPrompt("/start") === false, "framed /start asks for consent");
+        expect(shouldPrompt("/") === true && shouldPrompt("/apply") === true, "a framed page that is not /start lost its consent card");
+        g.window = alone;
+        expect(shouldPrompt("/start") === true, "opened directly, /start should still ask");
+      } finally {
+        if (had) g.window = was; else delete g.window;
+      }
+    },
+  },
+  {
+    name: "/start: the chat widget is never loaded there — and still is everywhere else",
+    run: () => {
+      const shell = readFileSync("index.html", "utf8");
+      const script = [...shell.matchAll(/<script type="text\/javascript">([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((t) => t.includes("embed.tawk.to"));
+      expect(script, "the chat loader was not found in index.html");
+      const listenersOn = (pathname: string) => {
+        const added: string[] = [];
+        new Function("location", "addEventListener", "window", script!)({ pathname }, (name: string) => added.push(name), {});
+        return added;
+      };
+      expect(listenersOn("/start").length === 0 && listenersOn("/start/").length === 0, `the chat loader is armed on /start: ${listenersOn("/start").join()}`);
+      for (const p of ["/", "/apply", "/starting", "/start/x", "/application/abc"]) expect(listenersOn(p).includes("load") && listenersOn(p).includes("pointermove"), `the chat loader is no longer armed on ${p}`);
     },
   },
   {
