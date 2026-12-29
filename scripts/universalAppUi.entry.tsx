@@ -12,6 +12,13 @@ import { fieldsFor, PRODUCT_LABELS, type FieldDef, type UProduct } from "@/lib/u
 import { parseDelivery, parsePageLoad, parseSend, parseStart, parseStatus, type ApplicationPageApi, type Gap, type PageLoad, type Primitive } from "@/lib/applicationLinkClient";
 import { liveSteps, AFTER_SIGNING, NOT_CHECKED } from "@/components/admin/application/liveSteps";
 import { stageStatus } from "@/lib/universalApp";
+import { MemoryRouter } from "react-router-dom";
+import { HelmetProvider } from "react-helmet-async";
+import { ThemeProvider } from "@/lib/theme-context";
+import StartApplicationForm, { FINISH_LABEL, type StartOutcome } from "@/components/application/StartApplicationForm";
+import ApplyPage from "@/pages/ApplyPage";
+import { START_EXISTING } from "@/lib/applicationLinkClient";
+import { checkStart, composeCampaign, EMPTY_START, formatMoneyTyped, formatPhoneTyped, productFromQuery, startBody, START_PRODUCTS, TENURE_CHOICES, type StartProduct } from "@/lib/startApplication";
 
 const html = (el: ReactElement) => renderToStaticMarkup(el);
 const LENDING = /loan|lend|borrow/i;
@@ -75,7 +82,116 @@ const noop = () => {};
 const buttons = (mode: "legacy" | "both" | "universal", doNotContact = false) =>
   html(<AppSendButtons mode={mode} onSendPartial={noop} onSendBlank={noop} onFillApplication={noop} doNotContact={doNotContact} />);
 
+// ── The public start form ────────────────────────────────────────────────────
+const START_OUTCOMES: (StartOutcome | undefined)[] = [
+  undefined,
+  { kind: "link", url: "https://example.com/application/test-token" },
+  { kind: "existing" },
+  { kind: "invalid", fields: ["owner_email", "amount_requested"], message: "Please check the highlighted answers and try again." },
+  { kind: "refused", message: "Too many attempts. Please wait a few minutes and try again, or call us." },
+  { kind: "network" },
+];
+const startForm = (outcome?: StartOutcome, product?: StartProduct) => html(<StartApplicationForm product={product} campaign="TEST-1" initialOutcome={outcome} />);
+const applyPage = (mode?: "legacy" | "both" | "universal", url = "/apply") => html(<HelmetProvider><ThemeProvider><MemoryRouter initialEntries={[url]}><ApplyPage mode={mode} /></MemoryRouter></ThemeProvider></HelmetProvider>);
+/** What a person reads: tags, styles and scripts out. (The site menu links to /business-loans; the link says "Funding".) */
+const seen = (markup: string) => markup.replace(/<(style|script)[^>]*>[\s\S]*?<\/\1>/g, " ").replace(/<[^>]+>/g, " ");
+const count = (s: string, re: RegExp) => (s.match(re) ?? []).length;
+
 export const checks: Check[] = [
+  {
+    name: "start form: an advance (and the default) never says a lending word — the form and every answer it can show",
+    run: () => {
+      for (const product of [undefined, "advance"] as const) {
+        for (const o of START_OUTCOMES) {
+          const out = startForm(o, product);
+          expect(out.length > 300, `outcome ${o?.kind ?? "form"} drew almost nothing`);
+          expect(!LENDING.test(out), `the ${product ?? "default"} start form says a lending word (${o?.kind ?? "form"}): ${around(out, LENDING)}`);
+        }
+      }
+    },
+  },
+  {
+    // Proves the scan above can see words on this form at all.
+    name: "start form: a loan product DOES use lending words, and the product is never asked",
+    run: () => {
+      expect(/Start your term loan request/.test(startForm(undefined, "term_loan")), "the term loan form should say so");
+      expect(/Start your SBA loan request/.test(startForm(undefined, "sba")), "the SBA form should say so");
+      for (const p of START_PRODUCTS) expect(!/name="product"|sa-product/.test(startForm(undefined, p)), `${p}: the product is asked`);
+    },
+  },
+  {
+    name: "start form: exactly six questions plus how-long-in-business, one consent tick, one button",
+    run: () => {
+      const out = startForm();
+      const asked = [...out.matchAll(/data-question="([a-z]+)"/g)].map((m) => m[1]);
+      expect(asked.join() === "name,business,mobile,email,amount,revenue,tenure", `the questions are ${asked.join()}`);
+      const trapAt = out.indexOf('class="sa-trap"');
+      const consentAt = out.indexOf('class="sa-consent');
+      expect(trapAt > 0 && consentAt > trapAt, "the trap box and the consent tick were not found");
+      const people = out.slice(0, trapAt) + out.slice(consentAt);
+      expect(count(people, /<input(?![^>]*type="checkbox")/g) === 7, `expected 7 boxes to type in (first, last, business, mobile, email, amount, revenue), drew ${count(people, /<input(?![^>]*type="checkbox")/g)}`);
+      expect(count(out, /<select/g) === 1 && count(out, /type="checkbox"/g) === 1 && count(out, /<button/g) === 1, "one select, one tick, one button");
+      expect(TENURE_CHOICES.every((t) => out.includes(t.label)), "the four time-in-business choices");
+      expect(/sa-trap[^>]*aria-hidden="true"/.test(out) && /tabindex="-1"[^>]*name="company_url"|name="company_url"[^>]*tabindex="-1"/i.test(out), "the trap box is hidden from people");
+      expect(out.includes("express written consent") && out.includes('target="_blank"'), "the site's own consent wording, policy links in a new tab");
+      expect(out.includes("No upfront fees") && !/credit|approv|24|48|same day|rate/i.test(seen(out).replace(/express written consent[\s\S]*?Terms/, "")), "no claim beyond the ones the site already makes");
+    },
+  },
+  {
+    name: "start form: each answer from the server draws its own message",
+    run: () => {
+      const link = startForm(START_OUTCOMES[1]);
+      expect(link.includes("Got it — we’ll be in touch") && link.includes(FINISH_LABEL), "a new application: the confirmation and the one optional button");
+      expect(/<a href="https:\/\/example\.com\/application\/test-token" target="_top"/.test(link), "the finish button opens the application in the top window");
+      expect(!link.includes("<form") && count(link, /class="sa-btn"/g) === 1, "a new application: the form is gone, one button");
+      const existing = startForm({ kind: "existing" });
+      expect(existing.includes(START_EXISTING) && existing.includes("(754) 233-3461") && !existing.includes(FINISH_LABEL), "existing: check your email or call, and no link");
+      const invalid = startForm(START_OUTCOMES[3]);
+      expect(count(invalid, /sa-input sa-input-bad/g) === 2, `invalid: two boxes marked, drew ${count(invalid, /sa-input sa-input-bad/g)}`);
+      expect(invalid.includes("enter a valid email") && invalid.includes("enter an amount of $1,000 or more") && invalid.includes("Please check the highlighted answers"), "invalid: the named fields say what to fix");
+      const refused = startForm(START_OUTCOMES[4]);
+      expect(refused.includes("Too many attempts. Please wait a few minutes and try again, or call us.") && refused.includes("<form"), "refused: the server's own words, the form stays");
+      const net = startForm({ kind: "network" });
+      expect(net.includes("Your answers are still here") && />Try again</.test(net) && net.includes("<form"), "network failure: the form stays and offers Try again");
+    },
+  },
+  {
+    name: "/apply: legacy is the old form with none of the new one; the new one replaces it; nothing is drawn before the setting is read",
+    run: () => {
+      const legacy = applyPage("legacy");
+      expect(legacy.includes("Submit application") && legacy.includes("Business type") && legacy.includes("Bank verification"), "legacy lost the old form");
+      expect(!/sa-root|sa-card|data-question|Send my request|How long in business/.test(legacy), "legacy drew part of the new form");
+      for (const mode of ["both", "universal"] as const) {
+        const out = applyPage(mode);
+        expect(out.includes("sa-root") && out.includes("Send my request") && count(out, /data-question=/g) === 7, `${mode} did not draw the start form`);
+        expect(!out.includes("Business type") && !out.includes("Submit application"), `${mode} still shows the old form`);
+        expect(!LENDING.test(seen(out)), `${mode}: the advance /apply page says a lending word: ${around(seen(out), LENDING)}`);
+      }
+      expect(/Start your line of credit request/.test(applyPage("universal", "/apply?product=line_of_credit")), "?product= picks the product");
+      expect(/Start your funding request/.test(applyPage("universal", "/apply?product=nonsense")), "an unknown product is an advance");
+      const unread = applyPage();
+      expect(!/sa-root|Submit application/.test(unread) && unread.includes("os-root"), "before the setting is read the page draws neither form");
+    },
+  },
+  {
+    name: "start: typing is formatted, the server's limits are applied, and the call carries what the server reads",
+    run: () => {
+      expect(formatMoneyTyped("50000") === "50,000" && formatMoneyTyped("$1,250,0") === "12,500" && formatMoneyTyped("abc") === "", "money as typed");
+      expect(formatPhoneTyped("7542333461") === "(754) 233-3461" && formatPhoneTyped("1754233") === "(754) 233" && formatPhoneTyped("75") === "75", "phone as typed");
+      expect(checkStart(EMPTY_START).length === 9, "an empty form fails every answer and the tick");
+      const good = { first: "Ana", last: "Test", business: "Test Co LLC", phone: "(555) 010-0199", email: "owner@example.com", amount: "50,000", revenue: "40,000", tenure: "12", consent: true };
+      expect(checkStart(good).length === 0, `a complete form passes, failed ${checkStart(good).join()}`);
+      expect(checkStart({ ...good, amount: "999" }).join() === "amount_requested" && checkStart({ ...good, consent: false }).join() === "consent", "the amount floor and the tick");
+      const body = startBody(good, "advance", "TEST-1", "bot");
+      expect(body.amount_requested === 50000 && body.monthly_revenue === 40000 && body.time_in_business_months === 12 && body.consent === true && body.product === "advance", "numbers go as numbers");
+      expect(body.company_url === "bot" && body.campaign === "TEST-1", "the trap box goes in the field the server checks");
+      expect(TENURE_CHOICES.map((t) => t.months).join() === "3,6,12,24", "each choice sends the lowest month count it can mean");
+      expect(productFromQuery("?product=sba") === "sba" && productFromQuery("") === "advance", "product from the query string");
+      expect(composeCampaign("SYN-RT-2026-001", "?utm_source=google&utm_medium=cpc") === "SYN-RT-2026-001 | utm google/cpc", "campaign first, utm after");
+      expect(composeCampaign(null, "?utm_campaign=spring&utm_source=fb") === "spring | utm fb" && composeCampaign(null, "?campaign=A&utm_campaign=B") === "A", "campaign from the query string");
+      expect(composeCampaign(null, "") === null && (composeCampaign("x".repeat(200), "") ?? "").length === 120, "nothing is nothing; never over 120");
+    },
+  },
   {
     name: "advance page: no lending word on any step, with every advance field asked and answered",
     run: () => {

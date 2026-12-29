@@ -70,3 +70,27 @@ export function useApplicationSendMode(override?: ApplicationSendMode): Applicat
   }, [override]);
   return override ?? mode;
 }
+
+/**
+ * For a PUBLIC page that must not draw one form and then swap it for another:
+ * `null` until the setting has been read (or this browser's own choice already
+ * answers it), then the mode. A failed read is "legacy", the same as above.
+ */
+export function useApplicationSendModeOnceRead(override?: ApplicationSendMode): ApplicationSendMode | null {
+  const known = (): ApplicationSendMode | null => override ?? (settled ? withThisBrowser(settled.mode) : thisBrowserMode());
+  const [mode, setMode] = useState<ApplicationSendMode | null>(known);
+  useEffect(() => {
+    if (override || mode) return;
+    let alive = true;
+    // A read that hangs must not leave the page blank: after 2.5s it is the old form.
+    const giveUp = setTimeout(() => alive && setMode((m) => m ?? "legacy"), 2500);
+    void loadApplicationSendMode().then((r) => {
+      if (alive) setMode(withThisBrowser(r.mode));
+    });
+    return () => {
+      alive = false;
+      clearTimeout(giveUp);
+    };
+  }, [override, mode]);
+  return override ?? mode;
+}

@@ -8,10 +8,16 @@ import { Link } from "react-router-dom";
 export default function TcpaConsent({
   checked,
   onChange,
+  newTab = false,
 }: {
   checked: boolean;
   onChange: (v: boolean) => void;
+  /** Open the two policy links in a new tab — for a form that must not lose what was typed, or that sits in an iframe. Same words either way. */
+  newTab?: boolean;
 }) {
+  const cls = "text-ocean-blue hover:underline";
+  const policy = (to: string, label: string) =>
+    newTab ? <a href={to} target="_blank" rel="noopener noreferrer" className={cls}>{label}</a> : <Link to={to} className={cls}>{label}</Link>;
   return (
     <label className="flex items-start gap-3 cursor-pointer rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/40 p-4">
       <input
@@ -29,8 +35,8 @@ export default function TcpaConsent({
         <strong>Consent to receive texts is not a condition of applying for or receiving funding.</strong>{" "}
         Message frequency varies; message and data rates may apply. Reply STOP to opt out, HELP for help.
         We do not share your mobile number or opt-in with third parties for their marketing. See our{" "}
-        <Link to="/privacy" className="text-ocean-blue hover:underline">Privacy Policy</Link> and{" "}
-        <Link to="/terms" className="text-ocean-blue hover:underline">Terms</Link>.
+        {policy("/privacy", "Privacy Policy")} and{" "}
+        {policy("/terms", "Terms")}.
       </span>
     </label>
   );

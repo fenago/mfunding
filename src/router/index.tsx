@@ -45,6 +45,7 @@ import ApplyPage from "../pages/ApplyPage.tsx";
 import SendAppPage from "../pages/SendAppPage.tsx";
 import ConnectBankPage from "../pages/ConnectBankPage.tsx";
 import ApplicationPage from "../pages/ApplicationPage.tsx";
+import StartPage from "../pages/StartPage.tsx";
 import MCAFundingCalculatorPage from "../pages/calculators/MCAFundingCalculatorPage.tsx";
 import MCACostCalculatorPage from "../pages/calculators/MCACostCalculatorPage.tsx";
 import CloserEarningsCalculatorPage from "../pages/calculators/CloserEarningsCalculatorPage.tsx";
@@ -256,6 +257,12 @@ export const routes: RouteObject[] = [
       {
         path: "/apply",
         element: <ApplyPage />,
+      },
+      {
+        // Public, embeddable: ONLY the short start form (no header or footer), for
+        // an iframe on a GoHighLevel landing page. ?product= and ?campaign= set it up.
+        path: "/start",
+        element: <StartPage />,
       },
       {
         // Public, token-gated setter control: the one-press "Send Application"

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { CheckCircleIcon, LockClosedIcon } from "@heroicons/react/24/outline";
 import ScrollToTop from "../components/ui/ScrollToTop";
 import SEO from '../components/seo/SEO';
@@ -11,6 +11,10 @@ import { recordConsent } from "../lib/consent";
 import { OS_CSS, useOSFonts, OSSection, Eyebrow } from "../components/landing/os/OSKit";
 import OSNav from "../components/landing/os/OSNav";
 import OSFooter from "../components/landing/os/OSFooter";
+import StartApplicationForm from "../components/application/StartApplicationForm";
+import { useApplicationSendModeOnceRead } from "../hooks/useApplicationSendMode";
+import type { ApplicationSendMode } from "../lib/applicationSendMode";
+import { productFromQuery } from "../lib/startApplication";
 
 const BUSINESS_TYPES = ["Retail", "Restaurant", "Construction", "Trucking", "Healthcare", "Auto", "Services", "Other"];
 const TIB_OPTIONS = ["6-12 months", "1-2 years", "2-5 years", "5+ years"];
@@ -27,7 +31,40 @@ const EMPTY: FormState = {
   funding_amount: "", business_type: "", time_in_business: "", monthly_revenue: "", funding_purpose: "",
 };
 
-export default function ApplyPage() {
+/**
+ * /apply. While `application_send_mode` is "legacy" this is the long form below,
+ * unchanged. Once the setting moves on (or this browser has opted in from the
+ * Application preview page) it is the short start form instead. Nothing is drawn
+ * in the form's place until the setting has been read, so no visitor sees one form
+ * swapped for the other; a read that fails or hangs gives the long form.
+ */
+export default function ApplyPage({ mode: fixed }: { mode?: ApplicationSendMode } = {}) {
+  const mode = useApplicationSendModeOnceRead(fixed);
+  if (mode === "legacy") return <LegacyApplyPage />;
+  return <StartApplyPage waiting={mode === null} />;
+}
+
+function StartApplyPage({ waiting }: { waiting: boolean }) {
+  useOSFonts();
+  const { search } = useLocation();
+  const product = productFromQuery(search);
+  return (
+    <div className="os-root">
+      <style>{OS_CSS}</style>
+      <SEO title="Apply for Business Funding" description="Start your business funding request in a few quick answers. No upfront fees." keywords="apply for business funding, business funding application" />
+      <ScrollToTop />
+      <OSNav />
+      <OSSection tone="ink">
+        <div style={{ maxWidth: 560, margin: "0 auto", minHeight: 640 }}>
+          {!waiting && <StartApplicationForm product={product} campaign={new URLSearchParams(search).get("campaign")} />}
+        </div>
+      </OSSection>
+      <OSFooter />
+    </div>
+  );
+}
+
+function LegacyApplyPage() {
   useOSFonts();
   const [form, setForm] = useState<FormState>(EMPTY);
   const [submitting, setSubmitting] = useState(false);

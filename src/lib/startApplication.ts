@@ -1,0 +1,133 @@
+// The short public start form — the pure parts: formatting as the visitor types,
+// the same limits the server applies, and how the page's query string becomes the
+// `product` and `campaign` the `start` action accepts.
+//
+// The server (supabase/functions/_shared/applicationPage.ts → start) is the judge;
+// the checks here only save a round trip, and its own answer always wins.
+import type { Primitive } from "./applicationLinkClient";
+
+export type StartProduct = "advance" | "term_loan" | "line_of_credit" | "equipment" | "sba";
+export const START_PRODUCTS: StartProduct[] = ["advance", "term_loan", "line_of_credit", "equipment", "sba"];
+
+/** `?product=` names one of the five, or it is an advance. Never asked on the form. */
+export function productFromQuery(search: string): StartProduct {
+  const p = new URLSearchParams(search).get("product");
+  return START_PRODUCTS.includes(p as StartProduct) ? (p as StartProduct) : "advance";
+}
+
+/** Only the loan products use lending words; an advance and the default use "funding". */
+export const START_WORDS: Record<StartProduct, { heading: string }> = {
+  advance: { heading: "Start your funding request" },
+  term_loan: { heading: "Start your term loan request" },
+  line_of_credit: { heading: "Start your line of credit request" },
+  equipment: { heading: "Start your equipment financing request" },
+  sba: { heading: "Start your SBA loan request" },
+};
+
+/**
+ * `start` has ONE campaign field (120 characters, stored on the deal as
+ * lead_source_detail). The campaign tag goes first and whole, so a search for the
+ * code still finds the deal; the utm source / medium / content follow if there is room.
+ */
+export function composeCampaign(fixed: string | null | undefined, search: string): string | null {
+  const q = new URLSearchParams(search);
+  const clean = (v: string | null | undefined) => (v ?? "").replace(/[<>|]/g, "").trim();
+  const campaign = clean(fixed) || clean(q.get("campaign")) || clean(q.get("utm_campaign"));
+  const utm = [clean(q.get("utm_source")), clean(q.get("utm_medium")), clean(q.get("utm_content"))];
+  while (utm.length && !utm[utm.length - 1]) utm.pop();
+  const tail = utm.length ? `utm ${utm.map((v) => v || "-").join("/")}` : "";
+  const out = [campaign, tail].filter(Boolean).join(" | ").slice(0, 120).trim();
+  return out || null;
+}
+
+/** "50000" → "50,000" as it is typed. Digits only; the $ is drawn beside the box. */
+export function formatMoneyTyped(raw: string): string {
+  const d = raw.replace(/\D/g, "").replace(/^0+(?=\d)/, "").slice(0, 9);
+  return d === "" ? "" : Number(d).toLocaleString("en-US");
+}
+export const moneyNumber = (shown: string): number | null => {
+  const d = shown.replace(/\D/g, "");
+  return d === "" ? null : Number(d);
+};
+
+/** "7542333461" → "(754) 233-3461" as it is typed. A leading 1 is dropped. */
+export function formatPhoneTyped(raw: string): string {
+  const d = raw.replace(/\D/g, "").replace(/^1/, "").slice(0, 10);
+  if (d.length < 4) return d;
+  if (d.length < 7) return `(${d.slice(0, 3)}) ${d.slice(3)}`;
+  return `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`;
+}
+
+/**
+ * The server will not start an application without a whole number of months in
+ * business, so the form asks it as one select. Each choice sends the LOWEST month
+ * count it can mean — the application never claims more time in business than the
+ * visitor said. The exact figure is asked again on the full application.
+ */
+export const TENURE_CHOICES: { label: string; months: number }[] = [
+  { label: "Under 6 months", months: 3 },
+  { label: "6–12 months", months: 6 },
+  { label: "1–2 years", months: 12 },
+  { label: "2+ years", months: 24 },
+];
+
+export type StartAnswers = {
+  first: string; last: string; business: string; phone: string; email: string;
+  amount: string; revenue: string; tenure: string; consent: boolean;
+};
+export const EMPTY_START: StartAnswers = { first: "", last: "", business: "", phone: "", email: "", amount: "", revenue: "", tenure: "", consent: false };
+
+/** The server's field names — the ones it sends back in `invalid`. */
+export type StartField =
+  | "owner_first_name" | "owner_last_name" | "business_legal_name" | "owner_phone" | "owner_email"
+  | "amount_requested" | "monthly_revenue" | "time_in_business_months" | "consent";
+
+export const START_FIELD_HINT: Record<StartField, string> = {
+  owner_first_name: "enter your first name",
+  owner_last_name: "enter your last name",
+  business_legal_name: "enter the business name",
+  owner_phone: "enter a 10-digit number",
+  owner_email: "enter a valid email",
+  amount_requested: "enter an amount of $1,000 or more",
+  monthly_revenue: "enter a monthly amount",
+  time_in_business_months: "pick one",
+  consent: "please tick the box to continue",
+};
+
+const nameOk = (s: string) => { const t = s.trim(); return t.length >= 1 && t.length <= 120 && !/[<>]/.test(t); };
+
+/** The same limits `start` applies. Returns the fields that would be refused. */
+export function checkStart(a: StartAnswers): StartField[] {
+  const bad: StartField[] = [];
+  if (!nameOk(a.first)) bad.push("owner_first_name");
+  if (!nameOk(a.last)) bad.push("owner_last_name");
+  if (!nameOk(a.business)) bad.push("business_legal_name");
+  if (a.phone.replace(/\D/g, "").length !== 10) bad.push("owner_phone");
+  const email = a.email.trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) bad.push("owner_email");
+  const amount = moneyNumber(a.amount);
+  if (amount === null || amount < 1_000 || amount > 25_000_000) bad.push("amount_requested");
+  const revenue = moneyNumber(a.revenue);
+  if (revenue === null || revenue > 100_000_000) bad.push("monthly_revenue");
+  if (!TENURE_CHOICES.some((t) => String(t.months) === a.tenure)) bad.push("time_in_business_months");
+  if (!a.consent) bad.push("consent");
+  return bad;
+}
+
+/** The body of the `start` call. `trap` is the hidden box a person never fills in. */
+export function startBody(a: StartAnswers, product: StartProduct, campaign: string | null, trap: string): Record<string, Primitive> {
+  return {
+    product,
+    campaign,
+    owner_first_name: a.first.trim(),
+    owner_last_name: a.last.trim(),
+    business_legal_name: a.business.trim(),
+    owner_phone: a.phone,
+    owner_email: a.email.trim(),
+    amount_requested: moneyNumber(a.amount),
+    monthly_revenue: moneyNumber(a.revenue),
+    time_in_business_months: a.tenure === "" ? null : Number(a.tenure),
+    consent: a.consent,
+    company_url: trap,
+  };
+}
