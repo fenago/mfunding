@@ -582,6 +582,10 @@ function startSentry(): void {
       },
       // Performance traces: same URL hygiene. Query strings on our own Supabase calls
       // can hold filters such as an email address; path tokens become "[token]".
+      // Sentry SDK 11 streams spans by default and then IGNORES beforeSendTransaction
+      // (seen live 2026-12-29: the scrubber below never ran). "static" keeps whole
+      // transactions so it does. If Sentry removes static mode, port this to beforeSendSpan.
+      traceLifecycle: "static",
       beforeSendTransaction: (e: SentryEventLike) => {
         e.user = { ...SENTRY_USER };
         if (e.request) e.request = { url: cleanUrl(e.request.url || window.location.href) };
