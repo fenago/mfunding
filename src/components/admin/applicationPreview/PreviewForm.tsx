@@ -2,7 +2,7 @@
 // view groups by section, tags each field with the stage that first needs it and
 // prints live flags directly under the field they are about. Merchant view shows
 // only the merchantFacing fields, with no flags and no stage tags.
-import type { Answers, FieldDef, FieldGroup, Flag } from "@/lib/universalApp";
+import type { Answers, FieldDef, FieldGroup, Flag, Stage } from "@/lib/universalApp";
 import { LEVEL_CLS, fieldDomId } from "./tokens";
 import { CARD, H2, INPUT, LevelChip, MUTED, StageBadge } from "./ui";
 
@@ -123,12 +123,17 @@ export function StaffForm({
   answers,
   flagsByField,
   funderLabels,
+  funderStage,
+  funderLabel,
   onChange,
 }: {
   fields: FieldDef[];
   answers: Answers;
   flagsByField: Map<string, Flag[]>;
   funderLabels: Record<string, string>;
+  /** Fields the definition marks optional but the SELECTED funder needs — key → the stage that needs it. */
+  funderStage: Map<string, Stage>;
+  funderLabel: string;
   onChange: (key: string, v: Value) => void;
 }) {
   // Sections appear in the order the definition first mentions them.
@@ -154,7 +159,11 @@ export function StaffForm({
                       <label htmlFor={fieldDomId(f.key)} className="text-sm font-medium text-gray-800 dark:text-gray-200">
                         {f.label}
                       </label>
-                      <StageBadge stage={f.requiredAt} />
+                      {f.requiredAt === null && funderStage.has(f.key) ? (
+                        <StageBadge stage={funderStage.get(f.key) ?? null} funderOnly={funderLabel} />
+                      ) : (
+                        <StageBadge stage={f.requiredAt} />
+                      )}
                     </div>
                     <FieldControl f={f} value={answers[f.key]} onChange={(v) => onChange(f.key, v)} />
                     {f.help && <p className={`mt-1 ${MUTED}`}>{f.help}</p>}

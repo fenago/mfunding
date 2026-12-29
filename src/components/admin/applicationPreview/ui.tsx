@@ -26,13 +26,14 @@ const STAGE_CLS: Record<Stage | "optional", string> = {
 };
 
 /** Quiet tag: which stage first needs this field or document. */
-export function StageBadge({ stage }: { stage: Stage | null }) {
+export function StageBadge({ stage, funderOnly }: { stage: Stage | null; funderOnly?: string }) {
   return (
     <span
       className={`inline-block whitespace-nowrap rounded-full border px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide ${STAGE_CLS[stage ?? "optional"]}`}
       title={stage ? `Needed to ${STAGE_WORD[stage].toLowerCase()}` : "Optional at every stage"}
     >
       {stage ? STAGE_WORD[stage] : "Optional"}
+      {stage && funderOnly ? ` (${funderOnly})` : ""}
     </span>
   );
 }

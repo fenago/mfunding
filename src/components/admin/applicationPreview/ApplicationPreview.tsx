@@ -30,6 +30,7 @@ import {
   type Flag,
   type FunderId,
   type SheetView,
+  type Stage,
   type StageStatus,
   type UProduct,
 } from "@/lib/universalApp";
@@ -94,6 +95,7 @@ export default function ApplicationPreview({ initialState, userName = "", onLoad
         alternatives: [] as Alternative[],
         statuses: [] as StageStatus[],
         signable: null as "advance" | "loan" | null,
+        funderStage: new Map<string, Stage>(),
       };
     }
     const fields = attempt("fieldsFor", errors, [] as FieldDef[], () => fieldsFor(product));
@@ -111,8 +113,17 @@ export default function ApplicationPreview({ initialState, userName = "", onLoad
         override: state.override,
       }),
     );
+    // What THIS funder needs beyond the definition's own stage tags: ask stageStatus
+    // about a blank file — every field it lists as missing is required at that stage.
+    const funderStage = new Map<string, Stage>();
+    const blank = attempt("stageStatus (blank file)", errors, [] as StageStatus[], () => stageStatus({}, {}, product, funder, { productFitRun: false }));
+    for (const st of ["send", "submit", "fund"] as Stage[]) {
+      for (const f of blank.find((b) => b.stage === st)?.missingFields ?? []) {
+        if (f.requiredAt === null && !funderStage.has(f.key)) funderStage.set(f.key, st);
+      }
+    }
     const signable = attempt("signableDocumentFor", errors, null as "advance" | "loan" | null, () => signableDocumentFor(product));
-    return { errors, fields, funders, funder, sheet, docDefs, flags, alternatives, statuses, signable };
+    return { errors, fields, funders, funder, sheet, docDefs, flags, alternatives, statuses, signable, funderStage };
   }, [product, answers, docs, state.funder, state.fit, state.override]);
 
   const flagsByField = useMemo(() => {
@@ -345,7 +356,15 @@ export default function ApplicationPreview({ initialState, userName = "", onLoad
               <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
                 {/* (a) the form, then documents and Product Fit */}
                 <div className="space-y-4 xl:col-span-7">
-                  <StaffForm fields={d.fields} answers={answers} flagsByField={flagsByField} funderLabels={FUNDER_LABELS} onChange={setAnswer} />
+                  <StaffForm
+                    fields={d.fields}
+                    answers={answers}
+                    flagsByField={flagsByField}
+                    funderLabels={FUNDER_LABELS}
+                    funderStage={d.funderStage}
+                    funderLabel={FUNDER_LABELS[d.funder] ?? d.funder}
+                    onChange={setAnswer}
+                  />
                   <DocsChecklist
                     docDefs={d.docDefs}
                     docs={docs}
