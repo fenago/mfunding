@@ -103,7 +103,7 @@ export function DocsChecklist({
                 />
                 <label htmlFor={`uapp-doc-${d.key}`} className="min-w-0 flex-1 cursor-pointer">
                   <span className="text-sm font-medium text-gray-900 dark:text-gray-100">{d.label}</span>{" "}
-                  <StageBadge stage={d.requiredAt} />
+                  <StageBadge stage={d.requiredAt} label={d.requiredAt === "sign" ? "Signed at step 3" : undefined} />
                   {d.note && <span className={`block ${MUTED}`}>{d.note}</span>}
                   <span className={`block ${MUTED}`}>Source: {d.source}</span>
                 </label>
@@ -150,7 +150,7 @@ export function ProductFitStep({
     <section className={CARD}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <p className={EYEBROW}>Before Submit</p>
+          <p className={EYEBROW}>Step 4 · before Submit</p>
           <h2 className={H2}>Product Fit</h2>
         </div>
         <span

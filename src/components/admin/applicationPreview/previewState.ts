@@ -9,6 +9,9 @@
 // run, the state can hold an EIN, a date of birth and bank numbers; writing that
 // to localStorage would leave it in plain text on the machine. So a loaded copy
 // stays in the tab's memory and is gone on reload (the page says so).
+//
+// AN SSN IS NEVER PERSISTED EITHER, even a typed test one: it lives in the tab's
+// memory and is dropped from what is written to localStorage.
 import type { Answers, DocsOnFile, FunderId, Override, UProduct } from "@/lib/universalApp";
 import type { UwFitSnapshot } from "@/lib/underwritingFit";
 
@@ -76,6 +79,9 @@ export function readStored(): PreviewState | null {
   }
 }
 
+/** Typed into the preview but never written to the browser's storage. */
+const NEVER_STORED = ["owner_ssn", "owner2_ssn"];
+
 export function writeStored(s: PreviewState): void {
   if (!hasStorage()) return;
   try {
@@ -83,7 +89,9 @@ export function writeStored(s: PreviewState): void {
       window.localStorage.removeItem(STORAGE_KEY);
       return;
     }
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(s));
+    const answers = { ...s.answers };
+    for (const k of NEVER_STORED) delete answers[k];
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...s, answers }));
   } catch {
     /* storage full or blocked — the preview still works for this visit */
   }

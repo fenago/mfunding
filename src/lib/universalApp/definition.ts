@@ -5,9 +5,14 @@
 // MerchantApplicationModal.tsx, CreditForm in application/CreditProductSections.tsx),
 // so a later switch-over maps 1:1. Nothing here is read by the live application.
 //
-// Stage rulings (owner): SEND asks only what gets the application to the merchant;
-// SUBMIT asks what a funder prices on; FUND asks for the bank numbers. Bank numbers
-// never block Send or Submit.
+// Step rulings (owner, re-cut 2026-12-29) — five steps:
+//   QUALIFY the rep asks the qualifying numbers on the call, before anything is sent
+//   SEND    what delivers the one application link
+//   SIGN    what the signed application carries: tax ID, owner details, SSN, the
+//           broker disclosure. What we already have is filled in; the merchant
+//           completes the rest and signs.
+//   SUBMIT  product add-ons and a funder's own extras
+//   FUND    the bank numbers — they never block steps 1–4.
 import { BITTY_PREFERRED, BITTY_PROHIBITED, BITTY_STANDARD } from "../../components/admin/funder/bittyIndustries";
 import type { Answers, FieldDef, FieldGroup, FieldInput, Stage, UProduct } from "./types";
 
@@ -57,10 +62,41 @@ export const REAL_ESTATE_OWNED = ["none", "residential", "commercial", "both"];
 export const PLACEHOLDER_DOB = "1980-10-01";
 const BANK_NUMBER_KEYS = new Set(["bank_routing_number", "bank_account_number"]);
 
+// ── SSN ──────────────────────────────────────────────────────────────────────
+// Owner: "I would like the whole thing, but let's at least get the last four digits."
+export const SSN_KEYS = ["owner_ssn", "owner2_ssn"];
+export type SsnStatus = "full" | "last4" | "missing";
+
+/** The digits of a typed SSN, or null when it holds anything that is not a digit, a separator or a mask character. */
+function ssnDigits(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const rest = value.replace(/[\s\-.]/g, "").replace(/[x*•]/gi, "");
+  return /^\d*$/.test(rest) ? rest : null;
+}
+
+/**
+ * 9 digits (any formatting) = full. Exactly 4 = the last four, accepted for signing.
+ * Anything else — blank, a stand-in such as XXXX or all zeros, the wrong count — is missing.
+ */
+export function ssnStatus(value: unknown): SsnStatus {
+  const d = ssnDigits(value);
+  if (d === null || /^0*$/.test(d)) return "missing";
+  if (d.length === 9) return "full";
+  if (d.length === 4) return "last4";
+  return "missing";
+}
+
+/** The only form an SSN is ever shown in: "•••-••-1234". null = nothing usable on file. */
+export function maskSsn(value: unknown): string | null {
+  if (ssnStatus(value) === "missing") return null;
+  return `•••-••-${ssnDigits(value)!.slice(-4)}`;
+}
+
 /** True when the value is a stand-in the app typed for the merchant, not something the merchant said. */
 export function isPlaceholder(key: string, value: unknown): boolean {
   if (typeof value !== "string") return false;
   const v = value.trim();
+  if (SSN_KEYS.includes(key)) return v !== "" && /^0*$/.test(ssnDigits(v) ?? "x");
   if (key === "owner_dob" || key === "owner2_dob") return v === PLACEHOLDER_DOB;
   // "XXXX", "xxxxxxxxx", "XXXX-XXXX" — appAutofill.ts fills XXXX; any all-X value is the same stand-in.
   if (BANK_NUMBER_KEYS.has(key)) return /^x+$/i.test(v.replace(/[\s\-_.]/g, ""));
@@ -74,6 +110,7 @@ export function isAnswered(key: string, value: unknown): boolean {
   if (typeof value === "boolean") return true;
   if (typeof value !== "string") return false;
   if (value.trim() === "") return false;
+  if (SSN_KEYS.includes(key)) return ssnStatus(value) !== "missing";
   return !isPlaceholder(key, value);
 }
 
@@ -126,13 +163,14 @@ export function monthsInBusiness(answers: Answers, now: Date = new Date()): numb
 
 // ── The field list ───────────────────────────────────────────────────────────
 const col = (k: string) => `mca_applications.${k}`;
-type Extra = Partial<Pick<FieldDef, "options" | "products" | "merchantFacing" | "help">> & { storage?: string | null };
+type Extra = Partial<Pick<FieldDef, "options" | "products" | "merchantFacing" | "help" | "askedAt">> & { storage?: string | null };
 function f(key: string, label: string, group: FieldGroup, input: FieldInput, requiredAt: Stage | null, extra: Extra = {}): FieldDef {
   return {
     key, label, group, input, requiredAt,
     products: extra.products ?? "all",
     storage: extra.storage === undefined ? col(key) : extra.storage,
     merchantFacing: extra.merchantFacing ?? false,
+    ...(extra.askedAt ? { askedAt: extra.askedAt } : {}),
     ...(extra.options ? { options: extra.options } : {}),
     ...(extra.help ? { help: extra.help } : {}),
   };
@@ -145,30 +183,30 @@ const LOANS = { products: LOAN_PRODUCTS };
 
 export const FIELDS: FieldDef[] = [
   // ── Request ──
-  f("product_requested", "What kind of funding", "request", "select", "send", {
+  f("product_requested", "What kind of funding", "request", "select", "qualify", {
+    // Stored today as mca / term_loan / line_of_credit / equipment_financing / sba_loan (STORED_PRODUCT_VALUE).
     ...M, options: ALL_PRODUCTS.map((p) => PRODUCT_LABELS[p]),
-    help: "Stored today as mca / term_loan / line_of_credit / equipment_financing / sba_loan (see STORED_PRODUCT_VALUE).",
   }),
-  f("amount_requested", "Amount requested", "request", "money", "send", M),
-  f("use_of_funds", "Use of funds", "request", "select", "submit", { ...M, options: Object.values(USE_OF_FUNDS), help: "Free text in today's application; the choices here are ours." }),
+  f("amount_requested", "Amount requested", "request", "money", "qualify", M),
+  f("use_of_funds", "Use of funds", "request", "select", "sign", { ...M, options: Object.values(USE_OF_FUNDS), help: "Free text in today's application; the choices here are ours." }),
   f("funding_timeline", "How soon the money is needed", "request", "select", null, { ...M, storage: null, options: Object.values(FUNDING_TIMELINE) }),
 
   // ── Business ──
   f("business_legal_name", "Business legal name", "business", "text", "send", M),
   f("business_dba", "DBA (if any)", "business", "text", null),
-  f("business_type", "Entity type", "business", "select", "submit", { options: ["LLC", "S-Corp", "C-Corp", "Sole Proprietor", "Partnership", "LP", "LLP", "Non-profit"], help: "Same choices as today's application (ENTITY_TYPES)." }),
-  f("ein", "EIN", "business", "text", "submit"),
-  f("business_start_date", "Business start date", "business", "date", "submit"),
-  f("time_in_business_months", "Months in business", "business", "number", null, {
-    ...M, storage: null, help: "The merchant's own answer. The start date replaces it once we have one.",
+  f("business_type", "Entity type", "business", "select", "sign", { options: ["LLC", "S-Corp", "C-Corp", "Sole Proprietor", "Partnership", "LP", "LLP", "Non-profit"], help: "Same choices as today's application." }),
+  f("ein", "EIN", "business", "text", "sign"),
+  f("business_start_date", "Business start date", "business", "date", "sign"),
+  f("time_in_business_months", "Months in business", "business", "number", "qualify", {
+    ...M, storage: null, help: "The merchant's own answer on the call. A real business start date answers this too, and replaces it once we have one.",
   }),
-  f("industry", "Industry", "business", "text", "submit", M),
-  f("business_phone", "Business phone", "business", "phone", "submit"),
-  f("business_email", "Business email", "business", "email", "submit"),
-  f("business_address", "Business street address", "business", "text", "submit"),
-  f("business_city", "Business city", "business", "text", "submit"),
-  f("business_state", "Business state", "business", "state", "submit"),
-  f("business_zip", "Business ZIP", "business", "text", "submit"),
+  f("industry", "Industry", "business", "text", "sign", M),
+  f("business_phone", "Business phone", "business", "phone", "sign"),
+  f("business_email", "Business email", "business", "email", "sign"),
+  f("business_address", "Business street address", "business", "text", "sign"),
+  f("business_city", "Business city", "business", "text", "sign"),
+  f("business_state", "Business state", "business", "state", "sign"),
+  f("business_zip", "Business ZIP", "business", "text", "sign"),
   f("business_website", "Business website", "business", "text", null),
   f("number_of_employees", "Number of employees", "business", "number", null),
   f("bitty_industry", "Bitty industry value", "business", "select", null, {
@@ -182,14 +220,16 @@ export const FIELDS: FieldDef[] = [
   f("owner_last_name", "Owner last name", "owner", "text", "send", M),
   f("owner_phone", "Owner phone", "owner", "phone", "send", M),
   f("owner_email", "Owner email", "owner", "email", "send", M),
-  f("owner_title", "Owner title", "owner", "text", "submit"),
-  f("owner_ownership_pct", "Ownership %", "owner", "percent", "submit"),
-  f("owner_dob", "Owner date of birth", "owner", "date", "submit", { help: `${PLACEHOLDER_DOB} is the quick-application placeholder and does not count as answered.` }),
-  f("owner_ssn", "Owner SSN", "owner", "text", null, { help: "Optional here. It lives on the signed document." }),
-  f("owner_home_address", "Home address", "owner", "text", "submit"),
-  f("owner_home_city", "Home city", "owner", "text", "submit"),
-  f("owner_home_state", "Home state", "owner", "state", "submit"),
-  f("owner_home_zip", "Home ZIP", "owner", "text", "submit"),
+  f("owner_title", "Owner title", "owner", "text", "sign"),
+  f("owner_ownership_pct", "Ownership %", "owner", "percent", "sign"),
+  f("owner_dob", "Owner date of birth", "owner", "date", "sign", { help: `${PLACEHOLDER_DOB} is the quick-application placeholder and does not count as answered.` }),
+  f("owner_ssn", "Owner SSN", "owner", "text", "sign", {
+    help: "All nine digits are wanted. The last four are the least we take — enough to sign, with a caution until the full number is in. Only ever shown as •••-••-1234.",
+  }),
+  f("owner_home_address", "Home address", "owner", "text", "sign"),
+  f("owner_home_city", "Home city", "owner", "text", "sign"),
+  f("owner_home_state", "Home state", "owner", "state", "sign"),
+  f("owner_home_zip", "Home ZIP", "owner", "text", "sign"),
   f("owner_dl_number", "Driver's licence number (if any)", "owner", "text", null),
   f("owner_dl_state", "Driver's licence state (if any)", "owner", "state", null),
   // Second owner — capturable on every product, advance included.
@@ -198,7 +238,7 @@ export const FIELDS: FieldDef[] = [
   f("owner2_title", "Second owner title", "owner", "text", null, owner2("title")),
   f("owner2_ownership_pct", "Second owner ownership %", "owner", "percent", null, owner2("ownership_pct")),
   f("owner2_dob", "Second owner date of birth", "owner", "date", null, owner2("dob")),
-  f("owner2_ssn", "Second owner SSN", "owner", "text", null, owner2("ssn")),
+  f("owner2_ssn", "Second owner SSN", "owner", "text", null, { ...owner2("ssn"), help: "Same rule as the owner's: nine digits wanted, last four at least. Only ever shown masked." }),
   f("owner2_email", "Second owner email", "owner", "email", null, owner2("email")),
   f("owner2_phone", "Second owner mobile", "owner", "phone", null, owner2("cell")),
   f("owner2_home_address", "Second owner home address", "owner", "text", null, owner2("home_address")),
@@ -207,7 +247,7 @@ export const FIELDS: FieldDef[] = [
   f("owner2_home_zip", "Second owner home ZIP", "owner", "text", null, owner2("home_zip")),
 
   // ── Financials ──
-  f("monthly_revenue", "Monthly revenue", "financials", "money", "submit", M),
+  f("monthly_revenue", "Monthly revenue", "financials", "money", "qualify", M),
   f("annual_gross_revenue", "Annual gross revenue", "financials", "money", null),
   f("average_monthly_deposits", "Average monthly deposits", "financials", "money", null),
   f("average_daily_balance", "Average daily balance", "financials", "money", null),
@@ -230,7 +270,7 @@ export const FIELDS: FieldDef[] = [
 
   // ── Credit ──
   f("credit_score_self_reported", "Credit score (merchant's own estimate)", "credit", "number", null, {
-    ...M, help: "A single score, or a band such as 500-549.",
+    ...M, askedAt: "qualify", help: "Ask on the call. A single score, or a band such as 500-549. Not knowing it never holds anything up.",
   }),
   f("prior_defaults", "Any prior default on business credit", "credit", "yesno", null, LOANS),
   f("prior_defaults_details", "Prior default details", "credit", "text", null, LOANS),
@@ -258,8 +298,8 @@ export const FIELDS: FieldDef[] = [
   f("purchase_description", "Purchase details", "sba", "text", null, purchase("description")),
 
   // ── Disclosure ──
-  f("broker_disclosure_ack", "Broker disclosure acknowledged", "disclosure", "yesno", "submit", {
-    storage: null, help: "Satisfied by the signed application — the disclosure is part of the signed document.",
+  f("broker_disclosure_ack", "Broker disclosure initialled", "disclosure", "yesno", "sign", {
+    storage: null, help: "The broker compensation disclosure is a section of the signed application with its own initial line. A signed application carries it.",
   }),
 ];
 
@@ -269,3 +309,22 @@ export function fieldsFor(product: UProduct): FieldDef[] {
 
 /** Fields a funder needs before a file goes to them, beyond the product's own list. */
 export const BITTY_SUBMIT_FIELD_KEYS = ["business_checking_account", "bitty_industry"];
+
+// ── One link: what the merchant is still asked ───────────────────────────────
+/** Acknowledged by initialling the document at signing — not a question. */
+export const DISCLOSURE_ACK_KEY = "broker_disclosure_ack";
+
+/**
+ * The signed-application lines we do not have yet — the questions the merchant's page
+ * asks before review and signing. Blank, partly filled and fully filled are the same
+ * link with a different number of these left.
+ */
+export function merchantGapsFor(answers: Answers, product: UProduct): FieldDef[] {
+  return fieldsFor(product).filter((x) => x.requiredAt === "sign" && x.key !== DISCLOSURE_ACK_KEY && !isAnswered(x.key, answers[x.key]));
+}
+
+/** The plain line shown next to Send. */
+export function merchantGapLine(answers: Answers, product: UProduct): string {
+  const n = merchantGapsFor(answers, product).length;
+  return n === 0 ? "Nothing left to ask — the merchant reviews and signs" : `The merchant will be asked ${n} question${n === 1 ? "" : "s"}, then sign`;
+}

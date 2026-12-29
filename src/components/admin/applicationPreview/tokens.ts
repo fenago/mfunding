@@ -2,7 +2,18 @@
 // out of the component files so fast refresh stays clean.
 import type { Flag, FunderId, Stage } from "@/lib/universalApp";
 
-export const STAGE_WORD: Record<Stage, string> = { send: "Send", submit: "Submit", fund: "Fund" };
+export const STAGE_ORDER: Stage[] = ["qualify", "send", "sign", "submit", "fund"];
+
+export const STAGE_WORD: Record<Stage, string> = { qualify: "Qualify", send: "Send", sign: "Sign", submit: "Submit", fund: "Fund" };
+
+/** The tag printed beside a field or document: where it is needed, in plain words. */
+export const STAGE_TAG: Record<Stage, string> = {
+  qualify: "Ask on the call",
+  send: "Needed to send",
+  sign: "On the signed application",
+  submit: "Needed to submit",
+  fund: "Needed to fund",
+};
 
 export const LEVEL_CLS: Record<Flag["level"], string> = {
   red: "border-red-300 bg-red-50 text-red-900 dark:border-red-700 dark:bg-red-900/30 dark:text-red-100",

@@ -2,7 +2,7 @@
 // <style> (an unlayered page style outranks every utility whose class it reuses).
 import { useEffect, useState, type ReactNode } from "react";
 import type { Flag, Stage } from "@/lib/universalApp";
-import { LEVEL_WORD, STAGE_WORD } from "./tokens";
+import { LEVEL_WORD, STAGE_TAG } from "./tokens";
 
 export const CARD = "rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800";
 export const EYEBROW = "text-[11px] font-bold uppercase tracking-wide text-gray-500 dark:text-gray-400";
@@ -19,21 +19,29 @@ export const BTN_DANGER =
 
 
 const STAGE_CLS: Record<Stage | "optional", string> = {
+  qualify: "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-900/30 dark:text-amber-200",
+  sign: "border-indigo-200 bg-indigo-50 text-indigo-800 dark:border-indigo-800 dark:bg-indigo-900/30 dark:text-indigo-200",
   send: "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-900/30 dark:text-sky-200",
   submit: "border-violet-200 bg-violet-50 text-violet-800 dark:border-violet-800 dark:bg-violet-900/30 dark:text-violet-200",
   fund: "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-200",
   optional: "border-gray-200 bg-gray-50 text-gray-500 dark:border-gray-700 dark:bg-gray-900/40 dark:text-gray-400",
 };
 
-/** Quiet tag: which stage first needs this field or document. */
-export function StageBadge({ stage, funderOnly }: { stage: Stage | null; funderOnly?: string }) {
+/**
+ * Quiet tag: where this field or document is needed. `askedAt` is for a field that is
+ * asked at a step but never required (the credit score). `label` replaces the words
+ * (a document is not "on" the signed application — it IS it).
+ */
+export function StageBadge({ stage, funderOnly, askedAt, label }: { stage: Stage | null; funderOnly?: string; askedAt?: Stage; label?: string }) {
+  const shown = stage ?? askedAt ?? null;
   return (
     <span
-      className={`inline-block whitespace-nowrap rounded-full border px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide ${STAGE_CLS[stage ?? "optional"]}`}
-      title={stage ? `Needed to ${STAGE_WORD[stage].toLowerCase()}` : "Optional at every stage"}
+      className={`inline-block whitespace-nowrap rounded-full border px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide ${STAGE_CLS[shown ?? "optional"]}`}
+      title={stage ? STAGE_TAG[stage] : askedAt ? `${STAGE_TAG[askedAt]} — not knowing it never holds anything up` : "Optional at every step"}
     >
-      {stage ? STAGE_WORD[stage] : "Optional"}
+      {label ?? (shown ? STAGE_TAG[shown] : "Optional")}
       {stage && funderOnly ? ` (${funderOnly})` : ""}
+      {!stage && askedAt ? " · optional" : ""}
     </span>
   );
 }

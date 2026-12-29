@@ -1,7 +1,7 @@
 // Flags summary — red first, then caution, then notes. Staff-facing only: this
 // panel is never rendered in the merchant view. Each flag carries the funder's
-// rule it comes from (shown as theirs) and, when there is one, where the merchant
-// would fit instead. An unanswered field never produces a flag here.
+// rule it comes from (shown as theirs) — or is marked as OUR rule when it has no
+// funder — and, when there is one, where the merchant would fit instead. An unanswered field never produces a flag here.
 import type { Alternative, Flag, FunderId, UProduct } from "@/lib/universalApp";
 import { LEVEL_CLS } from "./tokens";
 import { BTN, CARD, EYEBROW, H2, LevelChip, MUTED } from "./ui";
@@ -47,12 +47,14 @@ export function FlagsPanel({
         <ul className="mt-3 space-y-2">
           {flags.map((f) => {
             const label = f.fieldKey ? fieldLabels.get(f.fieldKey) : null;
+            // funder null = our own rule. It is never shown as a funder's.
+            const who = f.funder ? (funderLabels[f.funder] ?? f.funder) : null;
             return (
               <li key={f.id} className={`rounded-lg border px-3 py-2 text-sm ${LEVEL_CLS[f.level]}`}>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <LevelChip level={f.level} />
                   <span className="rounded bg-white/70 px-1.5 py-px text-[10px] font-bold uppercase tracking-wide text-gray-800 dark:bg-black/30 dark:text-gray-100">
-                    {funderLabels[f.funder] ?? f.funder} · {productLabels[f.product] ?? f.product}
+                    {who ?? "Our rule"} · {productLabels[f.product] ?? f.product}
                   </span>
                   {f.fieldKey && label && (
                     <button type="button" className="text-[11px] font-semibold underline" onClick={() => onFocusField(f.fieldKey as string)}>
@@ -62,7 +64,7 @@ export function FlagsPanel({
                 </div>
                 <p className="mt-1 font-semibold">{f.message}</p>
                 <p className="mt-0.5 text-xs opacity-90">
-                  <span className="font-semibold">{funderLabels[f.funder] ?? f.funder}'s rule:</span> {f.basis}
+                  <span className="font-semibold">{who ? `${who}'s rule:` : "Our rule:"}</span> {f.basis}
                 </p>
                 {f.path && (
                   <p className="mt-0.5 text-xs">

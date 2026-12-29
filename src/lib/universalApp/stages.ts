@@ -1,15 +1,17 @@
-// Universal application (PREVIEW) — documents per stage and the three stage gates.
+// Universal application (PREVIEW) — documents per step and the five step gates.
 //
-//   send   — the application can go to the merchant to sign.
-//   submit — the file can go to a funder.
-//   fund   — the funder can pay out.
+//   qualify — the rep has the qualifying numbers; nothing is sent before this.
+//   send    — the one application link can go to the merchant.
+//   sign    — every line of the application is filled and the merchant has signed.
+//   submit  — the file can go to a funder.
+//   fund    — the funder can pay out.
 //
 // Two submit gates are HARD and ignore any override:
 //   "No statements, no submission"  and  "No Product Fit result, no submission".
 // A Product Fit "not a fit" result is the only thing a named person can override,
 // and only with a reason.
 import { ONE_WEST_GUIDE, ONE_WEST_STATEMENT_RULE } from "../../components/admin/products/oneWestCatalog";
-import { BITTY_SUBMIT_FIELD_KEYS, fieldsFor, FIELDS, isAnswered, PRODUCT_LABELS } from "./definition";
+import { BITTY_SUBMIT_FIELD_KEYS, DISCLOSURE_ACK_KEY, fieldsFor, FIELDS, isAnswered, monthsInBusiness, PRODUCT_LABELS } from "./definition";
 import { FUNDER_LABELS, fundersFor, oneWestSheet, STATEMENT_MONTHS_REQUIRED } from "./sheets";
 import type { Answers, DocDef, DocsOnFile, FieldDef, FunderId, Override, Stage, StageStatus, UProduct } from "./types";
 
@@ -37,11 +39,11 @@ export function docsFor(product: UProduct, funder: FunderId): DocDef[] {
   const sheet = oneWestSheet(product);
   const docs: DocDef[] = [];
 
-  // ── Submit: every product, every funder ──
+  // ── Sign: every product, every funder. Submit needs it on file. ──
   docs.push({
     key: "signed_application",
     label: signableDocumentFor(product) === "advance" ? "Signed advance application" : "Signed loan application",
-    requiredAt: "submit",
+    requiredAt: "sign",
     source: OURS,
     ...(bitty
       ? { note: "Bitty's own application is keyed into its broker portal; have ours signed so every field is to hand. Whether Bitty also wants the signed copy uploaded is not on file." }
@@ -111,65 +113,93 @@ export function docsFor(product: UProduct, funder: FunderId): DocDef[] {
   return docs;
 }
 
-// ── Stage gates ──────────────────────────────────────────────────────────────
-const ORDER: Stage[] = ["send", "submit", "fund"];
+// ── Step gates ───────────────────────────────────────────────────────────────
+const ORDER: Stage[] = ["qualify", "send", "sign", "submit", "fund"];
 const upTo = (stage: Stage) => ORDER.slice(0, ORDER.indexOf(stage) + 1);
 const docOnFile = (docs: DocsOnFile, key: string) => docs[key] === true;
 const statementMonths = (docs: DocsOnFile) => (typeof docs.statements === "number" && Number.isFinite(docs.statements) ? docs.statements : 0);
 const validOverride = (o: Override | undefined) => !!o && o.by.trim() !== "" && o.reason.trim() !== "";
+const needed = (list: FieldDef[]) => `${list.length} answer${list.length === 1 ? "" : "s"} still needed`;
+const names = (list: { label: string }[]) => list.map((x) => x.label).join(", ");
 
-function fieldAnswered(field: FieldDef, answers: Answers, docs: DocsOnFile): boolean {
-  // The product is the one being evaluated; the disclosure is part of the signed document.
+function fieldAnswered(field: FieldDef, answers: Answers, docs: DocsOnFile, now: Date): boolean {
+  // The product is the one being evaluated.
   if (field.key === "product_requested") return true;
-  if (field.key === "broker_disclosure_ack") return answers[field.key] === true || docOnFile(docs, "signed_application");
+  // Time in business: the months the merchant said, OR a real start date.
+  if (field.key === "time_in_business_months") return monthsInBusiness(answers, now) !== null;
+  // The disclosure is a section of the signed application: initialled, or carried by the signature.
+  if (field.key === DISCLOSURE_ACK_KEY) return answers[field.key] === true || docOnFile(docs, "signed_application");
   return isAnswered(field.key, answers[field.key]);
 }
 
 export function stageStatus(
   answers: Answers, docs: DocsOnFile, product: UProduct, funder: FunderId,
-  opts: { productFitRun: boolean; productFitSaysNoFit?: boolean; override?: Override },
+  opts: { productFitRun: boolean; productFitSaysNoFit?: boolean; override?: Override; now?: Date },
 ): StageStatus[] {
+  const now = opts.now ?? new Date();
   const fields = fieldsFor(product);
   const allDocs = docsFor(product, funder);
   const F = FUNDER_LABELS[funder];
   const offered = fundersFor(product).includes(funder);
-
-  // Fields a stage needs: everything required at or before it, plus the funder's own.
-  const required = (stage: Stage): FieldDef[] => {
-    const list = fields.filter((f) => f.requiredAt !== null && upTo(stage).includes(f.requiredAt));
-    if (funder === "bitty" && stage !== "send") {
-      for (const key of BITTY_SUBMIT_FIELD_KEYS) {
-        const extra = FIELDS.find((f) => f.key === key);
-        if (extra && !list.includes(extra)) list.push(extra);
-      }
-    }
-    return list;
-  };
-  const missingFieldsAt = (stage: Stage) => required(stage).filter((f) => !fieldAnswered(f, answers, docs));
+  const missing = (list: FieldDef[]) => list.filter((f) => !fieldAnswered(f, answers, docs, now));
+  const own = (stage: Stage) => fields.filter((f) => f.requiredAt === stage);
   const notOffered = offered ? [] : [`${F} does not offer ${PRODUCT_LABELS[product].toLowerCase()}.`];
 
-  // ── send ──
-  const sendMissing = missingFieldsAt("send");
-  const send: StageStatus = {
-    stage: "send", missingFields: sendMissing, missingDocs: [], overridden: false,
-    blockers: [...(sendMissing.length ? [`${sendMissing.length} answer${sendMissing.length === 1 ? "" : "s"} still needed before the application can be sent: ${sendMissing.map((f) => f.label).join(", ")}.`] : [])],
-    ready: sendMissing.length === 0,
+  // ── qualify ──
+  const qualifyMissing = missing(own("qualify"));
+  const qualify: StageStatus = {
+    stage: "qualify", missingFields: qualifyMissing, missingDocs: [], overridden: false,
+    blockers: qualifyMissing.length ? [`${needed(qualifyMissing)} on the call before anything is sent: ${names(qualifyMissing)}.`] : [],
+    ready: qualifyMissing.length === 0,
   };
 
-  // ── submit ──
-  const submitMissing = missingFieldsAt("submit");
+  // ── send ──
+  const sendMissing = missing(own("send"));
+  const sendBlockers: string[] = [];
+  if (!qualify.ready) sendBlockers.push("Not qualified yet — ask the qualifying questions before sending anything.");
+  if (sendMissing.length) sendBlockers.push(`${needed(sendMissing)} before the application can be sent: ${names(sendMissing)}.`);
+  const send: StageStatus = {
+    stage: "send", missingFields: sendMissing, missingDocs: [], overridden: false,
+    blockers: sendBlockers, ready: sendBlockers.length === 0,
+  };
+
+  // ── sign ──
+  const signMissing = missing(own("sign"));
+  const signMissingDocs = allDocs.filter((d) => d.requiredAt === "sign" && !docOnFile(docs, d.key));
+  const signBlockers: string[] = [];
+  if (!send.ready) signBlockers.push("The application cannot be sent yet, so there is nothing to sign.");
+  const toComplete = signMissing.filter((f) => f.key !== DISCLOSURE_ACK_KEY);
+  if (toComplete.length) {
+    signBlockers.push(`${toComplete.length} line${toComplete.length === 1 ? "" : "s"} of the application still to be completed — fill in what you already know; the merchant is asked the rest: ${names(toComplete)}.`);
+  }
+  if (signMissingDocs.length) signBlockers.push("The merchant has not signed yet.");
+  else if (signMissing.length > toComplete.length) signBlockers.push("The broker disclosure has not been initialled.");
+  const sign: StageStatus = {
+    stage: "sign", missingFields: signMissing, missingDocs: signMissingDocs, overridden: false,
+    blockers: signBlockers, ready: signBlockers.length === 0,
+  };
+
+  // ── submit ── every answer from steps 1–3, the product's add-ons, and the funder's own.
+  const submitFields = fields.filter((f) => f.requiredAt !== null && upTo("submit").includes(f.requiredAt));
+  if (funder === "bitty") {
+    for (const key of BITTY_SUBMIT_FIELD_KEYS) {
+      const extra = FIELDS.find((f) => f.key === key);
+      if (extra && !submitFields.includes(extra)) submitFields.push(extra);
+    }
+  }
+  const submitMissing = missing(submitFields);
   const months = statementMonths(docs);
   const statementsOk = months >= STATEMENT_MONTHS_REQUIRED;
-  const submitDocs = allDocs.filter((d) => d.requiredAt === "submit");
+  const submitDocs = allDocs.filter((d) => d.requiredAt === "sign" || d.requiredAt === "submit");
   const submitMissingDocs = submitDocs.filter((d) => (d.key === "statements" ? !statementsOk : !docOnFile(docs, d.key)));
   const noFit = opts.productFitRun && opts.productFitSaysNoFit === true;
   const overridden = noFit && validOverride(opts.override);
   const submitBlockers: string[] = [...notOffered];
-  if (submitMissing.length) submitBlockers.push(`${submitMissing.length} answer${submitMissing.length === 1 ? "" : "s"} still needed before this can go to ${F}: ${submitMissing.map((f) => f.label).join(", ")}.`);
+  if (submitMissing.length) submitBlockers.push(`${needed(submitMissing)} before this can go to ${F}: ${names(submitMissing)}.`);
   if (!docOnFile(docs, "signed_application")) submitBlockers.push("The signed application is not on file.");
   if (!statementsOk) submitBlockers.push(`No statements, no submission: ${months} of ${STATEMENT_MONTHS_REQUIRED} months of business bank statements on file. This cannot be overridden.`);
   const addOns = submitMissingDocs.filter((d) => d.key !== "signed_application" && d.key !== "statements");
-  if (addOns.length) submitBlockers.push(`Still needed for ${PRODUCT_LABELS[product].toLowerCase()}: ${addOns.map((d) => d.label).join(", ")}.`);
+  if (addOns.length) submitBlockers.push(`Still needed for ${PRODUCT_LABELS[product].toLowerCase()}: ${names(addOns)}.`);
   if (!opts.productFitRun) submitBlockers.push("No Product Fit result, no submission: run Product Fit first. This cannot be overridden.");
   if (noFit && !overridden) {
     submitBlockers.push(
@@ -184,17 +214,16 @@ export function stageStatus(
   };
 
   // ── fund ──
-  const fundOnly = required("fund").filter((f) => f.requiredAt === "fund");
-  const fundMissing = fundOnly.filter((f) => !fieldAnswered(f, answers, docs));
+  const fundMissing = missing(own("fund"));
   const fundMissingDocs = allDocs.filter((d) => d.requiredAt === "fund" && !docOnFile(docs, d.key));
   const fundBlockers: string[] = [];
   if (!submit.ready) fundBlockers.push("The file is not ready to submit yet.");
-  if (fundMissing.length) fundBlockers.push(`Bank details still needed: ${fundMissing.map((f) => f.label).join(", ")}.`);
-  if (fundMissingDocs.length) fundBlockers.push(`Still needed before funding: ${fundMissingDocs.map((d) => d.label).join(", ")}.`);
+  if (fundMissing.length) fundBlockers.push(`Bank details still needed: ${names(fundMissing)}.`);
+  if (fundMissingDocs.length) fundBlockers.push(`Still needed before funding: ${names(fundMissingDocs)}.`);
   const fund: StageStatus = {
     stage: "fund", missingFields: fundMissing, missingDocs: fundMissingDocs,
     blockers: fundBlockers, overridden: false, ready: fundBlockers.length === 0,
   };
 
-  return [send, submit, fund];
+  return [qualify, send, sign, submit, fund];
 }

@@ -4,22 +4,34 @@
 // Seen to fail before it was trusted: the whole file went red against the
 // throwing stubs, and the FICO test went red again against a deliberately
 // broken rule (contested band treated as a decline). See the commit message.
+// The five-step re-cut (qualify / send / sign / submit / fund), the SSN rule, the
+// merchant gap count and the signed-document wording scan were likewise written
+// first and seen red against throwing stubs and the old three-stage tags.
 import {
   alternativesFor,
+  buildSignableDocument,
   docsFor,
+  documentText,
   evaluateFlags,
   fieldsFor,
   fundersFor,
   FUNDER_LABELS,
   isAnswered,
+  maskSsn,
+  merchantGapLine,
+  merchantGapsFor,
+  PREVIEW_BANNER,
   PRODUCT_LABELS,
   sheetFor,
   signableDocumentFor,
+  ssnStatus,
   stageStatus,
   STATEMENT_MONTHS_REQUIRED,
+  TO_BE_COMPLETED,
   type Answers,
   type DocsOnFile,
   type FunderId,
+  type Stage,
   type StageStatus,
   type UProduct,
 } from "../src/lib/universalApp/index.ts";
@@ -34,7 +46,10 @@ function ok(cond: unknown, msg: string) {
 const PRODUCTS: UProduct[] = ["advance", "term_loan", "line_of_credit", "equipment", "sba"];
 const LOANS: UProduct[] = ["term_loan", "line_of_credit", "equipment", "sba"];
 
-/** A file with every Send + Submit field answered (no bank numbers). */
+// Every business, person and number in this file is invented. The SSN starts 000,
+// a block that is never issued.
+const FAKE_SSN = "000-00-1234";
+/** A file with every Qualify + Send + Sign + Submit answer (no bank numbers). */
 const SUBMIT_ANSWERS: Answers = {
   business_legal_name: "Harbor Street Bakery LLC",
   business_type: "LLC",
@@ -52,6 +67,7 @@ const SUBMIT_ANSWERS: Answers = {
   owner_title: "Owner",
   owner_ownership_pct: 100,
   owner_dob: "1975-06-15",
+  owner_ssn: FAKE_SSN,
   owner_email: "dana@example.com",
   owner_phone: "5615550101",
   owner_home_address: "2 Palm Ave",
@@ -62,18 +78,23 @@ const SUBMIT_ANSWERS: Answers = {
   use_of_funds: "Payroll, rent or other running costs",
   monthly_revenue: 60000,
 };
+/** What the rep asks on the call. No credit score: unknown credit never blocks. */
+const QUALIFY_ANSWERS: Answers = { amount_requested: 40000, monthly_revenue: 60000, time_in_business_months: 70 };
+/** Qualified, plus the five answers that deliver the link. */
 const SEND_ANSWERS: Answers = {
+  ...QUALIFY_ANSWERS,
   business_legal_name: "Harbor Street Bakery LLC",
   owner_first_name: "Dana",
   owner_last_name: "Reyes",
   owner_phone: "5615550101",
   owner_email: "dana@example.com",
-  amount_requested: 40000,
 };
+const NO_FIT_RUN = { productFitRun: false };
 const SUBMIT_DOCS: DocsOnFile = { signed_application: true, statements: 4 };
 const FIT_OK = { productFitRun: true };
 
-const stage = (rows: StageStatus[], s: "send" | "submit" | "fund") => rows.find((r) => r.stage === s)!;
+const stage = (rows: StageStatus[], s: Stage) => rows.find((r) => r.stage === s)!;
+const at = (a: Answers, d: DocsOnFile, s: Stage, f: FunderId = "one_west", p: UProduct = "advance") => stage(stageStatus(a, d, p, f, NO_FIT_RUN), s);
 const submit = (a: Answers, d: DocsOnFile, p: UProduct, f: FunderId, o: Parameters<typeof stageStatus>[4]) =>
   stage(stageStatus(a, d, p, f, o), "submit");
 const level = (a: Answers, p: UProduct, f: FunderId, field: string) =>
@@ -110,25 +131,154 @@ Deno.test("a placeholder DOB keeps Submit closed; placeholder bank numbers keep 
 
 // ── stages ───────────────────────────────────────────────────────────────────
 
-Deno.test("stageStatus always returns send, submit, fund in that order", () => {
+Deno.test("stageStatus always returns qualify, send, sign, submit, fund in that order", () => {
   for (const p of PRODUCTS) {
     for (const f of fundersFor(p)) {
-      eq(stageStatus({}, {}, p, f, { productFitRun: false }).map((r) => r.stage).join(","), "send,submit,fund", `${p}/${f}`);
+      eq(stageStatus({}, {}, p, f, NO_FIT_RUN).map((r) => r.stage).join(","), "qualify,send,sign,submit,fund", `${p}/${f}`);
     }
   }
 });
 
-Deno.test("send needs only the six send answers — never bank numbers", () => {
-  const rows = stageStatus(SEND_ANSWERS, {}, "advance", "one_west", { productFitRun: false });
-  eq(stage(rows, "send").ready, true, "send ready on the short list");
-  eq(stage(rows, "send").missingFields.length, 0, "nothing missing at send");
-  const sendKeys = fieldsFor("advance").filter((f) => f.requiredAt === "send").map((f) => f.key);
+Deno.test("qualify needs the amount, monthly revenue and time in business — a credit score never blocks it", () => {
+  eq(at(QUALIFY_ANSWERS, {}, "qualify").ready, true, "qualified with no credit score");
+  eq(at({}, {}, "qualify").missingFields.map((f) => f.key).sort().join(","), "amount_requested,monthly_revenue,time_in_business_months", "the three numbers");
+  eq(at({ ...QUALIFY_ANSWERS, monthly_revenue: undefined }, {}, "qualify").ready, false, "no revenue");
+  eq(at({ ...QUALIFY_ANSWERS, amount_requested: "" }, {}, "qualify").ready, false, "no amount");
+  ok(!at({}, {}, "qualify").missingFields.some((f) => f.key === "credit_score_self_reported"), "the credit score is never listed as missing");
+  const score = fieldsFor("advance").find((f) => f.key === "credit_score_self_reported")!;
+  eq(score.requiredAt, null, "credit score is not required anywhere");
+  eq(score.askedAt, "qualify", "but it is asked at qualify");
+  // A bad score still raises its flag — it just does not close the step.
+  const low = { ...QUALIFY_ANSWERS, credit_score_self_reported: 480 };
+  eq(at(low, {}, "qualify").ready, true, "a 480 score does not close qualify");
+  eq(level(low, "advance", "one_west", "credit_score_self_reported"), "red", "and is still a red flag");
+});
+
+Deno.test("time in business is satisfied by months OR by a real start date — not by a date in the future", () => {
+  const noTime = { amount_requested: 40000, monthly_revenue: 60000 };
+  eq(at(noTime, {}, "qualify").ready, false, "neither");
+  eq(at({ ...noTime, time_in_business_months: 18 }, {}, "qualify").ready, true, "months typed");
+  eq(at({ ...noTime, business_start_date: "2019-03-01" }, {}, "qualify").ready, true, "a real start date");
+  eq(at({ ...noTime, business_start_date: "2999-01-01" }, {}, "qualify").ready, false, "a start date in the future");
+  eq(at({ ...noTime, business_start_date: "not a date" }, {}, "qualify").ready, false, "a start date that is not a date");
+});
+
+Deno.test("send needs the five delivery answers, and is not ready until qualify is", () => {
+  const send = fieldsFor("advance").filter((f) => f.requiredAt === "send").map((f) => f.key).sort().join(",");
+  eq(send, "business_legal_name,owner_email,owner_first_name,owner_last_name,owner_phone", "the send set");
+  eq(at(SEND_ANSWERS, {}, "send").ready, true, "qualified + the five answers");
+  eq(at(SEND_ANSWERS, {}, "send").blockers.length, 0, "nothing blocking");
+  eq(at({ ...SEND_ANSWERS, owner_email: "" }, {}, "send").ready, false, "send without an email");
+
+  const unqualified = { ...SEND_ANSWERS, monthly_revenue: undefined };
+  const s = at(unqualified, {}, "send");
+  eq(s.missingFields.length, 0, "all five delivery answers are there");
+  eq(s.ready, false, "but the merchant is not qualified, so nothing goes out");
+  ok(s.blockers.some((b) => /qualif/i.test(b)), `the blocker says why: ${s.blockers.join(" | ")}`);
+});
+
+Deno.test("the signed application carries the tax ID, the owner details, the SSN and the broker disclosure", () => {
+  const want = [
+    "broker_disclosure_ack", "business_address", "business_city", "business_email", "business_phone", "business_start_date",
+    "business_state", "business_type", "business_zip", "ein", "industry", "owner_dob", "owner_home_address", "owner_home_city",
+    "owner_home_state", "owner_home_zip", "owner_ownership_pct", "owner_ssn", "owner_title", "use_of_funds",
+  ].join(",");
+  for (const p of PRODUCTS) {
+    eq(fieldsFor(p).filter((f) => f.requiredAt === "sign").map((f) => f.key).sort().join(","), want, `${p}: the sign set`);
+  }
+  eq(docsFor("advance", "one_west").find((d) => d.key === "signed_application")?.requiredAt, "sign", "the signature belongs to the sign step");
+});
+
+Deno.test("sign is ready when every line is filled and the merchant has signed; the disclosure is initialled at signing", () => {
+  const unsigned = at(SUBMIT_ANSWERS, {}, "sign");
+  eq(unsigned.ready, false, "not signed yet");
+  eq(unsigned.missingDocs.map((d) => d.key).join(","), "signed_application", "the signature is what is missing");
+  eq(unsigned.missingFields.map((f) => f.key).join(","), "broker_disclosure_ack", "and the disclosure has not been initialled");
+
+  eq(at({ ...SUBMIT_ANSWERS, broker_disclosure_ack: true }, {}, "sign").missingFields.length, 0, "initialled");
+  const signed = at(SUBMIT_ANSWERS, { signed_application: true }, "sign");
+  eq(signed.ready, true, "signed");
+  eq(signed.missingFields.length, 0, "a signed application carries the initialled disclosure");
+
+  const noEin = at({ ...SUBMIT_ANSWERS, ein: "" }, { signed_application: true }, "sign");
+  eq(noEin.ready, false, "a signature does not stand in for the tax ID");
+  eq(noEin.missingFields.map((f) => f.key).join(","), "ein", "the tax ID is listed");
+
+  const notSent = at({ ...SUBMIT_ANSWERS, owner_email: "" }, { signed_application: true }, "sign");
+  eq(notSent.ready, false, "sign is not ready when the application could not have been sent");
+});
+
+Deno.test("SSN: nine digits is complete, exactly four is accepted with a caution, anything else is missing", () => {
+  for (const v of ["000-00-1234", "000001234", "000 00 1234", "000.00.1234"]) eq(ssnStatus(v), "full", `full: ${v}`);
+  for (const v of ["1234", " 1234 ", "XXX-XX-1234", "***-**-1234", "•••-••-1234"]) eq(ssnStatus(v), "last4", `last four: ${v}`);
+  for (const v of ["", "   ", null, undefined, "123", "12345", "00012345", "0000012345", "XXXX", "XXX-XX-XXXX", "000-00-0000", "0000", "on file", "ask later 1234", 1234]) {
+    eq(ssnStatus(v), "missing", `missing: ${JSON.stringify(v)}`);
+  }
+  eq(isAnswered("owner_ssn", "1234"), true, "last four counts as answered");
+  eq(isAnswered("owner_ssn", "12345"), false, "five digits does not");
+  eq(isAnswered("owner_ssn", "000-00-0000"), false, "an all-zero stand-in does not");
+
+  const signed = { signed_application: true };
+  eq(at({ ...SUBMIT_ANSWERS, owner_ssn: "" }, signed, "sign").missingFields.map((f) => f.key).join(","), "owner_ssn", "blank SSN is missing at sign");
+  eq(at({ ...SUBMIT_ANSWERS, owner_ssn: "12345" }, signed, "sign").ready, false, "five digits keeps sign closed");
+  eq(at({ ...SUBMIT_ANSWERS, owner_ssn: "1234" }, signed, "sign").ready, true, "last four is accepted for signing");
+  eq(at(SUBMIT_ANSWERS, signed, "sign").ready, true, "the full number");
+});
+
+Deno.test("last four only raises an amber flag that is OURS, not a funder's; the full number raises nothing", () => {
+  for (const p of PRODUCTS) {
+    const flags = evaluateFlags({ owner_ssn: "1234" }, p).filter((f) => f.fieldKey === "owner_ssn");
+    eq(flags.length, 1, `${p}: one flag, not one per funder`);
+    eq(flags[0].level, "amber", `${p}: amber`);
+    eq(flags[0].funder, null, `${p}: our rule, attributed to no funder`);
+    ok(/full SSN/i.test(flags[0].message) && /last four/i.test(flags[0].message), `${p}: says what is needed: ${flags[0].message}`);
+    ok(!/1 West|Bitty/.test(flags[0].basis), `${p}: basis names no funder`);
+  }
+  eq(evaluateFlags({ owner_ssn: FAKE_SSN }, "advance").filter((f) => f.fieldKey === "owner_ssn").length, 0, "full number: no flag");
+  eq(evaluateFlags({ owner_ssn: "12345" }, "advance").filter((f) => f.fieldKey === "owner_ssn").length, 0, "garbage is missing, not flagged");
+  eq(evaluateFlags({ owner2_ssn: "1234" }, "advance").filter((f) => f.fieldKey === "owner2_ssn" && f.level === "amber").length, 1, "second owner, same rule");
+});
+
+Deno.test("an SSN is only ever shown masked", () => {
+  eq(maskSsn(FAKE_SSN), "•••-••-1234", "full number");
+  eq(maskSsn("000001234"), "•••-••-1234", "no dashes");
+  eq(maskSsn("1234"), "•••-••-1234", "last four");
+  eq(maskSsn("12345"), null, "not an SSN");
+  eq(maskSsn(""), null, "blank");
+  eq(maskSsn(undefined), null, "undefined");
+});
+
+Deno.test("one link: the merchant is asked only what is missing from the signed application", () => {
+  const blank = merchantGapsFor(SEND_ANSWERS, "advance").map((f) => f.key);
+  eq(blank.length, 19, "everything on the signed application except the initial");
+  ok(!blank.includes("broker_disclosure_ack"), "the disclosure is initialled on the document, not asked as a question");
+  for (const k of ["amount_requested", "monthly_revenue", "owner_email", "bank_routing_number", "bank_account_number", "bitty_industry", "credit_score_self_reported"]) {
+    ok(!blank.includes(k), `${k} is never a merchant gap`);
+  }
+  eq(merchantGapLine(SEND_ANSWERS, "advance"), "The merchant will be asked 19 questions, then sign", "the count");
+
+  eq(merchantGapsFor(SUBMIT_ANSWERS, "advance").length, 0, "fully filled");
+  eq(merchantGapLine(SUBMIT_ANSWERS, "advance"), "Nothing left to ask — the merchant reviews and signs", "nothing to ask");
+
+  const one = { ...SUBMIT_ANSWERS, ein: undefined };
+  eq(merchantGapsFor(one, "advance").map((f) => f.key).join(","), "ein", "one gap");
+  eq(merchantGapLine(one, "advance"), "The merchant will be asked 1 question, then sign", "singular");
+
+  eq(merchantGapsFor({ ...SUBMIT_ANSWERS, owner_ssn: "1234" }, "advance").length, 0, "last four on file is not a gap");
+  eq(merchantGapsFor({ ...SUBMIT_ANSWERS, owner_dob: "1980-10-01" }, "advance").map((f) => f.key).join(","), "owner_dob", "a placeholder birth date is still asked");
+  for (const p of PRODUCTS) eq(merchantGapsFor(SEND_ANSWERS, p).length, 19, `${p}: same link, same questions`);
+});
+
+Deno.test("bank details never block qualify, send, sign or submit", () => {
+  const rows = stageStatus(SUBMIT_ANSWERS, SUBMIT_DOCS, "advance", "one_west", FIT_OK);
+  for (const s of ["qualify", "send", "sign", "submit"] as Stage[]) {
+    eq(stage(rows, s).ready, true, `${s} ready with no bank details`);
+    ok(!stage(rows, s).missingFields.some((f) => f.group === "bank"), `${s} lists no bank field`);
+  }
+  eq(stage(rows, "fund").ready, false, "fund is what waits for them");
   for (const k of ["bank_name", "bank_routing_number", "bank_account_number"]) {
-    ok(!sendKeys.includes(k), `${k} must not be a send field`);
     eq(fieldsFor("advance").find((f) => f.key === k)?.requiredAt, "fund", `${k} is a fund field`);
   }
-  const noEmail = { ...SEND_ANSWERS, owner_email: "" };
-  eq(stage(stageStatus(noEmail, {}, "advance", "one_west", { productFitRun: false }), "send").ready, false, "send without an email");
 });
 
 Deno.test("submit is open with fields + signed application + 4 statements + Product Fit — and no bank numbers", () => {
@@ -371,6 +521,9 @@ Deno.test("Bitty: no business checking account is red; a prohibited industry is 
 });
 
 Deno.test("Bitty cannot be submitted without business checking confirmed and the industry value chosen", () => {
+  for (const st of ["qualify", "send", "sign"] as Stage[]) {
+    eq(at(SUBMIT_ANSWERS, SUBMIT_DOCS, st, "bitty").ready, true, `the two Bitty answers do not hold up ${st}`);
+  }
   const s = submit(SUBMIT_ANSWERS, SUBMIT_DOCS, "advance", "bitty", FIT_OK);
   eq(s.ready, false, "Bitty extras missing");
   eq(s.missingFields.map((f) => f.key).sort().join(","), "bitty_industry,business_checking_account", "the two Bitty fields");
@@ -387,12 +540,14 @@ Deno.test("field definition: product sections only on their product; a second ow
     ok(keys.includes("owner2_first_name"), `${p}: second owner capturable`);
     eq(keys.includes("equipment_description"), p === "equipment", `${p}: equipment section`);
     eq(keys.includes("owner_us_citizen"), p === "sba", `${p}: SBA section`);
-    eq(fieldsFor(p).find((f) => f.key === "owner_ssn")?.requiredAt, null, `${p}: SSN stays optional`);
-    eq(fieldsFor(p).find((f) => f.key === "broker_disclosure_ack")?.requiredAt, "submit", `${p}: disclosure at submit`);
+    eq(fieldsFor(p).find((f) => f.key === "owner_ssn")?.requiredAt, "sign", `${p}: SSN is on the signed application`);
+    eq(fieldsFor(p).find((f) => f.key === "ein")?.requiredAt, "sign", `${p}: tax ID is on the signed application`);
+    eq(fieldsFor(p).find((f) => f.key === "broker_disclosure_ack")?.requiredAt, "sign", `${p}: disclosure is acknowledged at signing`);
+    eq(fieldsFor(p).find((f) => f.key === "owner2_ssn")?.requiredAt, null, `${p}: a second owner stays optional`);
   }
-  const send = fieldsFor("advance").filter((f) => f.requiredAt === "send").map((f) => f.key).sort().join(",");
-  eq(send, "amount_requested,business_legal_name,owner_email,owner_first_name,owner_last_name,owner_phone,product_requested", "the send set");
-  ok(fieldsFor("advance").filter((f) => f.requiredAt === "send").every((f) => f.merchantFacing), "send fields are merchant-facing");
+  const qualify = fieldsFor("advance").filter((f) => f.requiredAt === "qualify").map((f) => f.key).sort().join(",");
+  eq(qualify, "amount_requested,monthly_revenue,product_requested,time_in_business_months", "the qualify set");
+  eq(fieldsFor("equipment").filter((f) => f.requiredAt === "submit").map((f) => f.key).sort().join(","), "equipment_cost,equipment_description", "equipment add-ons stay at submit");
 });
 
 Deno.test("the existing 28 required fields all exist here under the same keys", () => {
@@ -406,6 +561,93 @@ Deno.test("the existing 28 required fields all exist here under the same keys", 
     eq(mine.get(k)!.storage, `mca_applications.${k}`, `${k} maps to its column`);
     ok(mine.get(k)!.requiredAt !== null, `${k} stays required at some stage`);
   }
+});
+
+// ── the document the merchant signs ──────────────────────────────────────────
+
+/** Answer sets the wording scan runs over: blank, part-filled, fully filled, last-four SSN, two owners. */
+const DOC_CASES: Answers[] = [
+  {},
+  SEND_ANSWERS,
+  SUBMIT_ANSWERS,
+  { ...SUBMIT_ANSWERS, owner_ssn: "1234" },
+  { ...SUBMIT_ANSWERS, owner2_first_name: "Lee", owner2_last_name: "Okafor", owner2_ssn: "000-00-5678", owner2_ownership_pct: 40 },
+];
+
+Deno.test("the advance document never says loan; the loan document never calls the product an advance", () => {
+  const loanWords = /\b(loans?|lend\w*|borrow\w*|interest rate|apr)\b/i;
+  const advanceWords = /\b(advances?|receivables?|factor rate|retrieval rate|merchant cash|purchase price|purchased amount)\b/i;
+  for (const a of DOC_CASES) {
+    const adv = documentText(buildSignableDocument(a, "advance"));
+    const hit = adv.match(loanWords);
+    ok(!hit, `advance document says "${hit?.[0]}": …${adv.slice(Math.max(0, (hit?.index ?? 0) - 60), (hit?.index ?? 0) + 40)}…`);
+    ok(/purchase of (your )?future receivables/i.test(adv), "advance document says what the product is");
+    for (const p of LOANS) {
+      const loan = documentText(buildSignableDocument(a, p));
+      const bad = loan.match(advanceWords);
+      ok(!bad, `${p} document says "${bad?.[0]}": …${loan.slice(Math.max(0, (bad?.index ?? 0) - 60), (bad?.index ?? 0) + 40)}…`);
+      ok(/\blender\b/i.test(loan) && /\bloan\b/i.test(loan), `${p} document uses lending words`);
+    }
+  }
+});
+
+Deno.test("the document follows signableDocumentFor and carries all six sections, in order", () => {
+  for (const p of PRODUCTS) {
+    const doc = buildSignableDocument(SUBMIT_ANSWERS, p);
+    eq(doc.kind, signableDocumentFor(p), `${p}: kind`);
+    eq(doc.sections.map((s) => s.id).join(","), "request,business,owner,disclosure,authorizations,signature", `${p}: sections`);
+    eq(doc.banner, PREVIEW_BANNER, `${p}: banner`);
+    ok(documentText(doc).startsWith(PREVIEW_BANNER), `${p}: the text opens with the banner`);
+    ok(documentText(doc).includes(PRODUCT_LABELS[p]), `${p}: names the product asked for`);
+  }
+  eq(PREVIEW_BANNER, "PREVIEW — not a real document", "the banner wording");
+});
+
+Deno.test("the document visibly carries the tax ID, the owner details and the disclosure with an initial line", () => {
+  const doc = buildSignableDocument(SUBMIT_ANSWERS, "advance");
+  const text = documentText(doc);
+  for (const v of ["12-3456789", "Harbor Street Bakery LLC", "Dana Reyes", "1 Harbor St", "2 Palm Ave", "$40,000", "100%", "Payroll, rent or other running costs"]) {
+    ok(text.includes(v), `the document shows ${v}`);
+  }
+  const disclosure = doc.sections.find((s) => s.id === "disclosure")!;
+  ok(/compensation/i.test(disclosure.title), "the disclosure section is titled as the broker compensation disclosure");
+  ok(/initial/i.test(disclosure.initialLine ?? ""), "it has its own initial line");
+  ok(/draft/i.test(disclosure.draftNote ?? "") && /attorney/i.test(disclosure.draftNote ?? ""), "labelled draft wording awaiting attorney review");
+  ok(disclosure.paragraphs.some((x) => /no upfront fees/i.test(x)), "no upfront fees");
+  ok(disclosure.paragraphs.some((x) => /paid to us by the funder/i.test(x)), "who pays us");
+  ok(doc.sections.find((s) => s.id === "signature")!.lines.some((l) => /signature/i.test(l.label)), "a signature line");
+  ok(doc.sections.find((s) => s.id === "signature")!.lines.some((l) => /date/i.test(l.label)), "a date line");
+  // No state-specific legal text is invented.
+  ok(!/\b(New York|California|Virginia|Utah|Florida law|Connecticut|Georgia|Kansas|Texas|Missouri)\b/.test(disclosure.paragraphs.join(" ")), "no state named in the disclosure");
+});
+
+Deno.test("the document never prints a full SSN — only the last four, masked", () => {
+  for (const p of PRODUCTS) {
+    const two = { ...SUBMIT_ANSWERS, owner2_first_name: "Lee", owner2_last_name: "Okafor", owner2_ssn: "000-00-5678" };
+    const text = documentText(buildSignableDocument(two, p));
+    ok(text.includes("•••-••-1234"), `${p}: owner SSN masked`);
+    ok(text.includes("•••-••-5678"), `${p}: second owner SSN masked`);
+    ok(!/000-?00-?1234|000-?00-?5678|\d{3}-\d{2}-\d{4}|\d{9}/.test(text), `${p}: no full SSN anywhere`);
+    ok(!JSON.stringify(buildSignableDocument(two, p)).includes("000-00-"), `${p}: nor in the document data`);
+  }
+});
+
+Deno.test("an unanswered line is shown empty and labelled 'to be completed by merchant'", () => {
+  eq(TO_BE_COMPLETED, "to be completed by merchant", "the label");
+  const doc = buildSignableDocument(SEND_ANSWERS, "advance");
+  const lines = doc.sections.flatMap((s) => s.lines);
+  const line = (key: string) => lines.find((l) => l.key === key)!;
+  for (const k of ["ein", "owner_ssn", "owner_dob", "business_address", "use_of_funds"]) {
+    eq(line(k).value, null, `${k} is empty`);
+    eq(line(k).pending, TO_BE_COMPLETED, `${k} is the merchant's to complete`);
+  }
+  eq(line("business_legal_name").value, "Harbor Street Bakery LLC", "what we already have is filled in");
+  eq(line("amount_requested").value, "$40,000", "the amount is filled in");
+  // Every gap the merchant is asked is an empty line on the document, and the other way round.
+  const empty = lines.filter((l) => l.value === null && l.pending === TO_BE_COMPLETED).map((l) => l.key).sort().join(",");
+  eq(empty, merchantGapsFor(SEND_ANSWERS, "advance").map((f) => f.key).sort().join(","), "document gaps = questions asked");
+  eq(buildSignableDocument({ ...SUBMIT_ANSWERS, owner_dob: "1980-10-01" }, "advance").sections.flatMap((s) => s.lines).find((l) => l.key === "owner_dob")!.value, null, "a placeholder birth date is not printed");
+  ok(documentText(doc).includes(TO_BE_COMPLETED), "the text says so");
 });
 
 // ── language ─────────────────────────────────────────────────────────────────

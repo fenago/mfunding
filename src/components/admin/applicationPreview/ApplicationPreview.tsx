@@ -1,8 +1,11 @@
 // ─────────────── Universal application — PREVIEW ───────────────
 //
 // One application for every product: pick the product once, then the form, the
-// funder's product sheet, the live flags and the Send → Statements → Submit → Fund
-// tracker all follow from it.
+// funder's product sheet, the live flags and the five-step tracker
+// (Qualify → Send → Sign → Submit → Fund) all follow from it.
+//
+// ONE link. Staff never choose a blank / partial / pre-filled template: there is a
+// single "Send application" and the merchant's page asks only what is missing.
 //
 // PREVIEW ONLY — this component sends nothing and saves nothing to a deal. It has
 // no database, edge-function or GoHighLevel access of its own; the single optional
@@ -20,6 +23,7 @@ import {
   evaluateFlags,
   fieldsFor,
   fundersFor,
+  merchantGapLine,
   sheetFor,
   signableDocumentFor,
   stageStatus,
@@ -37,12 +41,13 @@ import {
 import { REQUIRED_APPLICATION_FIELDS } from "@/lib/applicationCompleteness";
 import { DocsChecklist, ProductFitStep } from "./DocsAndFit";
 import { FlagsPanel } from "./FlagsPanel";
-import { MerchantForm, StaffForm } from "./PreviewForm";
+import { MerchantView } from "./MerchantView";
+import { StaffForm } from "./PreviewForm";
 import { SheetPanel } from "./SheetPanel";
 import { StageTracker } from "./StageTracker";
 import type { LoadDealResult } from "./loadDealCopy";
 import { EMPTY_STATE, clearStored, fitHasRun, fitSaysNoFit, readStored, writeStored, type PreviewState } from "./previewState";
-import { STAGE_WORD, fieldDomId, sortFlags } from "./tokens";
+import { STAGE_ORDER, STAGE_WORD, fieldDomId, sortFlags } from "./tokens";
 import { BTN, BTN_PRIMARY, CARD, EYEBROW, H2, INPUT, MUTED, TwoStepButton } from "./ui";
 
 const PRODUCTS = Object.keys(PRODUCT_LABELS) as UProduct[];
@@ -71,6 +76,8 @@ export default function ApplicationPreview({ initialState, userName = "", onLoad
   const [dealNumber, setDealNumber] = useState("");
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // Which screen the merchant's page opens on, and a counter so re-opening it re-counts the questions.
+  const [merchantOpen, setMerchantOpen] = useState<{ screen: 0 | 1 | 2; n: number }>({ screen: 0, n: 0 });
 
   useEffect(() => {
     if (initialState) return;
@@ -96,6 +103,7 @@ export default function ApplicationPreview({ initialState, userName = "", onLoad
         statuses: [] as StageStatus[],
         signable: null as "advance" | "loan" | null,
         funderStage: new Map<string, Stage>(),
+        gapLine: "",
       };
     }
     const fields = attempt("fieldsFor", errors, [] as FieldDef[], () => fieldsFor(product));
@@ -117,13 +125,14 @@ export default function ApplicationPreview({ initialState, userName = "", onLoad
     // about a blank file — every field it lists as missing is required at that stage.
     const funderStage = new Map<string, Stage>();
     const blank = attempt("stageStatus (blank file)", errors, [] as StageStatus[], () => stageStatus({}, {}, product, funder, { productFitRun: false }));
-    for (const st of ["send", "submit", "fund"] as Stage[]) {
+    for (const st of STAGE_ORDER) {
       for (const f of blank.find((b) => b.stage === st)?.missingFields ?? []) {
         if (f.requiredAt === null && !funderStage.has(f.key)) funderStage.set(f.key, st);
       }
     }
     const signable = attempt("signableDocumentFor", errors, null as "advance" | "loan" | null, () => signableDocumentFor(product));
-    return { errors, fields, funders, funder, sheet, docDefs, flags, alternatives, statuses, signable, funderStage };
+    const gapLine = attempt("merchantGapLine", errors, "", () => merchantGapLine(answers, product));
+    return { errors, fields, funders, funder, sheet, docDefs, flags, alternatives, statuses, signable, funderStage, gapLine };
   }, [product, answers, docs, state.funder, state.fit, state.override]);
 
   const flagsByField = useMemo(() => {
@@ -181,6 +190,12 @@ export default function ApplicationPreview({ initialState, userName = "", onLoad
     [productFieldKey],
   );
 
+  const openMerchant = useCallback((screen: 0 | 1 | 2) => {
+    setMerchantOpen((m) => ({ screen, n: m.n + 1 }));
+    setState((s) => ({ ...s, merchantView: true }));
+    window.scrollTo({ top: 0 });
+  }, []);
+
   const focusField = useCallback((key: string) => {
     setState((s) => (s.merchantView ? { ...s, merchantView: false } : s));
     // Wait for the staff form to be on screen if the merchant view was showing.
@@ -232,7 +247,9 @@ export default function ApplicationPreview({ initialState, userName = "", onLoad
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Application preview</h1>
-          <p className={MUTED}>One application for every product. Pick the product once — the form, the funder's sheet, the flags and the stages follow.</p>
+          <p className={MUTED}>
+            One application for every product, sent as one link. Five steps: <strong>Qualify</strong> on the call, <strong>Send</strong>, the merchant <strong>Signs</strong>, <strong>Submit</strong> to the funder, <strong>Fund</strong>.
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {product && (
@@ -240,7 +257,7 @@ export default function ApplicationPreview({ initialState, userName = "", onLoad
               type="button"
               className={state.merchantView ? BTN_PRIMARY : BTN}
               aria-pressed={state.merchantView}
-              onClick={() => patch({ merchantView: !state.merchantView })}
+              onClick={() => (state.merchantView ? patch({ merchantView: false }) : openMerchant(0))}
             >
               {state.merchantView ? "Back to staff view" : "Show merchant view"}
             </button>
@@ -296,7 +313,7 @@ export default function ApplicationPreview({ initialState, userName = "", onLoad
 
       {!product ? (
         <div className="rounded-xl border border-dashed border-gray-300 px-4 py-10 text-center text-sm text-gray-600 dark:border-gray-600 dark:text-gray-400">
-          The form, the product sheet, the flags and the stage tracker appear once a product is picked.
+          The form, the product sheet, the flags and the five steps appear once a product is picked.
         </div>
       ) : (
         <>
@@ -348,10 +365,27 @@ export default function ApplicationPreview({ initialState, userName = "", onLoad
           )}
 
           {state.merchantView ? (
-            <MerchantForm fields={d.fields} answers={answers} productLabel={productLabel} onChange={setAnswer} />
+            <MerchantView
+              key={`${product}-${merchantOpen.n}`}
+              product={product}
+              productLabel={productLabel}
+              fields={d.fields}
+              answers={answers}
+              signed={docs.signed_application === true}
+              startAt={merchantOpen.screen}
+              onChange={setAnswer}
+              onSigned={(on) => patch({ docs: { ...docs, signed_application: on } })}
+            />
           ) : (
             <>
-              <StageTracker statuses={d.statuses} months={months} monthsRequired={STATEMENT_MONTHS_REQUIRED} onFocusField={focusField} />
+              <StageTracker
+                statuses={d.statuses}
+                months={months}
+                monthsRequired={STATEMENT_MONTHS_REQUIRED}
+                gapLine={d.gapLine}
+                onFocusField={focusField}
+                onOpenMerchant={openMerchant}
+              />
 
               <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
                 {/* (a) the form, then documents and Product Fit */}
@@ -387,12 +421,12 @@ export default function ApplicationPreview({ initialState, userName = "", onLoad
                   <details className={CARD}>
                     <summary className="cursor-pointer text-sm font-bold text-gray-900 dark:text-white">What changes from today</summary>
                     {movedToFund.length === 0 ? (
-                      <p className={`mt-2 ${MUTED}`}>For this product the definition moves no currently-required field to the Fund stage.</p>
+                      <p className={`mt-2 ${MUTED}`}>For this product nothing that is required today moves to the Fund step.</p>
                     ) : (
                       <>
                         <p className="mt-2 text-sm text-gray-800 dark:text-gray-200">
                           Today these <strong>{movedToFund.length} fields</strong> must be filled before the application can be sent. Here they are not asked until{" "}
-                          <strong>{STAGE_WORD.fund}</strong> — they no longer hold up Send or Submit:
+                          <strong>{STAGE_WORD.fund}</strong> — they no longer hold up Qualify, Send, Sign or Submit:
                         </p>
                         <ul className="mt-1 space-y-0.5">
                           {movedToFund.map((f) => (
