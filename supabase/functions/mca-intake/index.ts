@@ -11,6 +11,7 @@ import {
   corsHeaders, serviceClient, getGhlConfig,
   upsertContact, createOpportunity, listPipelines,
 } from "../_shared/ghl.ts";
+import { parseTags, resolveCampaignId } from "../_shared/campaignAttribution.ts";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
@@ -100,6 +101,19 @@ Deno.serve(async (req) => {
     if (body.use_of_funds) patch.use_of_funds = body.use_of_funds as string;
     if (Object.keys(patch).length) await db.from("deals").update(patch).eq("id", dealId);
   } else {
+    // Campaign attribution — OPTIONAL fields. No page that posts here sends them
+    // today (the calculators/assessments/Apply form send lead_source +
+    // lead_source_detail only); a caller that passes utm_campaign / utm_source /
+    // campaign (a code or attribution tag) / tags gets its campaign credited.
+    // Analytics only: a failed lookup never blocks the lead.
+    const strOrNull = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 200) : null);
+    const cmp = strOrNull(body.campaign);
+    const attr = await resolveCampaignId(db, {
+      utmCampaign: strOrNull(body.utm_campaign) ?? cmp,
+      utmSource: strOrNull(body.utm_source),
+      tags: parseTags(Array.isArray(body.tags) ? (body.tags as unknown[]).slice(0, 50) : [], cmp ? [cmp] : []),
+    });
+    if (attr.error) console.warn("mca-intake: resolve_campaign_id failed — deal created unattributed", attr.error);
     const { data: deal, error: dErr } = await db.from("deals").insert({
       customer_id: customerId,
       deal_type: "mca",
@@ -108,6 +122,7 @@ Deno.serve(async (req) => {
       lead_source_detail: (body.lead_source_detail as string) || null,
       amount_requested: num(body.amount_requested),
       use_of_funds: (body.use_of_funds as string) || null,
+      ...(attr.id ? { campaign_id: attr.id } : {}),
     }).select("id").single();
     if (dErr) return json({ error: `could not create deal: ${dErr.message}` }, 500);
     dealId = deal.id;

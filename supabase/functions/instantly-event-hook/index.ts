@@ -50,6 +50,7 @@ import {
 import { loadSettings, markBounced, type ColdEmailSettings } from "../_shared/coldEmailStore.ts";
 import { recordMerchantContacts } from "../_shared/merchantIdentity.ts";
 import { fireAndForgetScore } from "../_shared/scoreLeadInvoke.ts";
+import { resolveCampaignId } from "../_shared/campaignAttribution.ts";
 
 const VIA = "instantly-event-hook";
 const MCA_PIPELINE_ID = "bG9ZEh4eP9x60E1CyaMx";
@@ -113,7 +114,14 @@ async function priorEffect(db: SupabaseClient, email: string, action: string, ke
   return { found: (data ?? []).length > 0, error: null };
 }
 
-function attributionFor(ev: InstantlyEvent, s: ColdEmailSettings): { campaignId: string | null; note: string } {
+async function attributionFor(db: SupabaseClient, ev: InstantlyEvent, s: ColdEmailSettings): Promise<{ campaignId: string | null; note: string }> {
+  // 1. The campaign record that names this Instantly campaign (campaigns.instantly_campaign_id).
+  if (ev.campaignId) {
+    const r = await resolveCampaignId(db, { instantlyCampaignId: ev.campaignId });
+    if (r.id) return { campaignId: r.id, note: `attributed via campaigns.instantly_campaign_id = ${ev.campaignId} ("${ev.campaignName}")` };
+    if (r.error) console.warn("[instantly-event-hook] resolve_campaign_id failed — falling back:", r.error);
+  }
+  // 2. Legacy: the Momentum Micro mapping held in cold_email settings.
   const isMicro = (s.micro_bitty_campaign_id && ev.campaignId === s.micro_bitty_campaign_id) || /momentum\s*micro/i.test(ev.campaignName);
   if (isMicro && s.campaign_record_id) return { campaignId: s.campaign_record_id, note: `attributed to Momentum Micro campaign record via Instantly campaign "${ev.campaignName}"` };
   return { campaignId: null, note: `Instantly campaign "${ev.campaignName || ev.campaignId}" is not mapped to a campaign record — left unattributed` };
@@ -165,7 +173,7 @@ async function handleReply(db: SupabaseClient, cfg: GhlConfig, ev: InstantlyEven
   if (rec.error) out.identity_record_error = rec.error;
 
   // ── deal: reuse an OPEN one, else create a cold_email deal ──
-  const attr = attributionFor(ev, s);
+  const attr = await attributionFor(db, ev, s);
   out.attribution = attr.note;
   const { data: open, error: oErr } = await db.from("deals")
     .select("id, deal_number, status, campaign_id, ghl_opportunity_id, assigned_closer_id")

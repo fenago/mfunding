@@ -67,6 +67,7 @@ import {
   updateContactCustomFields, searchOpportunitiesByContact, createOpportunity,
 } from "../_shared/ghl.ts";
 import { UCC_OVERWRITABLE_OR_FILTER } from "../_shared/positionsSource.ts";
+import { resolveCampaignId } from "../_shared/campaignAttribution.ts";
 import {
   type UccLeadRow, UCC_ENRICH_COLS, last10, last10 as uccLast10, toUccLeadRow,
   realFunders, mcaScoreNum, buildPositionsPatch,
@@ -704,6 +705,19 @@ async function attributeCampaign(
       if (!error) stampedId = matched.id;
       else console.error("[playbook-open-contact] campaign stamp failed:", error.message);
     }
+
+    // No dial_tag claimed it: the same tags through the shared resolver
+    // (campaigns.attribution_tag, then campaign code). Still a gap-fill only.
+    let resolvedBy: string | null = null;
+    if (!stampedId && !matched && candidates.length) {
+      const r = await resolveCampaignId(db, { tags: candidates });
+      if (r.error) console.warn("[playbook-open-contact] resolve_campaign_id failed:", r.error);
+      if (r.id) {
+        const { error } = await db.from("deals").update({ campaign_id: r.id }).eq("id", dealId).is("campaign_id", null);
+        if (!error) { stampedId = r.id; resolvedBy = "attribution_tag"; }
+        else console.error("[playbook-open-contact] campaign stamp (resolver) failed:", error.message);
+      }
+    }
     if (!stampedId) {
       return { campaign_attribution: { source: "none", ambiguous, matched_tags: candidates.filter((c) => matched?.dial_tag === c) } };
     }
@@ -713,7 +727,7 @@ async function attributeCampaign(
       .select("id,name,code,dial_tag").eq("id", stampedId).maybeSingle();
     if (!stamped) return { campaign_attribution: { source: "none", ambiguous, matched_tags: [] } };
 
-    const source = existing ? (matched && matched.id !== existing ? "preexisting_differs" : "preexisting") : "tag_match";
+    const source = existing ? (matched && matched.id !== existing ? "preexisting_differs" : "preexisting") : (resolvedBy ?? "tag_match");
     return {
       campaign: stamped,
       campaign_attribution: {

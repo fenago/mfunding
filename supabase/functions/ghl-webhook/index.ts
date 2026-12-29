@@ -31,6 +31,7 @@ import { resolveReplyTarget, type SubCandidate } from "../_shared/funder-reply-m
 import { captureFunderReply } from "../_shared/funderDecline.ts";
 import { isEmailStatsPayload } from "../_shared/emailStats.ts";
 import { handleEmailDeliveryEvent } from "../_shared/emailDelivery.ts";
+import { parseTags, resolveCampaignId, utmFromGhlAttribution } from "../_shared/campaignAttribution.ts";
 
 // Internal alerts go ONLY here — never to a funder or merchant.
 const OWNER_EMAIL = "socrates73@gmail.com";
@@ -1505,6 +1506,26 @@ async function handleOpportunity(db: DB, evt: Record<string, unknown>) {
       } catch { /* best-effort; falls back to the configured strategy */ }
     }
     if (dialerId) insert.assigned_closer_id = dialerId;
+
+    // ── CAMPAIGN ATTRIBUTION from what THIS event already carries (no GHL read).
+    // Verified on ghl_webhook_events: the workflow payload sends `tags` as a
+    // comma-separated string, and contact.attributionSource /
+    // lastAttributionSource carry utmSource + the landing url (utm_campaign rides
+    // in its query string). First touch wins over last touch. Fills a gap only —
+    // nothing above sets campaign_id — and an unresolved or failed lookup leaves it
+    // NULL so the deals_attribute_dial_campaign trigger still gets its turn.
+    {
+      const c = (evt.contact ?? {}) as Record<string, unknown>;
+      const first = utmFromGhlAttribution(c.attributionSource ?? evt.attributionSource);
+      const last = utmFromGhlAttribution(c.lastAttributionSource);
+      const r = await resolveCampaignId(db, {
+        tags: parseTags(evt.tags, c.tags),
+        utmCampaign: first.utmCampaign ?? last.utmCampaign,
+        utmSource: first.utmCampaign ? first.utmSource : (last.utmSource ?? first.utmSource),
+      });
+      if (r.id) insert.campaign_id = r.id;
+      else if (r.error) console.warn("[ghl-webhook] resolve_campaign_id failed — deal created unattributed:", r.error);
+    }
 
     // ── DO NOT STAMP A STAGE TIMESTAMP ON AN IMPORT. ─────────────────────────
     //

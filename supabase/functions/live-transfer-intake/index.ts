@@ -58,6 +58,7 @@ import { fetchContactCalls, syncCallsForDeal } from "../_shared/ghlCallSync.ts";
 import { ensureMerchantPortalUser } from "../_shared/merchantPortal.ts";
 import { fireAndForgetScore } from "../_shared/scoreLeadInvoke.ts";
 import { parseStatedTimeET, nextEtOccurrenceIso } from "../_shared/bestTime.ts";
+import { resolveCampaignId } from "../_shared/campaignAttribution.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 // ── Config (kept simple, top of file) ────────────────────────────────────────
@@ -1636,7 +1637,7 @@ Deno.serve(async (req) => {
   //   (c) NONE — campaign_id stays null. Attribution must NEVER fail the intake.
   let campaignId: string | null = null;
   let attributionNote = "";
-  let attributionRule: "tracking_email" | "tracking_phone" | "channel" | "none" = "none";
+  let attributionRule: "tracking_email" | "tracking_phone" | "channel" | "tag" | "none" = "none";
   {
     const deliveryAddrs = extractAddresses(emailTo);
     const deliveryPhoneDigits = deliveryPhone.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
@@ -1686,6 +1687,21 @@ Deno.serve(async (req) => {
       attributionNote = chosen
         ? `Attributed to active ${kcfg.campaignChannel} campaign ${chosen.code ?? chosen.id}${synergy ? " (Synergy)" : ""} via channel${emailTo ? ` (delivery ${emailTo} matched no tracking email)` : ""}.`
         : `No active ${kcfg.campaignChannel} campaign found — deal left unattributed (campaign_id null).`;
+    }
+
+    // (c) TAG — a vendor email carries no UTMs, so the only key this intake holds
+    // is the GHL tag set it stamps on the lead (kcfg.ghlTags). A campaign whose
+    // attribution_tag / dial_tag / code is one of them claims the lead. Runs only
+    // when (a) and (b) found nothing.
+    if (!campaignId) {
+      const r = await resolveCampaignId(db, { tags: kcfg.ghlTags });
+      if (r.id) {
+        campaignId = r.id;
+        attributionRule = "tag";
+        attributionNote = `Attributed to campaign ${r.id} via its attribution tag (lead tags: ${kcfg.ghlTags.join(", ")}).`;
+      } else if (r.error) {
+        console.warn("[live-transfer-intake] resolve_campaign_id failed:", r.error);
+      }
     }
   }
 

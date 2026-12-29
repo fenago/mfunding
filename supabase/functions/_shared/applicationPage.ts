@@ -46,6 +46,7 @@ import { parseHandoff, sendStartLinkEmail, startTags } from "./applicationAutoEm
 import { crawlCompletedDocs, flattenCompletions, recordCompletions } from "./ghlDocCompletions.ts";
 import { bankLinkUrl, pickReusableToken, type LiveTokenRow } from "./bankLink.ts";
 import { dndRefusal } from "./merchantDnd.ts";
+import { parseStartCampaign, resolveCampaignId } from "./campaignAttribution.ts";
 import { requireBankLinkOnContact } from "./bankLink.ts";
 import {
   buildFields, dropNaOverRealValues, enrollWithRetry, F, laneForProduct, LANE_TEMPLATE, ALL_DOC_WORKFLOW_IDS,
@@ -913,11 +914,24 @@ async function start(deps: PageDeps, body: Row, ip: string, now: Date): Promise<
       return reply({ ok: true, url: null, existing: true });
     }
   } else {
+    // Campaign attribution: the form's one campaign field is "<code or utm_campaign> | utm src/med/content"
+    // (composeCampaign). Its head is tried as a tag (attribution_tag / dial_tag / code, and the cmp- tag
+    // startTags puts on the contact) and as a utm_campaign. Raw utm_campaign / utm_source fields win when a
+    // caller sends them. Analytics only: an unresolved or failed lookup creates the deal unattributed.
+    const parsed = parseStartCampaign(campaign);
+    const head = parsed.campaign;
+    const attr = await resolveCampaignId(db, {
+      tags: head ? [head, `cmp-${head}`] : [],
+      utmCampaign: str(body.utm_campaign) || head,
+      utmSource: str(body.utm_source) || parsed.utmSource,
+    });
+    if (attr.error) console.warn("[application-page] resolve_campaign_id failed — deal created unattributed:", attr.error);
     const { data: d, error } = await db.from("deals").insert({
       customer_id: customerId, deal_type: DEAL_TYPE[product!], status: "new",
       // Where mca-intake records them: lead_source, with the campaign in lead_source_detail.
       lead_source: "mca_web", lead_source_detail: campaign,
       amount_requested: amount, products_interested: [stored],
+      ...(attr.id ? { campaign_id: attr.id } : {}),
     }).select("id").single();
     if (error || !d) return refuse("unavailable", "We couldn't start your application just now. Please try again in a few minutes.", {}, 503);
     dealId = d.id as string;
