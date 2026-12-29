@@ -495,3 +495,19 @@ verify_jwt = false
 # PLUS an in-code role check: admin and super_admin only, everyone else 403.
 [functions.ask]
 verify_jwt = true
+
+# application-link: staff side of the ONE application link — send (emails the
+# merchant their link, moves the deal to Application Sent), status (link state,
+# step gates, delivery read back from GoHighLevel), revoke. verify_jwt = true PLUS
+# an in-code role check (closer / admin / super_admin / employee; a closer who is
+# not a processor only on their own deals). Needs APPLICATION_LINK_SECRET.
+[functions.application-link]
+verify_jwt = true
+
+# application-page: the merchant's side of that link (load / save / finish) and the
+# website self-start. verify_jwt = false because the merchant has no login; access
+# is the HMAC-signed link token, verified in constant time before any read, behind
+# a rate limit that fails CLOSED. application_links has no anon policy or grant —
+# the service role does the work behind the token. Needs APPLICATION_LINK_SECRET.
+[functions.application-page]
+verify_jwt = false

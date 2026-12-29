@@ -173,7 +173,11 @@ const isCredentialField = (obj: Record<string, unknown>) => typeof obj.id === "s
  * is not.
  */
 export function maskBankLinkTokens(text: string): string {
-  return text.replace(/(\/connect-bank\/)[A-Za-z0-9_-]{12,}/g, "$1[redacted-token]");
+  return text
+    .replace(/(\/connect-bank\/)[A-Za-z0-9_-]{12,}/g, "$1[redacted-token]")
+    // The application link (applicationLink.ts) is a bearer credential of the same
+    // kind: <link id>.<signature>. A failed link email used to log it whole.
+    .replace(/(\/application\/)[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}/g, "$1[redacted-token]");
 }
 
 /** Deep-copy a request body with secrets/PII replaced by "[redacted]" and long
