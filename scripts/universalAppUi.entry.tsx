@@ -156,7 +156,7 @@ export const checks: Check[] = [
     },
   },
   {
-    name: "/apply: legacy is the old form with none of the new one; the new one replaces it; nothing is drawn before the setting is read",
+    name: "/apply: legacy is the old form with none of the new one; the new one replaces it; before the setting is read it is the old form",
     run: () => {
       const legacy = applyPage("legacy");
       expect(legacy.includes("Submit application") && legacy.includes("Business type") && legacy.includes("Bank verification"), "legacy lost the old form");
@@ -169,8 +169,7 @@ export const checks: Check[] = [
       }
       expect(/Start your line of credit request/.test(applyPage("universal", "/apply?product=line_of_credit")), "?product= picks the product");
       expect(/Start your funding request/.test(applyPage("universal", "/apply?product=nonsense")), "an unknown product is an advance");
-      const unread = applyPage();
-      expect(!/sa-root|Submit application/.test(unread) && unread.includes("os-root"), "before the setting is read the page draws neither form");
+      expect(applyPage() === legacy, "before the setting is read the page is the old one, drawn at once");
     },
   },
   {

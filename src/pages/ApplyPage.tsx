@@ -12,7 +12,7 @@ import { OS_CSS, useOSFonts, OSSection, Eyebrow } from "../components/landing/os
 import OSNav from "../components/landing/os/OSNav";
 import OSFooter from "../components/landing/os/OSFooter";
 import StartApplicationForm from "../components/application/StartApplicationForm";
-import { useApplicationSendModeOnceRead } from "../hooks/useApplicationSendMode";
+import { useApplicationSendMode } from "../hooks/useApplicationSendMode";
 import type { ApplicationSendMode } from "../lib/applicationSendMode";
 import { productFromQuery } from "../lib/startApplication";
 
@@ -32,19 +32,18 @@ const EMPTY: FormState = {
 };
 
 /**
- * /apply. While `application_send_mode` is "legacy" this is the long form below,
- * unchanged. Once the setting moves on (or this browser has opted in from the
- * Application preview page) it is the short start form instead. Nothing is drawn
- * in the form's place until the setting has been read, so no visitor sees one form
- * swapped for the other; a read that fails or hangs gives the long form.
+ * /apply. While `application_send_mode` is "legacy" — and until the setting has
+ * been read, and whenever the read fails — this is the long form below, drawn at
+ * once and unchanged. When the setting has moved on (or this browser has opted in
+ * from the Application preview page) it is the short start form instead; on a cold
+ * load such a visitor sees the long form for a moment first.
  */
 export default function ApplyPage({ mode: fixed }: { mode?: ApplicationSendMode } = {}) {
-  const mode = useApplicationSendModeOnceRead(fixed);
-  if (mode === "legacy") return <LegacyApplyPage />;
-  return <StartApplyPage waiting={mode === null} />;
+  const mode = useApplicationSendMode(fixed);
+  return mode === "legacy" ? <LegacyApplyPage /> : <StartApplyPage />;
 }
 
-function StartApplyPage({ waiting }: { waiting: boolean }) {
+function StartApplyPage() {
   useOSFonts();
   const { search } = useLocation();
   const product = productFromQuery(search);
@@ -55,8 +54,8 @@ function StartApplyPage({ waiting }: { waiting: boolean }) {
       <ScrollToTop />
       <OSNav />
       <OSSection tone="ink">
-        <div style={{ maxWidth: 560, margin: "0 auto", minHeight: 640 }}>
-          {!waiting && <StartApplicationForm product={product} campaign={new URLSearchParams(search).get("campaign")} />}
+        <div style={{ maxWidth: 560, margin: "0 auto" }}>
+          <StartApplicationForm product={product} campaign={new URLSearchParams(search).get("campaign")} />
         </div>
       </OSSection>
       <OSFooter />
