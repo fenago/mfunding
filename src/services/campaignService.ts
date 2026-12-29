@@ -14,6 +14,8 @@ export type CampaignChannel =
   | "social"
   | "trigger"
   | "outbound_dial"
+  // Outsourced telemarketers dialing a list for us (e.g. Kyle's agents, $12/hr).
+  | "telemarketing"
   | "other"
   // Legacy channel slugs kept so pre-existing rows keep rendering.
   | "real_time"
@@ -92,12 +94,33 @@ export interface Campaign {
   attribution_tag?: string | null;
   // Instantly campaign this row tracks — replies from it attribute here.
   instantly_campaign_id?: string | null;
+  // Campaign types (migration 20261229k). A campaign = one lead SOURCE × one
+  // team WORKING it × one period, so every kind compares on one scorecard.
+  // Labels/defaults live in services/campaignTypes.ts.
+  campaign_type?: CampaignType | null;
+  worked_by?: string | null;   // team working the leads (free text)
+  list_source?: string | null; // list vendor / data source; geography = market
+  list_size?: number | null;   // records in the list
   created_at: string;
   updated_at: string;
 }
 
 /** broker = full fee, co_broker = 50%, referral = 25% (shares editable in scorecard_settings). */
 export type ServicingMode = "broker" | "co_broker" | "referral";
+
+/** campaigns.campaign_type — CHECKed in the DB (20261229k). */
+export type CampaignType =
+  | "list_dial_inhouse"
+  | "list_dial_outsourced"
+  | "vendor_live_transfer"
+  | "vendor_realtime"
+  | "cold_email"
+  | "paid_ads"
+  | "organic"
+  | "referral_partner"
+  | "aged_or_web_leads"
+  | "direct_mail"
+  | "other";
 
 export type CampaignInput = Omit<Campaign, "id" | "code" | "created_at" | "updated_at">;
 
@@ -124,6 +147,8 @@ export const CHANNEL_META: Record<CampaignChannel, ChannelMeta> = {
   // Outbound dialing (the Lead Machine / PH setter floor). Already in use by
   // PH-UCC-2026-001, which rendered as "Other" until this entry existed.
   outbound_dial: { label: "Outbound Dial", short: "DIAL", chip: "bg-cyan-100 text-cyan-700 dark:bg-cyan-900/40 dark:text-cyan-300" },
+  // short = what next_campaign_code mints (campaign_channel_abbr fallback → first 3 letters).
+  telemarketing: { label: "Telemarketing (outsourced)", short: "TEL", chip: "bg-fuchsia-100 text-fuchsia-700 dark:bg-fuchsia-900/40 dark:text-fuchsia-300" },
   other: { label: "Other", short: "OTH", chip: "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300" },
   // Legacy slugs → sensible labels/colors so old rows still render.
   real_time: { label: "Real-Time / Appointment", short: "RT", chip: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300" },
@@ -208,7 +233,7 @@ export function defaultCampaignIdForSource(campaigns: Campaign[], leadSource: st
 
 // Channels offered in the "New campaign" picker (canonical set, no legacy dupes).
 export const SELECTABLE_CHANNELS: CampaignChannel[] = [
-  "realtime_transfer", "live_transfer", "ucc", "aged", "email",
+  "realtime_transfer", "live_transfer", "outbound_dial", "telemarketing", "ucc", "aged", "email",
   "web_purchased", "google_ads", "referral", "seo", "social", "trigger", "other",
 ];
 
@@ -243,6 +268,12 @@ const CHECKLIST_TEMPLATES: Partial<Record<CampaignChannel, ChecklistTemplateItem
     { key: "list_import", label: "Load the list via Lead Import with this campaign attached" },
     { key: "dnc_scrub", label: "DNC scrub confirmed" },
     { key: "sequence", label: "Assign the follow-up sequence" },
+  ],
+  telemarketing: [
+    { key: "tracking_number", label: "Give the telemarketers a DEDICATED GHL tracking number to transfer/forward to, then save it in the Tracking phone field", needs_value: true },
+    { key: "list_handoff", label: "Hand off the list (record the list source + size on the campaign)" },
+    { key: "hours_log", label: "Agree how hours are reported (log them as labor cost lines: hours × rate)" },
+    { key: "dnc_scrub", label: "DNC scrub confirmed" },
   ],
   aged: [
     { key: "list_import", label: "Load the list via Lead Import with this campaign attached" },
@@ -291,6 +322,8 @@ export function channelReminder(channel: CampaignChannel): string {
       return "Real-time transfers are emailed the instant they come in — set up the inbound alias and a < 5 min speed-to-call SLA now.";
     case "email":
       return "Cold email needs a warmed dedicated domain and a confirmed suppression list before the first send.";
+    case "telemarketing":
+      return "Outsourced telemarketers need a dedicated tracking number, a DNC-scrubbed list, and an agreed hours report (logged as labor cost).";
     case "ucc":
     case "aged":
       return "Load the list through Lead Import with this campaign attached, scrub against DNC, and assign the follow-up sequence.";

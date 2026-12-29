@@ -3,6 +3,7 @@
 // nothing invented. Every projection is labelled projected; a stage with no
 // denominator prints "—", never 0%. Read-only.
 import { STAGES, TRANSITIONS, conversion, type ScorecardRow, type StageKey } from "@/services/scorecardService";
+import { CAMPAIGN_TYPE_META } from "@/services/campaignTypes";
 
 // Owner's benchmark (CLAUDE.md): cost per FUNDED deal < $1,500.
 const TARGET_CPF = 1500;
@@ -219,6 +220,16 @@ function VerdictCard({ a }: { a: Assessment }) {
         <div className="min-w-0">
           <div className="text-sm font-bold text-gray-900 dark:text-white truncate" title={r.name}>{nameOf(r)}</div>
           <div className="text-[10px] text-gray-400 truncate">{r.name}</div>
+          {(r.campaign_type || r.worked_by) && (
+            <div className="flex flex-wrap gap-1 mt-0.5">
+              {r.campaign_type && CAMPAIGN_TYPE_META[r.campaign_type] && (
+                <span className={`text-[9px] px-1 rounded font-semibold ${CAMPAIGN_TYPE_META[r.campaign_type].chip}`} title={CAMPAIGN_TYPE_META[r.campaign_type].label}>
+                  {CAMPAIGN_TYPE_META[r.campaign_type].label}
+                </span>
+              )}
+              {r.worked_by && <span className="text-[9px] px-1 rounded bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300">{r.worked_by}</span>}
+            </div>
+          )}
         </div>
         <span className={`shrink-0 px-2.5 py-1 rounded-lg text-xs font-extrabold tracking-wide ${m.badge}`}>{m.label}</span>
       </div>

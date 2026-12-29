@@ -10,6 +10,10 @@
 // never a status flag. Unknown qualification (no revenue / time-in-business on
 // file) is its own bucket, never counted as "not qualified". When a read fails
 // the section says "can't read" instead of drawing zeros.
+//
+// "Compare by" (Campaign / Type / Team / List source / Market) sums the funnel,
+// cost and revenue of every selected campaign in a group and recomputes the
+// ratios from those sums (groupRows/sumRows) — never an average of ratios.
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -23,10 +27,11 @@ import {
   type Campaign, type ServicingMode,
 } from "@/services/campaignService";
 import {
-  COST_KIND_LABEL, MODE_LABEL, STAGES, TRANSITIONS, conversion, deleteCampaignCost, getScorecard,
-  getScorecardHealth, getScorecardRule, listCampaignCosts, saveCampaignCost, saveScorecardRule, sumRows, taggedLink,
-  type CampaignCost, type CostKind, type ScorecardHealth, type ScorecardRow, type ScorecardRule,
+  COMPARE_BY_LABEL, COST_KIND_LABEL, MODE_LABEL, STAGES, TRANSITIONS, conversion, deleteCampaignCost, getScorecard,
+  getScorecardHealth, getScorecardRule, groupRows, listCampaignCosts, saveCampaignCost, saveScorecardRule, sumRows, taggedLink,
+  type CampaignCost, type CompareBy, type CostKind, type ScorecardHealth, type ScorecardRow, type ScorecardRule,
 } from "@/services/scorecardService";
+import { CAMPAIGN_COST_DEFAULTS, CAMPAIGN_TYPE_META, campaignTypeLabel } from "@/services/campaignTypes";
 
 // ── palette (one system across every chart) ─────────────────────────────────
 const C = {
@@ -61,6 +66,7 @@ export default function CampaignScorecardPage() {
   const [healthErr, setHealthErr] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string> | null>(null); // key = campaign_id ?? "none"
   const [focus, setFocus] = useState<string>("__all__");
+  const [compareBy, setCompareBy] = useState<CompareBy>("campaign");
   const [loading, setLoading] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);
   // Campaign create/edit modal: undefined = closed, null = new, Campaign = edit.
@@ -108,7 +114,14 @@ export default function CampaignScorecardPage() {
 
   const visible = useMemo(() => (rows ?? []).filter((r) => selected?.has(keyOf(r))), [rows, selected]);
   const combined = useMemo(() => sumRows(visible), [visible]);
-  const focusRow = focus === "__all__" ? combined : visible.find((r) => keyOf(r) === focus) ?? combined;
+  // What the comparison charts/table draw: one row per campaign, or one summed
+  // row per type / team / list source / market.
+  const display = useMemo(
+    () => (compareBy === "campaign" ? visible : groupRows(visible, compareBy, compareBy === "campaign_type" ? campaignTypeLabel : undefined)),
+    [visible, compareBy],
+  );
+  const focusRow = focus === "__all__" ? combined : display.find((r) => keyOf(r) === focus) ?? combined;
+  const unit = compareBy === "campaign" ? "campaign" : COMPARE_BY_LABEL[compareBy].toLowerCase();
 
   return (
     <div className="p-4 md:p-6 space-y-5 max-w-[1500px] mx-auto">
@@ -153,6 +166,20 @@ export default function CampaignScorecardPage() {
         <div className="text-sm text-gray-400 py-10 text-center">{loading ? "Loading scorecard…" : "—"}</div>
       ) : (
         <>
+          {/* Compare by */}
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="font-semibold text-gray-500 dark:text-gray-400 mr-1">Compare by</span>
+            {(Object.keys(COMPARE_BY_LABEL) as CompareBy[]).map((k) => (
+              <button key={k} onClick={() => setCompareBy(k)}
+                className={`px-2.5 py-1 rounded-lg border font-semibold ${compareBy === k ? "bg-gray-900 text-white border-gray-900 dark:bg-white dark:text-gray-900" : "border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300"}`}>
+                {COMPARE_BY_LABEL[k]}
+              </button>
+            ))}
+            {compareBy !== "campaign" && (
+              <span className="text-[11px] text-gray-400 ml-1">Each row sums the selected campaigns in that {unit}; cost/lead, profit/lead and conversions are recomputed from the sums.</span>
+            )}
+          </div>
+
           {/* Campaign multi-select */}
           <div className="flex flex-wrap gap-1.5">
             {rows.map((r) => {
@@ -173,27 +200,27 @@ export default function CampaignScorecardPage() {
             <div className="text-sm text-gray-400 py-10 text-center">Select at least one campaign.</div>
           ) : (
             <>
-              <HeadlineStrip rows={visible} combined={combined} />
+              <HeadlineStrip rows={display} combined={combined} />
               <CampaignVerdictPanel rows={rows} />
               <div className="grid grid-cols-1 xl:grid-cols-5 gap-5">
                 <Card className="xl:col-span-2" title="Funnel" right={
                   <select value={focus} onChange={(e) => setFocus(e.target.value)} className="text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900">
                     <option value="__all__">All selected combined</option>
-                    {visible.map((r) => <option key={keyOf(r)} value={keyOf(r)}>{label(r)} — {r.name}</option>)}
+                    {display.map((r) => <option key={keyOf(r)} value={keyOf(r)}>{compareBy === "campaign" ? `${label(r)} — ${r.name}` : label(r)}</option>)}
                   </select>
                 }>
                   <Funnel r={focusRow} />
                 </Card>
-                <Card className="xl:col-span-3" title="Who wins each stage" subtitle="Stage-to-stage conversion, then cost and profit per campaign. ★ best in column · red ring = that campaign's weakest stage">
-                  <Heatmap rows={visible} onEdit={isSuperAdmin ? openEdit : undefined} />
+                <Card className="xl:col-span-3" title="Who wins each stage" subtitle={`Stage-to-stage conversion, then cost and profit per ${unit}. ★ best in column · red ring = that ${unit}'s weakest stage`}>
+                  <Heatmap rows={display} grouped={compareBy !== "campaign"} unit={unit} onEdit={isSuperAdmin && compareBy === "campaign" ? openEdit : undefined} />
                 </Card>
               </div>
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
                 <Card title="Revenue vs cost" subtitle="Actual revenue (green) and projected revenue (light) against total cost">
-                  <RevenueVsCost rows={visible} />
+                  <RevenueVsCost rows={display} />
                 </Card>
                 <Card title="Servicing-mode mix" subtitle="Broker 100% · Co-broker 50% · Referral 25% of the fee">
-                  <ModeMix rows={visible} />
+                  <ModeMix rows={display} />
                 </Card>
               </div>
             </>
@@ -403,7 +430,19 @@ function heat(v: number | null): string {
   return `hsl(142 60% ${light}%)`;
 }
 
-function Heatmap({ rows, onEdit }: { rows: ScorecardRow[]; onEdit?: (campaignId: string) => void }) {
+/** Type + team chips for one campaign row. */
+function TypeTeamChips({ r }: { r: ScorecardRow }) {
+  const t = r.campaign_type ? CAMPAIGN_TYPE_META[r.campaign_type] : null;
+  if (!t && !r.worked_by) return null;
+  return (
+    <span className="inline-flex flex-wrap gap-1">
+      {t && <span className={`text-[9px] px-1 rounded font-semibold ${t.chip}`} title={t.label}>{t.short}</span>}
+      {r.worked_by && <span className="text-[9px] px-1 rounded bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300" title="Worked by">{r.worked_by}</span>}
+    </span>
+  );
+}
+
+function Heatmap({ rows, onEdit, grouped = false, unit = "campaign" }: { rows: ScorecardRow[]; onEdit?: (campaignId: string) => void; grouped?: boolean; unit?: string }) {
   const grid = rows.map((r) => TRANSITIONS.map((t) => conversion(r, t.from, t.to)));
   const best = TRANSITIONS.map((_, j) => {
     let b: number | null = null;
@@ -420,7 +459,7 @@ function Heatmap({ rows, onEdit }: { rows: ScorecardRow[]; onEdit?: (campaignId:
       <table className="w-full text-xs border-separate" style={{ borderSpacing: 3 }}>
         <thead>
           <tr>
-            <th className="text-left font-semibold text-gray-500 px-1">Campaign</th>
+            <th className="text-left font-semibold text-gray-500 px-1 capitalize">{unit}</th>
             {TRANSITIONS.map((t) => (
               <th key={t.to} className="font-semibold text-gray-500 px-1 text-center leading-tight" title={t.label}>
                 <div className="text-[9px] text-gray-400">{STAGES.find((s) => s.key === t.from)?.label} →</div>{t.short}
@@ -436,8 +475,17 @@ function Heatmap({ rows, onEdit }: { rows: ScorecardRow[]; onEdit?: (campaignId:
         <tbody>
           {rows.map((r, i) => (
             <tr key={keyOf(r)}>
-              <td className="px-1 py-1 whitespace-nowrap" title={r.name}>
+              <td className="px-1 py-1 whitespace-nowrap" title={grouped && r.members ? r.members.join(", ") : r.name}>
                 <div className="font-semibold text-gray-800 dark:text-gray-100">{label(r)}</div>
+                {!grouped && r.campaign_id && <TypeTeamChips r={r} />}
+                {grouped && r.members && (
+                  <div className="text-[10px] text-gray-400 max-w-[220px] truncate">{r.members.length} campaign{r.members.length === 1 ? "" : "s"}: {r.members.join(", ")}</div>
+                )}
+                {grouped && r.uncosted_members && r.uncosted_members.length > 0 && r.cost_source !== "none" && (
+                  <div className="text-[10px] text-amber-600 dark:text-amber-400" title="These campaigns have leads but no cost — the group's cost/lead is understated">
+                    no cost on {r.uncosted_members.join(", ")}
+                  </div>
+                )}
                 <div className="text-[10px] text-gray-400">
                   {r.leads} leads
                   {onEdit && r.campaign_id && r.campaign_id !== "__all__" && (
@@ -600,7 +648,12 @@ function SetupPanel({ canWrite, reloadKey, onEdit, onChanged }: { canWrite: bool
                 <div>
                   <div className="text-sm font-bold text-gray-900 dark:text-white">{current.code ?? "—"} <span className="font-normal text-gray-500 dark:text-gray-400">· {current.name}</span></div>
                   <div className="flex flex-wrap gap-1.5 mt-1">
+                    {chip("type", current.campaign_type ? campaignTypeLabel(current.campaign_type) : "✗ not set", !!current.campaign_type)}
+                    {current.worked_by && chip("team", current.worked_by)}
                     {chip("channel", (CHANNEL_META[current.channel] ?? CHANNEL_META.other).label)}
+                    {current.list_source && chip("list", current.list_source)}
+                    {current.list_size != null && chip("list size", current.list_size.toLocaleString())}
+                    {current.market && chip("market", current.market)}
                     {chip("partner", current.partner || "—")}
                     {chip("status", current.status)}
                     {chip("mode", <b>{MODE_LABEL[current.servicing_mode ?? "broker"]} · {current.points ?? 8} pts</b>)}
@@ -723,7 +776,7 @@ function CostLines({ campaign, lines, canWrite, onChanged }: { campaign: Campaig
         </tbody>
       </table>
       {err && <div className="text-[11px] text-red-600 mt-1">{err}</div>}
-      <p className="text-[10px] text-gray-400 mt-1">Examples: Instantly = list purchase + tooling (monthly); Synergy real-time = per-lead ($10 × 100); in-house telemarketing = monthly fixed ($2,000) + tooling (WAVV $1,000); Kyle's agents = hourly labor ($12 × hours).</p>
+      <p className="text-[10px] text-gray-400 mt-1">Examples (default rates): Instantly = list purchase + tooling; Synergy = per-lead (${CAMPAIGN_COST_DEFAULTS.vendorPerLead} × leads); our setters dialing a list = list purchase + labor (${CAMPAIGN_COST_DEFAULTS.setterWeeklyPerPerson}/week × people × weeks) + tooling (WAVV ${CAMPAIGN_COST_DEFAULTS.wavvSeatPerMonth}/seat/month); Kyle's agents = labor (${CAMPAIGN_COST_DEFAULTS.outsourcedHourly}/hr × hours).</p>
     </div>
   );
 }
