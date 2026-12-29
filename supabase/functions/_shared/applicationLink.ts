@@ -1,5 +1,5 @@
 // applicationLink — the ONE application link: its token, its state, and the staff
-// side of it (send / status / revoke). The merchant side is ./applicationPage.ts.
+// side of it (send / status / revoke / saveOwner2). The merchant side is ./applicationPage.ts.
 //
 // WHY THIS LIVES IN _shared AND NOT IN THE FUNCTION FOLDER
 // Both edge functions call Deno.serve at module scope, so importing them from a
@@ -37,7 +37,8 @@ import { dndRefusal } from "./merchantDnd.ts";
 import { PORTAL_BASE } from "./bankLink.ts";
 import { laneForProduct, type DocLane } from "./application-fields.ts";
 import { applicationAnswers, publicApplicationView } from "./universalAppPublic.ts";
-import { merchantGapLine, merchantGapsFor, STORED_PRODUCT_VALUE } from "./universalApp/definition.ts";
+import { FIELDS, merchantGapLine, merchantGapsFor, STORED_PRODUCT_VALUE } from "./universalApp/definition.ts";
+import { normaliseAnswer } from "./applicationAnswers.ts";
 import { fundersFor } from "./universalApp/sheets.ts";
 import { stageStatus } from "./universalApp/stages.ts";
 import type { Answers, FieldDef, StageStatus, UProduct } from "./universalApp/types.ts";
@@ -135,19 +136,9 @@ export function uproductOf(row: Row | null | undefined): UProduct | null {
   return UPRODUCT_BY_STORED[stored] ?? null;
 }
 
-// The four answers the storage migration (20261229a) gave columns to. The generated
-// field list still says "not stored" for them, so applicationAnswers() skips them;
-// they are read here by their column names, which are the field keys.
-const NEW_COLUMN_KEYS = ["funding_timeline", "time_in_business_months", "bitty_industry", "business_checking_account"] as const;
-
 /** SERVER-ONLY. Every answer on the row, sensitive values included. Never return it from a function. */
 export function answersForRow(row: Row): Answers {
-  const out = applicationAnswers(row);
-  for (const k of NEW_COLUMN_KEYS) {
-    const v = row[k];
-    if (typeof v === "string" || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v))) out[k] = v;
-  }
-  return out;
+  return applicationAnswers(row);
 }
 
 /** What the merchant's page is told about a question it must ask. */
@@ -157,7 +148,6 @@ export type PublicGap = { key: string; label: string; input: string; options?: s
 // quick-application placeholder") and must not reach a merchant. These are the
 // few lines a merchant actually needs.
 const MERCHANT_HELP: Record<string, string> = {
-  owner_ssn: "All nine digits if you can. The last four are enough to sign today.",
   ein: "Your nine-digit federal tax ID.",
   owner_ownership_pct: "The share of the business you own, as a percentage.",
   business_start_date: "The date the business started operating.",
@@ -302,6 +292,75 @@ const stepSummary = (st: StageStatus) => ({
   stage: st.stage, ready: st.ready, missing: st.missingFields.map((f) => f.label), blockers: st.blockers,
 });
 
+// ── saveOwner2: the staff form's second owner ────────────────────────────────
+// The second owner lives in mca_applications.additional_owners[0], next to that
+// person's SSN. A browser that merges the list has to READ the list, SSN included.
+// So the merge happens here: the browser posts only what was typed, and gets back
+// what was done and { status, masked } — never a stored value.
+//
+//   a typed value        validated like every other answer, then written
+//   null                 clears that one line (how a mistake is corrected)
+//   "" / a masked value  ignored — never an instruction to erase
+//   a key that is not a second-owner field → ignored
+// A third owner already in the list, and every line not named, are left as they are.
+const OWNER2_FIELDS: Map<string, { field: FieldDef; storedAs: string }> = new Map(
+  FIELDS.flatMap((f) => {
+    const m = (f.storage ?? "").match(/^mca_applications\.additional_owners\[0\]\.(\w+)$/);
+    return m ? [[f.key, { field: f, storedAs: m[1] }] as [string, { field: FieldDef; storedAs: string }]] : [];
+  }),
+);
+const isBlankValue = (v: unknown) => v === null || v === undefined || (typeof v === "string" && v.trim() === "");
+
+export type Owner2Outcome = { owners: unknown[] | null; changed: boolean; saved: string[]; cleared: string[]; ignored: string[]; rejected: Array<{ key: string; why: string }> };
+
+/** The merged additional_owners list for a posted set of second-owner answers. Pure. */
+export function mergeOwner2(stored: unknown, posted: unknown, now: Date): Owner2Outcome {
+  const out: Owner2Outcome = { owners: null, changed: false, saved: [], cleared: [], ignored: [], rejected: [] };
+  const list: unknown[] = Array.isArray(stored) ? stored.map((x) => (x && typeof x === "object" && !Array.isArray(x) ? { ...(x as Row) } : x)) : [];
+  out.owners = Array.isArray(stored) ? list : null;
+  if (!posted || typeof posted !== "object" || Array.isArray(posted)) return out;
+  const first: Row = list[0] && typeof list[0] === "object" && !Array.isArray(list[0]) ? list[0] as Row : {};
+  for (const [key, raw] of Object.entries(posted as Row)) {
+    const def = OWNER2_FIELDS.get(key);
+    if (!def) { out.ignored.push(key); continue; }
+    if (raw === null) {
+      if (def.storedAs in first) { delete first[def.storedAs]; out.cleared.push(key); out.changed = true; } else out.ignored.push(key);
+      continue;
+    }
+    const n = normaliseAnswer(def.field, raw, first[def.storedAs], now);
+    if (!n.ok) {
+      if ("why" in n) out.rejected.push({ key, why: n.why }); else out.ignored.push(key);
+      continue;
+    }
+    if (first[def.storedAs] !== n.value) out.changed = true;
+    first[def.storedAs] = n.value;
+    out.saved.push(key);
+  }
+  if (!out.changed) return out;
+  list[0] = first;
+  // An emptied second owner with nobody after them is no second owner at all.
+  const empty = Object.values(first).every(isBlankValue);
+  out.owners = empty && list.length <= 1 ? null : list;
+  return out;
+}
+
+async function saveOwner2(db: Db, app: Row, posted: unknown, now: Date): Promise<Reply> {
+  if (!posted || typeof posted !== "object" || Array.isArray(posted)) return reply({ ok: false, error: "answers must be an object of second-owner fields" }, 400);
+  const m = mergeOwner2(app.additional_owners, posted, now);
+  let current = app;
+  if (m.changed) {
+    const { data, error } = await db.from("mca_applications").update({ additional_owners: m.owners }).eq("id", app.id).select("*").maybeSingle();
+    if (error || !data) return refuse("write_failed", `Could not save the second owner: ${error?.message ?? "the application was not found"}. Nothing was changed.`, {}, 500);
+    current = data as Row;
+  }
+  const view = publicApplicationView(current);
+  return reply({
+    ok: true, saved: m.saved, cleared: m.cleared, ignored: m.ignored, rejected: m.rejected,
+    // What is on file now for the second owner's two sensitive lines — never the values.
+    sensitive: { owner2_ssn: view.sensitive.owner2_ssn, owner2_dob: view.sensitive.owner2_dob },
+  });
+}
+
 export async function handleApplicationLink(
   deps: LinkDeps,
   req: { authHeader: string | null; body: unknown },
@@ -311,7 +370,7 @@ export async function handleApplicationLink(
   const body = (req.body && typeof req.body === "object" ? req.body : {}) as Row;
   const action = str(body.action);
   const dealId = str(body.dealId);
-  if (!["send", "status", "revoke"].includes(action)) return reply({ ok: false, error: "action must be send, status or revoke" }, 400);
+  if (!["send", "status", "revoke", "saveOwner2"].includes(action)) return reply({ ok: false, error: "action must be send, status, revoke or saveOwner2" }, 400);
   if (!UUID_RE.test(dealId)) return reply({ ok: false, error: "dealId is required" }, 400);
 
   const auth = await authStaff(db, req.authHeader, dealId);
@@ -319,7 +378,9 @@ export async function handleApplicationLink(
   const caller = auth.caller;
 
   // Fail closed BEFORE touching anything: without the secret no link can be made or checked.
-  if (!deps.secret) return refuse("not_configured", NOT_CONFIGURED_MESSAGE, {}, 503);
+  // (saveOwner2 makes and checks no link, so it does not need it.)
+  if (!deps.secret && action !== "saveOwner2") return refuse("not_configured", NOT_CONFIGURED_MESSAGE, {}, 503);
+  const secret = deps.secret ?? "";
 
   const { data: deal, error: dErr } = await db.from("deals")
     .select("id, customer_id, ghl_contact_id, status, deal_type, application_sent_at").eq("id", dealId).maybeSingle();
@@ -339,6 +400,12 @@ export async function handleApplicationLink(
   const answers = app ? answersForRow(app as Row) : {};
   const gates = app && product ? gatesFor(answers, product, now) : null;
   const gapCount = app && product ? merchantGapsFor(answers, product).length : null;
+
+  // ── saveOwner2 ──
+  if (action === "saveOwner2") {
+    if (!app) return refuse("not_ready", "No application has been started for this deal.", { missing: ["Application not started"] });
+    return await saveOwner2(db, app as Row, body.answers, now);
+  }
 
   // ── status ──
   if (action === "status") {
@@ -366,7 +433,7 @@ export async function handleApplicationLink(
         firstOpenedAt: link?.first_opened_at ?? null, openCount: link?.open_count ?? 0,
         completedAt: link?.completed_at ?? null, expiresAt: link?.expires_at ?? null,
       },
-      url: link && state === "open" ? await linkUrl(deps.secret, String(link.id)) : null,
+      url: link && state === "open" ? await linkUrl(secret, String(link.id)) : null,
       gapCount,
       // qualify / send / sign only — see gatesFor.
       steps: gates ? gates.filter((g) => ["qualify", "send", "sign"].includes(g.stage)).map(stepSummary) : [],
@@ -419,7 +486,7 @@ export async function handleApplicationLink(
     if (error || !made) return refuse("write_failed", `Could not create the application link: ${error?.message ?? "no row returned"}. Nothing was sent.`, {}, 500);
     link = made as Row;
   }
-  const url = await linkUrl(deps.secret, String(link!.id));
+  const url = await linkUrl(secret, String(link!.id));
 
   // The mail path is the one send-merchant-email uses: confirm the GoHighLevel
   // contact carries this address (healing by upsert when it does not), then send

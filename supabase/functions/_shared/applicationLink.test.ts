@@ -1,10 +1,10 @@
-// Tests for the application link: the token, and the staff side (send / status / revoke).
+// Tests for the application link: the token, and the staff side (send / status / revoke / saveOwner2).
 // Run: deno test --allow-read supabase/functions/_shared/applicationLink.test.ts
 // Invented people only; GoHighLevel is a recording stand-in (see applicationLink.testkit.ts).
 
 import { assert, assertEquals, assertMatch } from "jsr:@std/assert@1";
 import {
-  buildLinkEmail, gatesFor, answersForRow, handleApplicationLink, linkState, linkUrl, tokenFor, verifyToken,
+  buildLinkEmail, gatesFor, answersForRow, handleApplicationLink, linkState, linkUrl, mergeOwner2, publicGapsFor, tokenFor, verifyToken,
 } from "./applicationLink.ts";
 import {
   CFG, customerRow, dealRow, fullApp, getCfg, HEALTHY_MAIL, IDS, linkRow, now, NOW, SECRET, seed, stubDb, stubFetch,
@@ -178,7 +178,8 @@ Deno.test("send: a Sign-step gap does NOT block sending — those are the mercha
   try {
     const r = await call(db, { action: "send", dealId: IDS.deal });
     assertEquals(r.body.ok, true);
-    assertEquals(r.body.gapCount, 2);
+    // the tax ID is the merchant's question; the SSN is not a question at all (typed on the document)
+    assertEquals(r.body.gapCount, 1);
     assert(typeof r.body.gapLine === "string" && (r.body.gapLine as string).length > 0);
   } finally { net.restore(); }
 });
@@ -321,6 +322,135 @@ Deno.test("bad requests: unknown action and a missing deal id are 400", async ()
   assertEquals((await call(db, { action: "delete", dealId: IDS.deal })).status, 400);
   assertEquals((await call(db, { action: "send" })).status, 400);
   assertEquals((await call(db, { action: "send", dealId: "not-a-uuid" })).status, 400);
+});
+
+Deno.test("the SSN is never one of the merchant's questions, and the four column answers are read from the row", () => {
+  for (const p of ALL_PRODUCTS) {
+    for (const ssn of [null, "", "1234", "12345"]) {
+      const gaps = publicGapsFor(answersForRow(fullApp(p, { owner_ssn: ssn, ein: null })), p);
+      assertEquals(gaps.map((g) => g.key), ["ein"], `${p} / ${JSON.stringify(ssn)}`);
+      assert(!JSON.stringify(gaps).toLowerCase().includes("ssn"));
+    }
+  }
+  const a = answersForRow({ ...fullApp("advance"), funding_timeline: "This week", time_in_business_months: 14, bitty_industry: "Bakeries", business_checking_account: true });
+  assertEquals([a.funding_timeline, a.time_in_business_months, a.bitty_industry, a.business_checking_account], ["This week", 14, "Bakeries", true]);
+});
+
+// ── saveOwner2 ───────────────────────────────────────────────────────────────
+const STORED_OWNER2 = { first: "Robin", last: "Sample", title: "CFO", ssn: "900-66-4321", dob: "1975-11-30", ownership_pct: 40 };
+const THIRD = { first: "Third", last: "Person", ssn: "900-77-1111" };
+
+Deno.test("saveOwner2: merges on the server, keeps what it was not told about, and never returns a stored value", async () => {
+  const db = stubDb(seed({ mca_applications: [fullApp("advance", { additional_owners: [STORED_OWNER2, THIRD] })] }));
+  const net = stubFetch();
+  try {
+    const r = await call(db, {
+      action: "saveOwner2", dealId: IDS.deal,
+      answers: { owner2_title: "Chief Financial Officer", owner2_email: "robin@example.com", owner2_phone: "(305) 555-0142", owner2_ownership_pct: "45%", owner2_home_state: "fl" },
+    });
+    assertEquals(r.status, 200);
+    assertEquals(r.body.ok, true);
+    assertEquals((r.body.saved as string[]).sort(), ["owner2_email", "owner2_home_state", "owner2_ownership_pct", "owner2_phone", "owner2_title"]);
+    assertEquals([r.body.cleared, r.body.ignored, r.body.rejected], [[], [], []]);
+    assertEquals(db.writes.length, 1);
+    assertEquals(db.writes[0].table, "mca_applications");
+    assertEquals(Object.keys(db.writes[0].values), ["additional_owners"], "saveOwner2 wrote another column");
+    assertEquals(db.tables.mca_applications[0].additional_owners, [
+      { ...STORED_OWNER2, title: "Chief Financial Officer", email: "robin@example.com", cell: "(305) 555-0142", ownership_pct: 45, home_state: "FL" },
+      THIRD,
+    ]);
+    // the answer: what is on file, as status + mask only
+    assertEquals(r.body.sensitive, { owner2_ssn: { status: "full", masked: "•••-••-4321" }, owner2_dob: { status: "full", masked: "••/••/••••" } });
+    const json = JSON.stringify(r.body);
+    for (const secret of ["900-66", "900664321", "1975", "11-30", "900-77", "Robin", "robin@example.com"]) assert(!json.includes(secret), `saveOwner2 returned ${secret}`);
+    assert(!json.replace(/\D/g, "").includes("900664321"));
+    assert(!("additional_owners" in r.body) && !("application" in r.body));
+    assertEquals(net.calls.length, 0, "saveOwner2 called GoHighLevel");
+  } finally { net.restore(); }
+});
+
+Deno.test("saveOwner2: null clears one line; a blank or a masked value erases nothing; a non-owner2 key is ignored", async () => {
+  const db = stubDb(seed({ mca_applications: [fullApp("advance", { additional_owners: [STORED_OWNER2] })] }));
+  let r = await call(db, {
+    action: "saveOwner2", dealId: IDS.deal,
+    answers: { owner2_title: null, owner2_first_name: "", owner2_last_name: "   ", owner2_ssn: "•••-••-4321", owner2_dob: "••/••/••••", owner2_email: null,
+      owner_ssn: "900-55-0000", ein: "00-7654321", business_legal_name: "Hijack LLC", additional_owners: [], id: "x" },
+  });
+  assertEquals(r.body.ok, true);
+  assertEquals(r.body.cleared, ["owner2_title"]);
+  assertEquals(r.body.saved, []);
+  assertEquals((r.body.ignored as string[]).sort(), ["additional_owners", "business_legal_name", "ein", "id", "owner2_dob", "owner2_email", "owner2_first_name", "owner2_last_name", "owner2_ssn", "owner_ssn"]);
+  const { title: _t, ...rest } = STORED_OWNER2;
+  assertEquals(db.tables.mca_applications[0].additional_owners, [rest]);
+  assertEquals(db.tables.mca_applications[0].business_legal_name, "Juniper Test Bakery LLC");
+  assertEquals(db.tables.mca_applications[0].owner_ssn, "900-55-1234");
+
+  // nothing to change → nothing written
+  const writes = db.writes.length;
+  r = await call(db, { action: "saveOwner2", dealId: IDS.deal, answers: { owner2_first_name: "Robin", owner2_ssn: "" } });
+  assertEquals(r.body.ok, true);
+  assertEquals(db.writes.length, writes);
+
+  // clearing every line of the only extra owner leaves no second owner at all
+  r = await call(db, { action: "saveOwner2", dealId: IDS.deal, answers: { owner2_first_name: null, owner2_last_name: null, owner2_ssn: null, owner2_dob: null, owner2_ownership_pct: null } });
+  assertEquals((r.body.cleared as string[]).length, 5);
+  assertEquals(db.tables.mca_applications[0].additional_owners, null);
+  assertEquals(r.body.sensitive, { owner2_ssn: { status: "missing", masked: null }, owner2_dob: { status: "missing", masked: null } });
+});
+
+Deno.test("saveOwner2: values are held to the same standard as every other answer; a bad one is named and not written", async () => {
+  const db = stubDb(seed({ mca_applications: [fullApp("advance", { additional_owners: [STORED_OWNER2] })] }));
+  const r = await call(db, {
+    action: "saveOwner2", dealId: IDS.deal,
+    answers: { owner2_email: "not-an-email", owner2_dob: "11/30/1975", owner2_ownership_pct: 140, owner2_home_zip: "abc", owner2_phone: "555", owner2_ssn: "12345", owner2_home_city: "Miami" },
+  });
+  assertEquals(r.body.ok, true);
+  assertEquals(r.body.saved, ["owner2_home_city"]);
+  assertEquals((r.body.rejected as Row[]).map((x) => x.key).sort(), ["owner2_dob", "owner2_email", "owner2_home_zip", "owner2_ownership_pct", "owner2_phone", "owner2_ssn"]);
+  for (const posted of ["not-an-email", "11/30", "140", "abc", "555", "12345"]) assert(!JSON.stringify(r.body).includes(posted), `a rejection echoed “${posted}”`);
+  assertEquals(db.tables.mca_applications[0].additional_owners, [{ ...STORED_OWNER2, home_city: "Miami" }]);
+
+  // the last four never replace a full number on file; a full number may be recorded
+  const m = mergeOwner2([STORED_OWNER2], { owner2_ssn: "4321" }, NOW);
+  assertEquals([m.changed, m.ignored], [false, ["owner2_ssn"]]);
+  const m2 = mergeOwner2(null, { owner2_first_name: "Robin", owner2_ssn: "900-66-4321" }, NOW);
+  assertEquals(m2.owners, [{ first: "Robin", ssn: "900-66-4321" }]);
+  // the stored list is never mutated
+  const before = JSON.stringify([STORED_OWNER2, THIRD]);
+  mergeOwner2([STORED_OWNER2, THIRD], { owner2_title: null, owner2_first_name: "Robyn" }, NOW);
+  assertEquals(JSON.stringify([STORED_OWNER2, THIRD]), before);
+});
+
+Deno.test("saveOwner2: same door as the rest — staff only, a closer only on their own deal; and it needs no link secret", async () => {
+  const body = { action: "saveOwner2", dealId: IDS.deal, answers: { owner2_first_name: "Robin" } };
+  let db = stubDb(seed());
+  assertEquals((await call(db, body, IDS.closer)).status, 403);
+  assertEquals((await call(db, body, IDS.merchantUser)).status, 403);
+  assertEquals((await call(db, body, "nobody")).status, 401);
+  assertEquals(db.writes.length, 0);
+  assert(!db.reads.includes("mca_applications"), "read the application before refusing");
+
+  db = stubDb(seed(), { rpc: { closer_owns_deal: (a) => ({ data: a.uid === IDS.closer && a.d_id === IDS.deal, error: null }) } });
+  assertEquals((await call(db, body, IDS.closer)).body.ok, true);
+  assertEquals(db.tables.mca_applications[0].additional_owners, [{ first: "Robin" }]);
+
+  // no secret set: the link actions refuse, this one still saves
+  db = stubDb(seed());
+  assertEquals((await call(db, body, IDS.admin, null)).body.ok, true);
+
+  // malformed
+  db = stubDb(seed());
+  for (const answers of [undefined, null, "x", [], 5]) assertEquals((await call(db, { action: "saveOwner2", dealId: IDS.deal, answers })).status, 400, JSON.stringify(answers));
+  assertEquals(db.writes.length, 0);
+
+  // no application, and a write that fails
+  db = stubDb(seed({ mca_applications: [] }));
+  let r = await call(db, body);
+  assertEquals([r.body.ok, r.body.reason], [false, "not_ready"]);
+  db = stubDb(seed(), { fail: { "mca_applications:update": "permission denied" } });
+  r = await call(db, body);
+  assertEquals([r.status, r.body.ok, r.body.reason], [500, false, "write_failed"]);
+  assertMatch(String(r.body.message), /Nothing was changed/);
 });
 
 // ── status ───────────────────────────────────────────────────────────────────

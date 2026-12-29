@@ -5,10 +5,12 @@
 import { assert, assertEquals, assertMatch } from "jsr:@std/assert@1";
 import { tokenFor, verifyToken } from "./applicationLink.ts";
 import {
-  BANK_STAND_IN, buildSavePatch, configuredTemplate, documentFieldsFor, handleApplicationPage, rowForDocument,
+  BANK_STAND_IN, buildSavePatch, DEFAULT_TEMPLATES, documentDate, documentFieldsFor, documentMoney, fieldsForDocument,
+  handleApplicationPage, rowForDocument, templateNameRe, templatePlan, writableFields,
   type FinishEngine,
 } from "./applicationPage.ts";
-import { F, LOAN_V1_WORKFLOW_ID, MCA_V2_WORKFLOW_ID } from "./application-fields.ts";
+import { buildFields, F, LOAN_V1_WORKFLOW_ID, MCA_V2_WORKFLOW_ID } from "./application-fields.ts";
+import { DOC_SEND_USER_ID } from "./applicationDocs.ts";
 import {
   customerRow, fullApp, getCfg, IDS, linkRow, now, NOW, SECRET, seed, SENSITIVE, stubDb, stubFetch,
   type Call, type Row, type StubOptions,
@@ -25,7 +27,8 @@ const page = (db: ReturnType<typeof stubDb>, body: Row, engine?: Engine, secret:
 const GHL_OK: Parameters<typeof stubFetch>[0] = [
   [/^GET \/contacts\/ct_1$/, () => ({ body: { contact: { id: "ct_1", email: "avery@example.com" } } })],
   [/^POST \/contacts\/upsert/, () => ({ body: { contact: { id: "ct_1" } } })],
-  [/^POST \/proposals\/templates\/send$/, () => ({ body: { links: [{ documentId: "doc_new", referenceId: "ref_new" }] } })],
+  // The shape GoHighLevel answered with on the live test send (2026-12-29): no URL, a referenceId.
+  [/^POST \/proposals\/templates\/send$/, () => ({ status: 201, body: { success: true, links: [{ _id: "lnk_new", referenceId: "ref_new", documentId: "doc_new", recipientId: "ct_1", entityName: "contacts", recipientCategory: "recipient", createdAt: "2026-12-29T15:00:01.000Z" }], traceId: "t" } })],
 ];
 
 /** Engine stand-ins: the slow, stateful GoHighLevel parts. Records what was asked of it. */
@@ -47,6 +50,9 @@ function engine(over: Engine = {}) {
 
 const TEMPLATES = { advance: { templateId: "tpl_advance", name: "Universal Application (Advance)" }, loan: { templateId: "tpl_loan", name: "Universal Application (Loan)" } };
 const withTemplates = (over: Partial<Record<string, Row[]>> = {}) => open({ platform_settings: [{ key: "application_templates", value: TEMPLATES }], ...over });
+/** The old workflow engine (MCA V2 / Loan V1) — only when the setting asks for it. */
+const legacy = (over: Partial<Record<string, Row[]>> = {}) => open({ platform_settings: [{ key: "application_templates", value: { mode: "legacy_workflows" } }], ...over });
+const NEW_URL = "https://link.vibereach.io/documents/v1/ref_new?locale=en-US";
 
 // ── The token gate ───────────────────────────────────────────────────────────
 Deno.test("a bad token is refused before any database read or limiter call", async () => {
@@ -188,7 +194,7 @@ Deno.test("load: the response carries no sensitive digits", async () => {
   // …and it still tells the page what is on file
   const view = r.body.view as { sensitive: Record<string, { status: string; masked: string }> };
   assertEquals(view.sensitive.owner_ssn.status, "full");
-  assertEquals(r.body.needsFullSsn, false);
+  assert(!("needsFullSsn" in r.body), "the page is still told to chase the SSN");
   assertEquals(r.body.paper, "advance");
   assertEquals(r.body.product, "advance");
   assertEquals(r.body.businessName, "Juniper Test Bakery LLC");
@@ -208,9 +214,8 @@ Deno.test("load: writes only the open stamp, calls GoHighLevel never, and create
     assertEquals(db.tables.application_links[0].open_count, 1);
     assertEquals(db.tables.application_links[0].completed_at, null);
     assertEquals(db.tables.application_links[0].document_id, null);
-    // the gaps are the page's questions; last-four on file still asks for the full number
+    // the gaps are the page's questions
     assertEquals((r.body.gaps as Row[]).map((g) => g.key), ["ein"]);
-    assertEquals(r.body.needsFullSsn, true);
     const gap = (r.body.gaps as Row[])[0];
     assertEquals(typeof gap.label, "string");
     assertEquals(typeof gap.input, "string");
@@ -281,29 +286,28 @@ Deno.test("save: a masked value never overwrites what is on file", async () => {
   assertEquals(db.tables.mca_applications[0].ein, SENSITIVE.ein);
 });
 
-Deno.test("save: the last four of the SSN are accepted and stored as given; nine digits too; anything else is rejected", async () => {
-  let db = stubDb(open({ mca_applications: [fullApp("advance", { owner_ssn: null })] }));
-  let r = await page(db, { token: TOKEN, action: "save", answers: { owner_ssn: "1234" } });
-  assertEquals(r.body.saved, ["owner_ssn"]);
-  assertEquals(db.tables.mca_applications[0].owner_ssn, "1234");
-  assertEquals(r.body.needsFullSsn, true);
-  assertEquals(r.body.gaps, []); // last four are enough to sign
+Deno.test("the SSN is never the page's business: not a question, not editable, not saved — whatever is on file", async () => {
+  for (const onFile of [null, "", "1234", "12345", SENSITIVE.ssn]) {
+    const db = stubDb(open({ mca_applications: [fullApp("advance", { owner_ssn: onFile })] }));
+    let r = await page(db, { token: TOKEN, action: "load" });
+    assertEquals(r.body.ok, true);
+    assertEquals(r.body.gaps, [], `SSN ${JSON.stringify(onFile)} on file made a question`);
+    assert(!(r.body.editable as string[]).some((k) => k.endsWith("_ssn")), "the page was told it may edit an SSN");
+    assert(!("needsFullSsn" in r.body));
 
-  r = await page(db, { token: TOKEN, action: "save", answers: { owner_ssn: "900-55-1234" } });
-  assertEquals(db.tables.mca_applications[0].owner_ssn, "900-55-1234");
-  assertEquals(r.body.needsFullSsn, false);
-
-  // the last four never replace a full number
-  r = await page(db, { token: TOKEN, action: "save", answers: { owner_ssn: "9999" } });
-  assertEquals(r.body.saved, []);
-  assertEquals(db.tables.mca_applications[0].owner_ssn, "900-55-1234");
-
-  db = stubDb(open({ mca_applications: [fullApp("advance", { owner_ssn: null })] }));
-  for (const bad of ["12345", "123", "12345678", "1234567890", "abcd", "0000", "000000000"]) {
-    r = await page(db, { token: TOKEN, action: "save", answers: { owner_ssn: bad } });
-    assertEquals((r.body.rejected as Row[]).map((x) => x.key), ["owner_ssn"], bad);
+    const writes = db.writes.length;
+    r = await page(db, { token: TOKEN, action: "save", answers: { owner_ssn: "900-55-9999", owner2_ssn: "900-66-9999" } });
+    assertEquals(r.body.ok, true);
+    assertEquals(r.body.saved, []);
+    assertEquals((r.body.ignored as string[]).sort(), ["owner2_ssn", "owner_ssn"]);
+    assertEquals(r.body.rejected, []);
+    assertEquals(db.writes.length, writes, "an SSN posted to the page was written");
+    assertEquals(db.tables.mca_applications[0].owner_ssn, onFile);
+    assert(!("needsFullSsn" in r.body));
   }
-  assertEquals(db.writes.length, 0);
+  for (const p of ["advance", "term_loan", "line_of_credit", "equipment", "sba"] as UProduct[]) {
+    assert(![...writableFields(p).keys()].some((k) => k.endsWith("_ssn")), p);
+  }
 });
 
 Deno.test("save: values are validated by kind, and a blank never erases an answer", async () => {
@@ -383,7 +387,44 @@ const PAPER: Array<[UProduct, "advance" | "loan"]> = [
   ["advance", "advance"], ["term_loan", "loan"], ["line_of_credit", "loan"], ["equipment", "loan"], ["sba", "loan"],
 ];
 
-Deno.test("finish (configured template): every loan product gets the loan template, an advance gets the advance template", async () => {
+Deno.test("finish (default — no setting at all): MCA V3 for an advance, Loan V2 for every loan product, sent directly", async () => {
+  for (const [product, paper] of PAPER) {
+    const db = stubDb(open({ mca_applications: [fullApp(product)] }));
+    const net = stubFetch(GHL_OK);
+    const en = engine();
+    try {
+      const r = await page(db, { token: TOKEN, action: "finish", disclosureInitialed: true }, en.e);
+      assertEquals(r.body.ok, true, `${product}: ${JSON.stringify(r.body)}`);
+      assertEquals(r.body.paper, paper, product);
+      assertEquals(r.body.signingUrl, NEW_URL, "the signing link is built from the referenceId");
+      assertEquals(r.body.emailed, true, "GoHighLevel emails the document on a direct send");
+      assertEquals(r.body.delivery, "minted");
+      assertEquals(r.body.verification, "confirmed");
+      const sent = net.calls.filter((c) => c.path === "/proposals/templates/send");
+      assertEquals(sent.length, 1, product);
+      assertEquals(sent[0].body, {
+        locationId: "loc_test", contactId: "ct_1", userId: DOC_SEND_USER_ID,
+        templateId: paper === "loan" ? "6b340b890481b21aa7d16289" : "6b340b7c0481b21aa7d15f57",
+      }, product);
+      assertEquals(en.did("enroll").length, 0, "the workflow engine ran on the default path");
+      assertEquals(en.did("verify").length, 0);
+      assertEquals(net.calls.filter((c) => /\/workflow\//.test(c.path) || /\/tags$/.test(c.path) && c.method === "DELETE").length, 0, "the default path touched the document workflows");
+      const mint = en.did("recordMint")[0] as Row;
+      assertEquals(mint.templateName, paper === "loan" ? "Loan V2" : "MCA V3");
+      assertEquals(mint.lane, paper);
+      assertEquals(mint.via, "application-page");
+      assertEquals(mint.documentId, "doc_new");
+      assertEquals(db.tables.application_links[0].document_id, "doc_new");
+      // the fields are on the contact BEFORE the document is made from them
+      const order = net.calls.map((c) => `${c.method} ${c.path}`);
+      assert(order.indexOf("PUT /contacts/ct_1") < order.indexOf("POST /proposals/templates/send"), "the document was made before the fields were pushed");
+      assertMatch(String(db.tables.activity_log[0].content), paper === "loan" ? /"Loan V2"/ : /"MCA V3"/);
+    } finally { net.restore(); }
+  }
+  assertEquals(DEFAULT_TEMPLATES, { advance: { templateId: "6b340b7c0481b21aa7d15f57", name: "MCA V3" }, loan: { templateId: "6b340b890481b21aa7d16289", name: "Loan V2" } });
+});
+
+Deno.test("finish (setting names templates): the setting wins, per paper; a paper it leaves out keeps its default", async () => {
   for (const [product, paper] of PAPER) {
     const db = stubDb(withTemplates({ mca_applications: [fullApp(product)] }));
     const net = stubFetch(GHL_OK);
@@ -391,24 +432,25 @@ Deno.test("finish (configured template): every loan product gets the loan templa
     try {
       const r = await page(db, { token: TOKEN, action: "finish", disclosureInitialed: true }, en.e);
       assertEquals(r.body.ok, true, `${product}: ${JSON.stringify(r.body)}`);
-      assertEquals(r.body.paper, paper, product);
-      assertEquals(r.body.signingUrl, "https://link.vibereach.io/documents/v1/ref_new?locale=en-US");
-      assertEquals(r.body.emailed, false);
       const sent = net.calls.filter((c) => c.path === "/proposals/templates/send");
       assertEquals(sent.length, 1, product);
       assertEquals(sent[0].body?.templateId, paper === "loan" ? "tpl_loan" : "tpl_advance", product);
-      assertEquals(sent[0].body?.contactId, "ct_1");
-      assertEquals(en.did("enroll").length, 0, "the workflow engine ran although a template is configured");
-      assertEquals((en.did("recordMint")[0] as Row).lane, paper);
-      assertEquals((en.did("recordMint")[0] as Row).via, "application-page");
-      assertEquals(db.tables.application_links[0].document_id, "doc_new");
+      assertEquals(en.did("enroll").length, 0);
+      assertEquals((en.did("recordMint")[0] as Row).templateName, TEMPLATES[paper].name);
     } finally { net.restore(); }
   }
+  // only the loan paper is named → an advance still gets MCA V3
+  const db = stubDb(open({ platform_settings: [{ key: "application_templates", value: { loan: TEMPLATES.loan } }] }));
+  const net = stubFetch(GHL_OK);
+  try {
+    await page(db, { token: TOKEN, action: "finish", disclosureInitialed: true }, engine().e);
+    assertEquals(net.calls.find((c) => c.path === "/proposals/templates/send")?.body?.templateId, "6b340b7c0481b21aa7d15f57");
+  } finally { net.restore(); }
 });
 
-Deno.test("finish (no template configured): the proven engine — Loan V1 for every loan product, MCA V2 for an advance", async () => {
+Deno.test("finish (setting says legacy_workflows): the old engine — Loan V1 for every loan product, MCA V2 for an advance", async () => {
   for (const [product, paper] of PAPER) {
-    const db = stubDb(open({ mca_applications: [fullApp(product)] }));
+    const db = stubDb(legacy({ mca_applications: [fullApp(product)] }));
     const net = stubFetch(GHL_OK);
     const en = engine();
     try {
@@ -426,63 +468,107 @@ Deno.test("finish (no template configured): the proven engine — Loan V1 for ev
   }
 });
 
-Deno.test("finish: an unreadable template setting is a refusal, not a silent fall back to another document", async () => {
-  const db = stubDb(open(), { fail: { "platform_settings:select": "permission denied" } });
-  const net = stubFetch(GHL_OK);
-  const en = engine();
-  try {
-    const r = await page(db, { token: TOKEN, action: "finish", disclosureInitialed: true }, en.e);
-    assertEquals(r.status, 503);
-    assertEquals(en.log.length, 0);
-    assertEquals(net.calls.length, 0);
-    assertEquals(db.tables.application_links[0].completed_at, null);
-  } finally { net.restore(); }
+Deno.test("templatePlan: absent → the defaults; legacy only when asked; anything it cannot understand is unreadable", () => {
+  for (const v of [null, undefined, "", "  ", {}, { mode: "direct" }, { advance: TEMPLATES.advance }]) {
+    assertEquals(templatePlan(v, "loan"), { mode: "direct", template: { templateId: "6b340b890481b21aa7d16289", name: "Loan V2" }, source: "default" }, JSON.stringify(v));
+  }
+  assertEquals(templatePlan({ mode: "legacy_workflows" }, "advance"), { mode: "legacy_workflows" });
+  assertEquals(templatePlan('{"mode":"legacy_workflows"}', "loan"), { mode: "legacy_workflows" });
+  assertEquals(templatePlan(TEMPLATES, "loan"), { mode: "direct", template: TEMPLATES.loan, source: "setting" });
+  assertEquals(templatePlan(JSON.stringify(TEMPLATES), "advance"), { mode: "direct", template: TEMPLATES.advance, source: "setting" });
+  assertEquals(templatePlan({ loan: { templateId: "x", userId: "u_9" } }, "loan"), { mode: "direct", template: { templateId: "x", userId: "u_9" }, source: "setting" });
+  // the default id re-stated without a name still gets its name (reuse looks copies up by it)
+  assertEquals(templatePlan({ advance: { templateId: "6b340b7c0481b21aa7d15f57" } }, "advance"), { mode: "direct", template: { templateId: "6b340b7c0481b21aa7d15f57", name: "MCA V3" }, source: "setting" });
+  for (const v of ["{not json", [], 5, true, { mode: "workflows" }, { mode: "legacy" }, { loan: {} }, { loan: { templateId: "  " } }, { loan: "tpl_loan" }, { loan: [] }]) {
+    assertEquals(templatePlan(v, "loan").mode, "unreadable", JSON.stringify(v));
+  }
+});
+
+Deno.test("templateNameRe: finds this template's copies and nobody else's", () => {
+  const re = templateNameRe("MCA V3");
+  for (const yes of ["MCA V3", "MCA V3 - Avery Example", "  mca  v3 Application", "MCA V3_copy"]) assert(re.test(yes), yes);
+  for (const no of ["MCA V2 Application", "MCA V30", "MCA V3b", "Loan V2", "Old MCA V3"]) assert(!re.test(no), no);
+  assert(templateNameRe("A+B (new)").test("a+b (new) - x"), "a name with regex characters is taken literally");
+});
+
+Deno.test("finish: a template setting that cannot be read, or cannot be understood, is a refusal — never a silent choice of document", async () => {
+  const cases: Array<[string, ReturnType<typeof stubDb>]> = [
+    ["read error", stubDb(open(), { fail: { "platform_settings:select": "permission denied" } })],
+    ["not JSON", stubDb(open({ platform_settings: [{ key: "application_templates", value: "{not json" }] }))],
+    ["unknown mode", stubDb(open({ platform_settings: [{ key: "application_templates", value: { mode: "workflows" } }] }))],
+    ["entry without an id", stubDb(open({ platform_settings: [{ key: "application_templates", value: { advance: { name: "MCA V3" } } }] }))],
+  ];
+  for (const [name, db] of cases) {
+    const net = stubFetch(GHL_OK);
+    const en = engine();
+    try {
+      const r = await page(db, { token: TOKEN, action: "finish", disclosureInitialed: true }, en.e);
+      assertEquals(r.status, 503, name);
+      assertEquals(en.log.length, 0, name);
+      assertEquals(net.calls.length, 0, name);
+      assertEquals(db.tables.application_links[0].completed_at, null, name);
+    } finally { net.restore(); }
+  }
 });
 
 Deno.test("finish: reuses a live unsigned copy made from the same answers instead of minting another", async () => {
-  for (const configured of [false, true]) {
+  for (const mode of ["default", "setting", "legacy"] as const) {
     const app = fullApp();
     const { hash } = await documentFieldsFor(app, "advance");
-    const db = stubDb(configured ? withTemplates({ mca_applications: [app] }) : open({ mca_applications: [app] }));
+    const db = stubDb((mode === "default" ? open : mode === "setting" ? withTemplates : legacy)({ mca_applications: [app] }));
     const net = stubFetch(GHL_OK);
+    const asked: RegExp[] = [];
     const en = engine({
-      findLiveCopy: (() => Promise.resolve({
-        copy: { documentId: "doc_old", name: "MCA V2 Application - Avery Example", status: "sent", createdAt: null, contactId: "ct_1", signingUrl: null, fieldsHash: hash },
-        reason: "found",
-      })) as unknown as FinishEngine["findLiveCopy"],
+      findLiveCopy: ((_c: unknown, _d: unknown, o: { templateRe: RegExp }) => {
+        asked.push(o.templateRe);
+        return Promise.resolve({
+          copy: { documentId: "doc_old", name: "the copy - Avery Example", status: "sent", createdAt: null, contactId: "ct_1", signingUrl: null, fieldsHash: hash },
+          reason: "found",
+        });
+      }) as unknown as FinishEngine["findLiveCopy"],
     });
     try {
       const r = await page(db, { token: TOKEN, action: "finish", disclosureInitialed: true }, en.e);
-      assertEquals(r.body.ok, true);
-      assertEquals(r.body.delivery, "resent_existing");
-      assertEquals(r.body.signingUrl, "https://link.vibereach.io/documents/v1/ref_old?locale=en-US");
-      assertEquals(en.did("resend").length, 1);
-      assertEquals((en.did("resend")[0] as { doc: Row }).doc.documentId, "doc_old");
+      assertEquals(r.body.ok, true, mode);
+      assertEquals(r.body.delivery, "resent_existing", mode);
+      assertEquals(r.body.signingUrl, "https://link.vibereach.io/documents/v1/ref_old?locale=en-US", mode);
+      assertEquals(r.body.emailed, true, mode);
+      assertEquals(en.did("resend").length, 1, mode);
+      assertEquals((en.did("resend")[0] as { doc: Row; medium: string }).doc.documentId, "doc_old");
+      assertEquals((en.did("resend")[0] as { doc: Row; medium: string }).medium, "email");
       assertEquals(en.did("enroll").length, 0, "minted a second document");
       assertEquals(en.did("recordMint").length, 0);
       assert(!net.calls.some((c) => c.path === "/proposals/templates/send"), "minted a second document");
       assertEquals(db.tables.application_links[0].document_id, "doc_old");
+      // it looked for a copy of THIS template, not of another one
+      const name = mode === "default" ? "MCA V3 - x" : mode === "setting" ? "Universal Application (Advance) - x" : "MCA V2 Application";
+      assertEquals(asked.length, 1);
+      assert(asked[0].test(name), `${mode}: looked for ${asked[0]}`);
+      assert(!asked[0].test(mode === "legacy" ? "MCA V3 - x" : "MCA V2 Application"), `${mode}: would reuse another template's copy`);
     } finally { net.restore(); }
   }
 });
 
 Deno.test("finish: a live copy made from DIFFERENT answers (or with no fingerprint) is not reused", async () => {
-  for (const fieldsHash of ["some-other-hash", null]) {
-    const db = stubDb(open());
-    const net = stubFetch(GHL_OK);
-    const en = engine({
-      findLiveCopy: (() => Promise.resolve({
-        copy: { documentId: "doc_old", name: "MCA V2 Application", status: "sent", createdAt: null, contactId: "ct_1", signingUrl: null, fieldsHash },
-        reason: "found",
-      })) as unknown as FinishEngine["findLiveCopy"],
-    });
-    try {
-      const r = await page(db, { token: TOKEN, action: "finish", disclosureInitialed: true }, en.e);
-      assertEquals(r.body.ok, true);
-      assertEquals(r.body.delivery, "minted");
-      assertEquals(en.did("resend").length, 0);
-      assertEquals(en.did("enroll").length, 1);
-    } finally { net.restore(); }
+  for (const mode of ["default", "legacy"] as const) {
+    for (const fieldsHash of ["some-other-hash", null]) {
+      const db = stubDb((mode === "default" ? open : legacy)());
+      const net = stubFetch(GHL_OK);
+      const en = engine({
+        findLiveCopy: (() => Promise.resolve({
+          copy: { documentId: "doc_old", name: "MCA V3", status: "sent", createdAt: null, contactId: "ct_1", signingUrl: null, fieldsHash },
+          reason: "found",
+        })) as unknown as FinishEngine["findLiveCopy"],
+      });
+      try {
+        const r = await page(db, { token: TOKEN, action: "finish", disclosureInitialed: true }, en.e);
+        assertEquals(r.body.ok, true);
+        assertEquals(r.body.delivery, "minted");
+        assertEquals(en.did("resend").length, 0);
+        assertEquals(en.did("enroll").length, mode === "legacy" ? 1 : 0);
+        assertEquals(net.calls.filter((c) => c.path === "/proposals/templates/send").length, mode === "legacy" ? 0 : 1);
+      } finally { net.restore(); }
+    }
   }
 });
 
@@ -496,7 +582,7 @@ Deno.test("finish: stamps completion, logs it, pushes the fields — and bank st
     assertEquals(r.body.verification, "confirmed");
     const link = db.tables.application_links[0];
     assertEquals(link.completed_at, NOW.toISOString());
-    assertEquals(link.document_id, "doc_minted");
+    assertEquals(link.document_id, "doc_new");
     const app = db.tables.mca_applications[0];
     assertEquals(app.merchant_completed_at, NOW.toISOString());
 
@@ -513,6 +599,12 @@ Deno.test("finish: stamps completion, logs it, pushes the fields — and bank st
     assertEquals(valueOf(F.bank_name), BANK_STAND_IN);
     assertEquals(valueOf(F.bank_routing), BANK_STAND_IN);
     assertEquals(valueOf(F.bank_account), BANK_STAND_IN);
+    assertEquals(valueOf(F.bank_holder), BANK_STAND_IN, "the account holder line names a person while the account is 'provided before funding'");
+    // what was pushed is exactly what the engine was handed — and no SSN is in it
+    const put = net.calls.find((c) => c.method === "PUT" && c.path === "/contacts/ct_1")!;
+    assertEquals((put.body?.customFields as Row[]).length, fields.length);
+    assert(!JSON.stringify(put.body).includes(F.ssn), "the SSN field was pushed to GoHighLevel");
+    assert(!JSON.stringify(net.calls).includes(SENSITIVE.ssn) && !JSON.stringify(net.calls).replace(/\D/g, "").includes(SENSITIVE.ssnDigits), "the SSN went to GoHighLevel");
     assertEquals(net.calls.filter((c) => c.method === "PUT" && c.path === "/contacts/ct_1").length, 1);
 
     const log = db.tables.activity_log[0];
@@ -526,18 +618,104 @@ Deno.test("finish: stamps completion, logs it, pushes the fields — and bank st
   } finally { net.restore(); }
 });
 
-Deno.test("document copy: real bank details are kept, last-four SSN is printed as last four, the row is not mutated", () => {
+Deno.test("document copy: real bank details are kept, missing ones stand in, the row is not mutated", () => {
   const withBank = fullApp("advance", {}, { withBank: true });
   assertEquals(rowForDocument(withBank).bank_account_number, SENSITIVE.account);
-  const last4 = fullApp("advance", { owner_ssn: "1234", bank_name: "XXXX" });
-  const doc = rowForDocument(last4);
-  assertEquals(doc.owner_ssn, "XXX-XX-1234");
+  const fields = fieldsForDocument(withBank, "advance");
+  assertEquals(fields.find((f) => f.id === F.bank_account)?.value, SENSITIVE.account);
+  assertEquals(fields.find((f) => f.id === F.bank_holder)?.value, "Avery Example", "a real account keeps its real holder");
+  const noBank = fullApp("advance", { bank_name: "XXXX" });
+  const doc = rowForDocument(noBank);
   assertEquals(doc.bank_routing_number, BANK_STAND_IN);
-  assertEquals(last4.owner_ssn, "1234");
-  assertEquals(last4.bank_routing_number ?? null, null);
+  assertEquals(doc.owner_ssn, SENSITIVE.ssn, "the document copy has no business rewriting the SSN");
+  assertEquals(noBank.bank_routing_number ?? null, null);
   // no home-address-from-business-address copy
   const noHome = fullApp("advance", { owner_home_address: null });
   assertEquals(rowForDocument(noHome).owner_home_address, null);
+});
+
+Deno.test("the SSN never goes to GoHighLevel from this path — not the number, not the last four, not an N/A — for any state on file", () => {
+  for (const lane of ["advance", "loan"] as const) {
+    for (const ssn of [SENSITIVE.ssn, SENSITIVE.ssnDigits, "1234", "", null]) {
+      const row = fullApp(lane === "loan" ? "term_loan" : "advance", { owner_ssn: ssn, additional_owners: [{ first: "Robin", last: "Sample", ssn: "900-66-4321" }] });
+      const fields = fieldsForDocument(row, lane);
+      assert(!fields.some((f) => f.id === F.ssn), `${lane}: the SSN field is in the set (${JSON.stringify(ssn)})`);
+      const json = JSON.stringify(fields);
+      assert(!json.includes("900-55") && !json.replace(/\D/g, "").includes(SENSITIVE.ssnDigits) && !json.includes("900-66") && !json.includes("XXX-XX"), `${lane}: an SSN is in the set`);
+      // the shared builder still does what it always did (the legacy send and its golden are untouched)
+      assert(buildFields(row, lane).some((f) => f.id === F.ssn), "the shared builder changed");
+    }
+  }
+});
+
+Deno.test("document lines: money reads $25,000 once, cents only when there are some; dates are MM/DD/YYYY; typed fields are left alone", () => {
+  assertEquals(documentMoney(25000), "$25,000");
+  assertEquals(documentMoney(25000, false), "25,000");
+  assertEquals(documentMoney(1234.5), "$1,234.50");
+  assertEquals(documentMoney(1234.005), "$1,234.01");
+  assertEquals(documentMoney(999999.999), "$1,000,000");
+  assertEquals(documentMoney(0), "$0");
+  assertEquals(documentMoney(-5000), "-$5,000");
+  assertEquals(documentDate("1980-04-09"), "04/09/1980");
+  assertEquals(documentDate("2019-03-01T00:00:00+00:00"), "03/01/2019");
+  for (const same of ["N/A", "", "March 2019", "04/09/1980", "19800409"]) assertEquals(documentDate(same), same);
+
+  const row = fullApp("term_loan", {
+    amount_requested: "25000.00", monthly_revenue: 41250.5, average_monthly_deposits: 38000, annual_gross_revenue: "495000",
+    net_income_annual: -12000, business_start_date: "2019-03-01", owner_dob: "1980-04-09",
+    additional_owners: [{ first: "Robin", last: "Sample", dob: "1975-11-30" }],
+  });
+  const fields = fieldsForDocument(row, "loan");
+  const v = (id: string) => fields.find((f) => f.id === id)?.value;
+  // the template prints its own "$" before these two tags — so the tag carries the number only, and the page reads $25,000
+  assertEquals(v(F.amount_requested_doc), "25,000");
+  assertEquals(v(F.avg_monthly_revenue_doc), "41,250.50");
+  // these lines are labelled "(USD)" with no symbol of their own
+  assertEquals(v(F.avg_monthly_deposits_doc), "$38,000");
+  assertEquals(v(F.annual_gross_revenue_doc), "$495,000");
+  assertEquals(v(F.net_income_annual_doc), "-$12,000", "a net loss must not print as income");
+  assertEquals(v(F.date_established_text), "03/01/2019");
+  assertEquals(v(F.owner_dob), "04/09/1980");
+  assertEquals(v(F.additional_owner_dob), "11/30/1975");
+  // typed twins are GoHighLevel's own formats and are not touched
+  assertEquals(v(F.business_established_date), "2019-03-01");
+  assertEquals(v(F.funding_amount_requested), 25000);
+  assertEquals(v(F.avg_monthly_revenue_num), 41250.5);
+  // nothing answered stays "N/A", never "$NaN" or "$0"
+  const bare = fieldsForDocument(fullApp("term_loan", { average_monthly_deposits: null, annual_gross_revenue: null, net_income_annual: null }), "loan");
+  for (const id of [F.avg_monthly_deposits_doc, F.annual_gross_revenue_doc, F.net_income_annual_doc]) assertEquals(bare.find((f) => f.id === id)?.value, "N/A");
+  // the shared builder's own output is unchanged
+  assertEquals(buildFields(row, "loan").find((f) => f.id === F.amount_requested_doc)?.value, "25000.00");
+});
+
+Deno.test("a saved second owner prints on the document — every line of the block, none of them N/A", async () => {
+  const owner2 = {
+    first: "Robin", last: "Sample", title: "Chief Financial Officer", ownership_pct: 40, dob: "1975-11-30", ssn: "900-66-4321",
+    email: "robin@example.com", cell: "(305) 555-0142", home_address: "22 Sample Street", home_city: "Miami", home_state: "FL", home_zip: "33101",
+  };
+  for (const [product, lane] of [["advance", "advance"], ["term_loan", "loan"]] as Array<[UProduct, "advance" | "loan"]>) {
+    const fields = fieldsForDocument(fullApp(product, { additional_owners: [owner2] }), lane);
+    const v = (id: string) => fields.find((f) => f.id === id)?.value;
+    assertEquals(v(F.additional_owner_name), "Robin Sample");
+    assertEquals(v(F.additional_owner_title), "Chief Financial Officer");
+    assertEquals(v(F.additional_owner_ownership_pct_doc), "40%");
+    assertEquals(v(F.additional_owner_dob), "11/30/1975");
+    assertEquals(v(F.additional_owner_cell_phone), "(305) 555-0142");
+    assertEquals(v(F.additional_owner_email), "robin@example.com");
+    assertEquals(v(F.additional_owner_home_address), "22 Sample Street, Miami, FL 33101");
+    // and with nobody saved, the block says N/A rather than printing raw {{tags}}
+    const none = fieldsForDocument(fullApp(product), lane);
+    assertEquals(none.find((f) => f.id === F.additional_owner_name)?.value, "N/A");
+  }
+  // what the merchant saves through the page lands where the document reads it
+  const db = stubDb(open());
+  await page(db, { token: TOKEN, action: "save", answers: { owner2_first_name: "Robin", owner2_last_name: "Sample", owner2_ownership_pct: "40", owner2_dob: "1975-11-30", owner2_phone: "(305) 555-0142" } });
+  const after = fieldsForDocument(db.tables.mca_applications[0], "advance");
+  assertEquals(after.find((f) => f.id === F.additional_owner_name)?.value, "Robin Sample");
+  assertEquals(after.find((f) => f.id === F.additional_owner_ownership_pct_doc)?.value, "40%");
+  assertEquals(after.find((f) => f.id === F.additional_owner_cell_phone)?.value, "(305) 555-0142");
+  // the fingerprint follows the printed lines, so a changed second owner is a new document, not a reuse
+  assert((await documentFieldsFor(db.tables.mca_applications[0], "advance")).hash !== (await documentFieldsFor(fullApp(), "advance")).hash);
 });
 
 Deno.test("finish: a second finish finds the link claimed and creates nothing", async () => {
@@ -555,14 +733,18 @@ Deno.test("finish: a second finish finds the link claimed and creates nothing", 
 });
 
 Deno.test("finish: a failed hand-off releases the link so the merchant can try again, and stamps nothing", async () => {
-  const cases: Array<[string, Engine, Parameters<typeof stubFetch>[0]]> = [
-    ["enrolment refused", { enrollWithRetry: (() => Promise.resolve({ ok: false, status: 400 })) as unknown as FinishEngine["enrollWithRetry"] }, GHL_OK],
-    ["bank link not confirmed", { requireBankLink: (() => Promise.resolve({ ok: false, error: "no link" })) as unknown as FinishEngine["requireBankLink"] }, GHL_OK],
-    ["field push refused", {}, [GHL_OK[0], [/^PUT \/contacts\/ct_1$/, () => ({ status: 422, body: { message: "bad field" } })]]],
-    ["wrong document created", { verifyDocumentSent: (() => Promise.resolve({ verification: "wrong_template", template: "04C MCA PARTIAL", signingUrl: null, documentId: "doc_wrong" })) as unknown as FinishEngine["verifyDocumentSent"] }, GHL_OK],
+  const REFUSED: Parameters<typeof stubFetch>[0] = [GHL_OK[0], GHL_OK[1], [/^POST \/proposals\/templates\/send$/, () => ({ status: 404, body: { message: "template not found" } })]];
+  const NOT_SUCCESS: Parameters<typeof stubFetch>[0] = [GHL_OK[0], GHL_OK[1], [/^POST \/proposals\/templates\/send$/, () => ({ status: 200, body: { success: false } })]];
+  const cases: Array<[string, typeof open, Engine, Parameters<typeof stubFetch>[0]]> = [
+    ["template send refused", open, {}, REFUSED],
+    ["template send answered success:false", open, {}, NOT_SUCCESS],
+    ["bank link not confirmed", open, { requireBankLink: (() => Promise.resolve({ ok: false, error: "no link" })) as unknown as FinishEngine["requireBankLink"] }, GHL_OK],
+    ["field push refused", open, {}, [GHL_OK[0], [/^PUT \/contacts\/ct_1$/, () => ({ status: 422, body: { message: "bad field" } })]]],
+    ["enrolment refused", legacy, { enrollWithRetry: (() => Promise.resolve({ ok: false, status: 400 })) as unknown as FinishEngine["enrollWithRetry"] }, GHL_OK],
+    ["wrong document created", legacy, { verifyDocumentSent: (() => Promise.resolve({ verification: "wrong_template", template: "04C MCA PARTIAL", signingUrl: null, documentId: "doc_wrong" })) as unknown as FinishEngine["verifyDocumentSent"] }, GHL_OK],
   ];
-  for (const [name, over, routes] of cases) {
-    const db = stubDb(open());
+  for (const [name, book, over, routes] of cases) {
+    const db = stubDb(book());
     const net = stubFetch(routes);
     try {
       const r = await page(db, { token: TOKEN, action: "finish", disclosureInitialed: true }, engine(over).e);
@@ -579,9 +761,10 @@ Deno.test("finish: a failed hand-off releases the link so the merchant can try a
 });
 
 Deno.test("finish: an unconfirmed document is reported as unconfirmed, not as sent-and-verified", async () => {
-  const db = stubDb(open());
-  const net = stubFetch(GHL_OK);
-  const en = engine({ verifyDocumentSent: (() => Promise.resolve({ verification: "unconfirmed", template: null, signingUrl: null, documentId: null })) as unknown as FinishEngine["verifyDocumentSent"] });
+  // legacy engine: the read-back did not find it
+  let db = stubDb(legacy());
+  let net = stubFetch(GHL_OK);
+  let en = engine({ verifyDocumentSent: (() => Promise.resolve({ verification: "unconfirmed", template: null, signingUrl: null, documentId: null })) as unknown as FinishEngine["verifyDocumentSent"] });
   try {
     const r = await page(db, { token: TOKEN, action: "finish", disclosureInitialed: true }, en.e);
     assertEquals(r.body.ok, true);
@@ -590,6 +773,33 @@ Deno.test("finish: an unconfirmed document is reported as unconfirmed, not as se
     assertEquals(r.body.emailed, true);
     assertEquals(en.did("recordMint").length, 0);
     assertMatch(String(db.tables.activity_log[0].content), /NOT YET CONFIRMED/);
+  } finally { net.restore(); }
+
+  // direct send: accepted, but the answer names no document — no link to show, and we do not claim one
+  db = stubDb(open());
+  net = stubFetch([GHL_OK[0], GHL_OK[1], [/^POST \/proposals\/templates\/send$/, () => ({ status: 201, body: { success: true, links: [] } })]]);
+  en = engine();
+  try {
+    const r = await page(db, { token: TOKEN, action: "finish", disclosureInitialed: true }, en.e);
+    assertEquals(r.body.ok, true);
+    assertEquals(r.body.signingUrl, null);
+    assertEquals(r.body.verification, "unconfirmed");
+    assertEquals(en.did("recordMint").length, 0);
+    assertEquals(db.tables.application_links[0].document_id, null);
+    assertEquals(db.tables.application_links[0].completed_at, NOW.toISOString(), "the claim is kept: releasing it would mint a second document");
+    assertMatch(String(db.tables.activity_log[0].content), /NOT YET CONFIRMED/);
+  } finally { net.restore(); }
+});
+
+Deno.test("finish: of two links in the answer, the merchant's own (the recipient contact's) is the one handed to the page", async () => {
+  const db = stubDb(open());
+  const net = stubFetch([GHL_OK[0], GHL_OK[1], [/^POST \/proposals\/templates\/send$/, () => ({ status: 201, body: { success: true, links: [
+    { referenceId: "ref_staff", documentId: "doc_new", entityName: "users", recipientCategory: "sender" },
+    { referenceId: "ref_merchant", documentId: "doc_new", entityName: "contacts", recipientCategory: "recipient" },
+  ] } })]]);
+  try {
+    const r = await page(db, { token: TOKEN, action: "finish", disclosureInitialed: true }, engine().e);
+    assertEquals(r.body.signingUrl, "https://link.vibereach.io/documents/v1/ref_merchant?locale=en-US");
   } finally { net.restore(); }
 });
 
@@ -605,14 +815,6 @@ Deno.test("finish: a Do Not Contact merchant gets no document", async () => {
     assertEquals(db.writes.length, 0);
     assert(!/do not contact/i.test(JSON.stringify(r.body)), "told the link holder about the flag");
   } finally { net.restore(); }
-});
-
-Deno.test("configuredTemplate: only a real template id for the right paper counts", () => {
-  assertEquals(configuredTemplate(TEMPLATES, "loan")?.templateId, "tpl_loan");
-  assertEquals(configuredTemplate(JSON.stringify(TEMPLATES), "advance")?.templateId, "tpl_advance");
-  for (const v of [null, undefined, "", "{not json", {}, { loan: {} }, { loan: { templateId: "  " } }, { advance: { templateId: "tpl_advance" } }, []]) {
-    assertEquals(configuredTemplate(v, "loan"), null);
-  }
 });
 
 // ── start ────────────────────────────────────────────────────────────────────

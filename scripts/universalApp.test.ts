@@ -7,11 +7,16 @@
 // The five-step re-cut (qualify / send / sign / submit / fund), the SSN rule, the
 // merchant gap count and the signed-document wording scan were likewise written
 // first and seen red against throwing stubs and the old three-stage tags.
+// The SSN rule change of 2026-12-29 (the owner types it on the document: not
+// required, no flag, never a question, never printed) and the four storage
+// pointers were written here first and seen red against the old library — seven
+// tests — before definition.ts / flags.ts / document.ts were touched.
 import {
   alternativesFor,
   buildSignableDocument,
   docsFor,
   documentText,
+  ENTERED_AT_SIGNING,
   evaluateFlags,
   fieldsFor,
   fundersFor,
@@ -177,11 +182,11 @@ Deno.test("send needs the five delivery answers, and is not ready until qualify 
   ok(s.blockers.some((b) => /qualif/i.test(b)), `the blocker says why: ${s.blockers.join(" | ")}`);
 });
 
-Deno.test("the signed application carries the tax ID, the owner details, the SSN and the broker disclosure", () => {
+Deno.test("the signed application carries the tax ID, the owner details and the broker disclosure — not the SSN, which the owner types when signing", () => {
   const want = [
     "broker_disclosure_ack", "business_address", "business_city", "business_email", "business_phone", "business_start_date",
     "business_state", "business_type", "business_zip", "ein", "industry", "owner_dob", "owner_home_address", "owner_home_city",
-    "owner_home_state", "owner_home_zip", "owner_ownership_pct", "owner_ssn", "owner_title", "use_of_funds",
+    "owner_home_state", "owner_home_zip", "owner_ownership_pct", "owner_title", "use_of_funds",
   ].join(",");
   for (const p of PRODUCTS) {
     eq(fieldsFor(p).filter((f) => f.requiredAt === "sign").map((f) => f.key).sort().join(","), want, `${p}: the sign set`);
@@ -208,7 +213,7 @@ Deno.test("sign is ready when every line is filled and the merchant has signed; 
   eq(notSent.ready, false, "sign is not ready when the application could not have been sent");
 });
 
-Deno.test("SSN: nine digits is complete, exactly four is accepted with a caution, anything else is missing", () => {
+Deno.test("SSN: what is on file is still read the same way, but no step waits for it — the owner types it on the document", () => {
   for (const v of ["000-00-1234", "000001234", "000 00 1234", "000.00.1234"]) eq(ssnStatus(v), "full", `full: ${v}`);
   for (const v of ["1234", " 1234 ", "XXX-XX-1234", "***-**-1234", "•••-••-1234"]) eq(ssnStatus(v), "last4", `last four: ${v}`);
   for (const v of ["", "   ", null, undefined, "123", "12345", "00012345", "0000012345", "XXXX", "XXX-XX-XXXX", "000-00-0000", "0000", "on file", "ask later 1234", 1234]) {
@@ -219,24 +224,26 @@ Deno.test("SSN: nine digits is complete, exactly four is accepted with a caution
   eq(isAnswered("owner_ssn", "000-00-0000"), false, "an all-zero stand-in does not");
 
   const signed = { signed_application: true };
-  eq(at({ ...SUBMIT_ANSWERS, owner_ssn: "" }, signed, "sign").missingFields.map((f) => f.key).join(","), "owner_ssn", "blank SSN is missing at sign");
-  eq(at({ ...SUBMIT_ANSWERS, owner_ssn: "12345" }, signed, "sign").ready, false, "five digits keeps sign closed");
-  eq(at({ ...SUBMIT_ANSWERS, owner_ssn: "1234" }, signed, "sign").ready, true, "last four is accepted for signing");
-  eq(at(SUBMIT_ANSWERS, signed, "sign").ready, true, "the full number");
+  for (const [ssn, what] of [["", "blank"], [undefined, "never asked"], ["12345", "unusable"], ["1234", "last four"], [FAKE_SSN, "the full number"]] as Array<[string | undefined, string]>) {
+    const s = at({ ...SUBMIT_ANSWERS, owner_ssn: ssn }, signed, "sign");
+    eq(s.ready, true, `${what}: sign is ready`);
+    eq(s.missingFields.length, 0, `${what}: nothing is missing`);
+    for (const stage of ["qualify", "send", "submit", "fund"] as Stage[]) {
+      ok(!at({ ...SUBMIT_ANSWERS, owner_ssn: ssn }, signed, stage).missingFields.some((f) => f.key.endsWith("_ssn")), `${what}: ${stage} never lists an SSN`);
+    }
+  }
 });
 
-Deno.test("last four only raises an amber flag that is OURS, not a funder's; the full number raises nothing", () => {
+Deno.test("no SSN state raises a flag — there is no 'full SSN still needed' caution any more", () => {
   for (const p of PRODUCTS) {
-    const flags = evaluateFlags({ owner_ssn: "1234" }, p).filter((f) => f.fieldKey === "owner_ssn");
-    eq(flags.length, 1, `${p}: one flag, not one per funder`);
-    eq(flags[0].level, "amber", `${p}: amber`);
-    eq(flags[0].funder, null, `${p}: our rule, attributed to no funder`);
-    ok(/full SSN/i.test(flags[0].message) && /last four/i.test(flags[0].message), `${p}: says what is needed: ${flags[0].message}`);
-    ok(!/1 West|Bitty/.test(flags[0].basis), `${p}: basis names no funder`);
+    for (const v of ["", "1234", "12345", FAKE_SSN]) {
+      for (const key of ["owner_ssn", "owner2_ssn"]) {
+        const flags = evaluateFlags({ [key]: v }, p).filter((f) => f.fieldKey === key || /ssn|social security/i.test(f.message));
+        eq(flags.length, 0, `${p}: ${key}=${JSON.stringify(v)} raises nothing`);
+      }
+    }
+    ok(!evaluateFlags({ ...SUBMIT_ANSWERS, owner_ssn: "1234" }, p).some((f) => f.funder === null), `${p}: no rule of our own is left`);
   }
-  eq(evaluateFlags({ owner_ssn: FAKE_SSN }, "advance").filter((f) => f.fieldKey === "owner_ssn").length, 0, "full number: no flag");
-  eq(evaluateFlags({ owner_ssn: "12345" }, "advance").filter((f) => f.fieldKey === "owner_ssn").length, 0, "garbage is missing, not flagged");
-  eq(evaluateFlags({ owner2_ssn: "1234" }, "advance").filter((f) => f.fieldKey === "owner2_ssn" && f.level === "amber").length, 1, "second owner, same rule");
 });
 
 Deno.test("an SSN is only ever shown masked", () => {
@@ -250,12 +257,13 @@ Deno.test("an SSN is only ever shown masked", () => {
 
 Deno.test("one link: the merchant is asked only what is missing from the signed application", () => {
   const blank = merchantGapsFor(SEND_ANSWERS, "advance").map((f) => f.key);
-  eq(blank.length, 19, "everything on the signed application except the initial");
+  eq(blank.length, 18, "everything on the signed application except the initial and the SSN");
+  ok(!blank.includes("owner_ssn"), "the SSN is typed by the owner on the document, never asked as a question");
   ok(!blank.includes("broker_disclosure_ack"), "the disclosure is initialled on the document, not asked as a question");
   for (const k of ["amount_requested", "monthly_revenue", "owner_email", "bank_routing_number", "bank_account_number", "bitty_industry", "credit_score_self_reported"]) {
     ok(!blank.includes(k), `${k} is never a merchant gap`);
   }
-  eq(merchantGapLine(SEND_ANSWERS, "advance"), "The merchant will be asked 19 questions, then sign", "the count");
+  eq(merchantGapLine(SEND_ANSWERS, "advance"), "The merchant will be asked 18 questions, then sign", "the count");
 
   eq(merchantGapsFor(SUBMIT_ANSWERS, "advance").length, 0, "fully filled");
   eq(merchantGapLine(SUBMIT_ANSWERS, "advance"), "Nothing left to ask — the merchant reviews and signs", "nothing to ask");
@@ -264,9 +272,9 @@ Deno.test("one link: the merchant is asked only what is missing from the signed 
   eq(merchantGapsFor(one, "advance").map((f) => f.key).join(","), "ein", "one gap");
   eq(merchantGapLine(one, "advance"), "The merchant will be asked 1 question, then sign", "singular");
 
-  eq(merchantGapsFor({ ...SUBMIT_ANSWERS, owner_ssn: "1234" }, "advance").length, 0, "last four on file is not a gap");
+  for (const v of ["", undefined, "1234", "12345"]) eq(merchantGapsFor({ ...SUBMIT_ANSWERS, owner_ssn: v }, "advance").length, 0, `SSN ${JSON.stringify(v)} is never a gap`);
   eq(merchantGapsFor({ ...SUBMIT_ANSWERS, owner_dob: "1980-10-01" }, "advance").map((f) => f.key).join(","), "owner_dob", "a placeholder birth date is still asked");
-  for (const p of PRODUCTS) eq(merchantGapsFor(SEND_ANSWERS, p).length, 19, `${p}: same link, same questions`);
+  for (const p of PRODUCTS) eq(merchantGapsFor(SEND_ANSWERS, p).length, 18, `${p}: same link, same questions`);
 });
 
 Deno.test("bank details never block qualify, send, sign or submit", () => {
@@ -540,7 +548,8 @@ Deno.test("field definition: product sections only on their product; a second ow
     ok(keys.includes("owner2_first_name"), `${p}: second owner capturable`);
     eq(keys.includes("equipment_description"), p === "equipment", `${p}: equipment section`);
     eq(keys.includes("owner_us_citizen"), p === "sba", `${p}: SBA section`);
-    eq(fieldsFor(p).find((f) => f.key === "owner_ssn")?.requiredAt, "sign", `${p}: SSN is on the signed application`);
+    eq(fieldsFor(p).find((f) => f.key === "owner_ssn")?.requiredAt, null, `${p}: the SSN is kept as a field but no step requires it`);
+    ok(!fieldsFor(p).some((f) => f.key.endsWith("_ssn") && (f.requiredAt !== null || f.merchantFacing)), `${p}: no SSN is required or asked of the merchant`);
     eq(fieldsFor(p).find((f) => f.key === "ein")?.requiredAt, "sign", `${p}: tax ID is on the signed application`);
     eq(fieldsFor(p).find((f) => f.key === "broker_disclosure_ack")?.requiredAt, "sign", `${p}: disclosure is acknowledged at signing`);
     eq(fieldsFor(p).find((f) => f.key === "owner2_ssn")?.requiredAt, null, `${p}: a second owner stays optional`);
@@ -561,6 +570,13 @@ Deno.test("the existing 28 required fields all exist here under the same keys", 
     eq(mine.get(k)!.storage, `mca_applications.${k}`, `${k} maps to its column`);
     ok(mine.get(k)!.requiredAt !== null, `${k} stays required at some stage`);
   }
+});
+
+Deno.test("the four answers with columns of their own (migration 20261229a) point at them", () => {
+  for (const k of ["funding_timeline", "time_in_business_months", "bitty_industry", "business_checking_account"]) {
+    eq(fieldsFor("advance").find((f) => f.key === k)?.storage, `mca_applications.${k}`, `${k} is stored in its own column`);
+  }
+  eq(fieldsFor("advance").find((f) => f.key === "broker_disclosure_ack")?.storage, null, "the disclosure initial lives on the signed document, not in a column");
 });
 
 // ── the document the merchant signs ──────────────────────────────────────────
@@ -621,14 +637,24 @@ Deno.test("the document visibly carries the tax ID, the owner details and the di
   ok(!/\b(New York|California|Virginia|Utah|Florida law|Connecticut|Georgia|Kansas|Texas|Missouri)\b/.test(disclosure.paragraphs.join(" ")), "no state named in the disclosure");
 });
 
-Deno.test("the document never prints a full SSN — only the last four, masked", () => {
+Deno.test("the document never prints an SSN at all — the line says the owner enters it when signing", () => {
+  eq(ENTERED_AT_SIGNING, "entered by the owner when signing", "the label");
   for (const p of PRODUCTS) {
     const two = { ...SUBMIT_ANSWERS, owner2_first_name: "Lee", owner2_last_name: "Okafor", owner2_ssn: "000-00-5678" };
-    const text = documentText(buildSignableDocument(two, p));
-    ok(text.includes("•••-••-1234"), `${p}: owner SSN masked`);
-    ok(text.includes("•••-••-5678"), `${p}: second owner SSN masked`);
-    ok(!/000-?00-?1234|000-?00-?5678|\d{3}-\d{2}-\d{4}|\d{9}/.test(text), `${p}: no full SSN anywhere`);
-    ok(!JSON.stringify(buildSignableDocument(two, p)).includes("000-00-"), `${p}: nor in the document data`);
+    for (const answers of [two, { ...two, owner_ssn: "1234" }, { ...two, owner_ssn: "" }]) {
+      const doc = buildSignableDocument(answers, p);
+      const text = documentText(doc);
+      ok(!/•••-••|[•*X]{2}-?\d{4}|000-?00-?\d{4}|\d{3}-\d{2}-\d{4}|\d{9}/.test(text), `${p}: no SSN anywhere, masked or not`);
+      ok(!/000-00-|•••/.test(JSON.stringify(doc)), `${p}: nor in the document data`);
+      const lines = doc.sections.flatMap((s) => s.lines);
+      for (const key of ["owner_ssn", "owner2_ssn"]) {
+        const l = lines.find((x) => x.key === key)!;
+        eq(l.value, null, `${p}: ${key} carries no value`);
+        eq(l.pending, ENTERED_AT_SIGNING, `${p}: ${key} says who enters it`);
+      }
+      ok(text.includes(`(${ENTERED_AT_SIGNING})`), `${p}: the text says so`);
+    }
+    ok(!buildSignableDocument(SUBMIT_ANSWERS, p).sections.flatMap((s) => s.lines).some((l) => l.key === "owner2_ssn"), `${p}: no second-owner line without a second owner`);
   }
 });
 
@@ -637,7 +663,7 @@ Deno.test("an unanswered line is shown empty and labelled 'to be completed by me
   const doc = buildSignableDocument(SEND_ANSWERS, "advance");
   const lines = doc.sections.flatMap((s) => s.lines);
   const line = (key: string) => lines.find((l) => l.key === key)!;
-  for (const k of ["ein", "owner_ssn", "owner_dob", "business_address", "use_of_funds"]) {
+  for (const k of ["ein", "owner_dob", "business_address", "use_of_funds"]) {
     eq(line(k).value, null, `${k} is empty`);
     eq(line(k).pending, TO_BE_COMPLETED, `${k} is the merchant's to complete`);
   }

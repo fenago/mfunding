@@ -1,6 +1,6 @@
 // application-link — staff side of the one application link.
 //
-// POST { action: "send" | "status" | "revoke", dealId }
+// POST { action: "send" | "status" | "revoke", dealId } · { action: "saveOwner2", dealId, answers }
 //   send    email the merchant their application link (creates or reuses the deal's
 //           open link), move the deal to Application Sent, stamp who sent it.
 //   status  the link's state, the step gates, and whether GoHighLevel says the

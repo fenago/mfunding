@@ -14,13 +14,15 @@
 // and its loan wording. Both are DRAFTS awaiting attorney review and are labelled
 // so on screen. No state-specific legal text is written here: the draft only says
 // state disclosures, where they apply, are provided separately.
-import { fieldsFor, isAnswered, maskSsn, num, PRODUCT_LABELS, text } from "./definition";
+import { fieldsFor, isAnswered, num, PRODUCT_LABELS, text } from "./definition";
 import { signableDocumentFor } from "./stages";
 import type { Answers, DocLine, DocSection, SignableDocument, UProduct } from "./types";
 
 export const TO_BE_COMPLETED = "to be completed by merchant";
 export const PREVIEW_BANNER = "PREVIEW — not a real document";
 const NOT_FILLED = "not filled in yet";
+/** The SSN line. The owner types the number into the document at signing; we never print one. */
+export const ENTERED_AT_SIGNING = "entered by the owner when signing";
 const DRAFT = "Draft wording — awaiting attorney review.";
 
 // The legal entity name is a setting, not code; the real document fills it in.
@@ -45,7 +47,8 @@ function lineMaker(answers: Answers, product: UProduct) {
     const def = defs.get(key);
     const pending = def?.requiredAt === "sign" ? TO_BE_COMPLETED : NOT_FILLED;
     const out = (value: string | null): DocLine => ({ key, label: label ?? def?.label ?? key, value, pending });
-    if (key.endsWith("_ssn")) return out(maskSsn(answers[key])); // never the full number
+    // Never a number, not even masked: whatever is on file, the owner enters it at signing.
+    if (key.endsWith("_ssn")) return { key, label: label ?? def?.label ?? key, value: null, pending: ENTERED_AT_SIGNING };
     if (!isAnswered(key, answers[key])) return out(null);
     const raw = text(answers, key)!;
     switch (def?.input) {
@@ -176,7 +179,7 @@ export function buildSignableDocument(answers: Answers, product: UProduct): Sign
         ? [
             { key: "owner2_name", label: "Second owner name", value: owner2Name, pending: NOT_FILLED },
             ...optional("owner2_title", "owner2_ownership_pct", "owner2_dob"),
-            ...(maskSsn(answers.owner2_ssn) ? [line("owner2_ssn", "Second owner Social Security number")] : []),
+            line("owner2_ssn", "Second owner Social Security number"),
             ...optional("owner2_phone", "owner2_email", "owner2_home_address", "owner2_home_city", "owner2_home_state", "owner2_home_zip"),
           ]
         : []),

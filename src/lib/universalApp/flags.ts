@@ -1,14 +1,15 @@
 // Universal application (PREVIEW) — red flags over the typed answers.
 //
 // Pure. Funder rules come only from the sheet minimums and "not a fit for" lists in
-// sheets.ts; the one rule of our own (last-four SSN) carries funder: null. Three laws:
+// sheets.ts. There is no rule of our own at present (the last-four SSN caution was
+// retired 2026-12-29: the owner types the SSN on the document). Three laws:
 //   · UNKNOWN IS NOT A PASS AND NOT A FAIL — an unanswered field never raises red
 //     or amber; at most an "ask" item.
 //   · A figure the funder itself prints two ways is a question for the funder
 //     (amber) when the answer falls between the two — never a decline.
 //   · A red flag names where the answer does pass, when anywhere does.
 import { BITTY_PREFERRED, BITTY_PROHIBITED, BITTY_STANDARD, BITTY_INDUSTRY_NOTICE } from "../../components/admin/funder/bittyIndustries";
-import { ALL_PRODUCTS, FUNDING_TIMELINE, monthsInBusiness, num, PRODUCT_LABELS, SSN_KEYS, ssnStatus, text, USE_OF_FUNDS, yesNo } from "./definition";
+import { ALL_PRODUCTS, FUNDING_TIMELINE, monthsInBusiness, num, PRODUCT_LABELS, text, USE_OF_FUNDS, yesNo } from "./definition";
 import { FUNDER_LABELS, fundersFor, oneWestSheet, rulesFor, type Floor, type Rules } from "./sheets";
 import type { Alternative, Answers, Flag, FunderId, UProduct } from "./types";
 
@@ -242,27 +243,9 @@ function bittyChecks(answers: Answers, push: Push) {
   }
 }
 
-/**
- * OUR OWN rules — attributed to no funder (funder: null), raised once however many
- * funders offer the product.
- */
-function ourFlags(answers: Answers, product: UProduct): Flag[] {
-  const out: Flag[] = [];
-  for (const key of SSN_KEYS) {
-    if (ssnStatus(answers[key]) !== "last4") continue;
-    const who = key === "owner_ssn" ? "the owner's" : "the second owner's";
-    out.push({
-      id: `ours:${product}:${key}-last-four`, level: "amber", fieldKey: key, funder: null, product,
-      message: `Full SSN still needed — only the last four digits of ${who} SSN are on file. The application can be signed as it is.`,
-      basis: "Owner, 2026-12-29: “I would like the whole thing, but let's at least get the last four digits.”",
-    });
-  }
-  return out;
-}
-
 /** Flags across every funder that offers the product, then our own. */
 export function evaluateFlags(answers: Answers, product: UProduct, now: Date = new Date()): Flag[] {
-  return [...fundersFor(product).flatMap((funder) => flagsForFunder(answers, product, funder, now)), ...ourFlags(answers, product)];
+  return [...fundersFor(product).flatMap((funder) => flagsForFunder(answers, product, funder, now))];
 }
 
 /** A pair "passes" when nothing is red AND at least one minimum was actually answered and cleared. */

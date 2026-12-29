@@ -11,4 +11,4 @@ export { fieldsFor, isAnswered, isPlaceholder, PRODUCT_LABELS, STORED_PRODUCT_VA
 export { sheetFor, fundersFor, FUNDER_LABELS, STATEMENT_MONTHS_REQUIRED } from "./sheets";
 export { evaluateFlags, alternativesFor } from "./flags";
 export { docsFor, signableDocumentFor, stageStatus } from "./stages";
-export { buildSignableDocument, documentText, TO_BE_COMPLETED, PREVIEW_BANNER } from "./document";
+export { buildSignableDocument, documentText, TO_BE_COMPLETED, ENTERED_AT_SIGNING, PREVIEW_BANNER } from "./document";

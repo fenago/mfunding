@@ -15,6 +15,10 @@
 //   SSN, EIN, dates of birth, the licence number and bank digits are returned only
 //   as { status, masked } (universalAppPublic.ts). Nothing here returns a row.
 //
+// THE SSN (owner ruling 2026-12-29)
+//   The owner types it into the document when signing. This page never asks for
+//   it, never accepts it, and `finish` never pushes one to GoHighLevel.
+//
 // See applicationLink.ts for the token, the HTTP status convention, and why this
 // is in _shared.
 
@@ -27,13 +31,14 @@ import { recordMerchantContacts } from "./merchantIdentity.ts";
 import { dndRefusal } from "./merchantDnd.ts";
 import { requireBankLinkOnContact } from "./bankLink.ts";
 import {
-  buildFields, dropNaOverRealValues, enrollWithRetry, laneForProduct, LANE_TEMPLATE, ALL_DOC_WORKFLOW_IDS,
+  buildFields, dropNaOverRealValues, enrollWithRetry, F, laneForProduct, LANE_TEMPLATE, ALL_DOC_WORKFLOW_IDS,
   PARTIAL_TAG, PREFILL_TAG, REQUIRED_FOR_PREFILL, verifyDocumentSent, type DocLane,
 } from "./application-fields.ts";
 import { DOC_SEND_USER_ID, fieldsHash, findLiveCopy, recordMint, recordResend, resendExistingDocument } from "./applicationDocs.ts";
 import { publicApplicationView } from "./universalAppPublic.ts";
+import { normaliseAnswer } from "./applicationAnswers.ts";
 import {
-  ALL_PRODUCTS, DISCLOSURE_ACK_KEY, fieldsFor, isAnswered, PRODUCT_LABELS, ssnStatus, STORED_PRODUCT_VALUE,
+  ALL_PRODUCTS, DISCLOSURE_ACK_KEY, fieldsFor, isAnswered, PRODUCT_LABELS, SSN_KEYS, STORED_PRODUCT_VALUE,
 } from "./universalApp/definition.ts";
 import type { FieldDef, UProduct } from "./universalApp/types.ts";
 import {
@@ -125,86 +130,21 @@ function tokenRate(db: Db, action: "load" | "save" | "finish", linkId: string, i
 //   · the optional second owner and the DBA, which only the merchant knows.
 // NOT changeable here: the product, the amount, the revenue, months in business,
 // the owner's email and phone (the email is where the document to sign goes — a
-// link holder must not be able to redirect it), bank details (collected at funding).
+// link holder must not be able to redirect it), bank details (collected at funding),
+// and either owner's SSN (typed on the document at signing, never here).
 const CORRECTABLE = new Set(["business_legal_name", "owner_first_name", "owner_last_name", "business_dba"]);
 
 export function writableFields(product: UProduct): Map<string, FieldDef> {
   const out = new Map<string, FieldDef>();
   for (const f of fieldsFor(product)) {
-    if (!f.storage) continue;
+    if (!f.storage || SSN_KEYS.includes(f.key)) continue;
     const signLine = f.requiredAt === "sign" && f.key !== DISCLOSURE_ACK_KEY;
     if (signLine || CORRECTABLE.has(f.key) || f.key.startsWith("owner2_")) out.set(f.key, f);
   }
   return out;
 }
 
-const MASK_CHARS = /[•*]/;
-const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
-
-type Normalised = { ok: true; value: string | number | boolean } | { ok: false; skip: "blank" | "masked" | "kept" } | { ok: false; why: string };
-
-/** One posted answer → the value to store, or why it is not stored. `current` is what is on file now. */
-export function normaliseAnswer(field: FieldDef, raw: unknown, current: unknown, now: Date): Normalised {
-  if (raw === null || raw === undefined) return { ok: false, skip: "blank" };
-  if (typeof raw === "string" && raw.trim() === "") return { ok: false, skip: "blank" };
-  if (typeof raw === "object") return { ok: false, why: "not a value" };
-  // A masked value is what WE showed the merchant ("•••-••-1234"). Posted back, it
-  // is not an answer and must never overwrite the real one on file.
-  if (typeof raw === "string" && MASK_CHARS.test(raw)) return { ok: false, skip: "masked" };
-  const text = String(raw).trim();
-  if (text.length > 200) return { ok: false, why: "too long" };
-
-  if (field.key === "owner_ssn" || field.key === "owner2_ssn") {
-    if (/x/i.test(text)) return { ok: false, skip: "masked" };
-    const d = text.replace(/[\s\-.]/g, "");
-    if (!/^\d+$/.test(d) || (d.length !== 9 && d.length !== 4) || /^0+$/.test(d)) return { ok: false, why: "enter all nine digits, or the last four" };
-    // The last four never replace a full number already on file.
-    if (d.length === 4 && ssnStatus(current) === "full") return { ok: false, skip: "kept" };
-    return { ok: true, value: text }; // stored as given
-  }
-  if (field.key === "ein") {
-    if (/x/i.test(text)) return { ok: false, skip: "masked" };
-    const d = text.replace(/[\s\-.]/g, "");
-    if (!/^\d{9}$/.test(d) || /^0+$/.test(d)) return { ok: false, why: "a tax ID has nine digits" };
-    return { ok: true, value: text };
-  }
-  switch (field.input) {
-    case "date": {
-      const m = text.match(ISO_DATE);
-      const t = m ? Date.parse(`${text}T00:00:00Z`) : NaN;
-      if (!m || !Number.isFinite(t) || new Date(t).toISOString().slice(0, 10) !== text) return { ok: false, why: "use the form YYYY-MM-DD" };
-      if (t > now.getTime() || Number(m[1]) < 1900) return { ok: false, why: "that date is not possible" };
-      return { ok: true, value: text };
-    }
-    case "select":
-      return field.options?.includes(text) ? { ok: true, value: text } : { ok: false, why: "not one of the choices" };
-    case "state":
-      return /^[A-Za-z]{2}$/.test(text) ? { ok: true, value: text.toUpperCase() } : { ok: false, why: "use the two-letter state" };
-    case "phone": {
-      const d = digits(text).replace(/^1(?=\d{10}$)/, "");
-      return d.length === 10 ? { ok: true, value: text } : { ok: false, why: "a phone number has ten digits" };
-    }
-    case "email":
-      return isEmail(text) ? { ok: true, value: text } : { ok: false, why: "not an email address" };
-    case "percent": {
-      const n = Number(text.replace(/[%\s]/g, ""));
-      return Number.isFinite(n) && n > 0 && n <= 100 ? { ok: true, value: n } : { ok: false, why: "a percentage between 1 and 100" };
-    }
-    case "number":
-    case "money": {
-      const n = Number(text.replace(/[$,\s]/g, ""));
-      return Number.isFinite(n) && n >= 0 && n < 1e12 ? { ok: true, value: n } : { ok: false, why: "not a number" };
-    }
-    case "yesno": {
-      if (typeof raw === "boolean") return { ok: true, value: raw };
-      const s = text.toLowerCase();
-      return s === "yes" || s === "true" ? { ok: true, value: true } : s === "no" || s === "false" ? { ok: true, value: false } : { ok: false, why: "yes or no" };
-    }
-    default:
-      if (/_zip$/.test(field.key) && !/^\d{5}(-\d{4})?$/.test(text)) return { ok: false, why: "a ZIP code has five digits" };
-      return { ok: true, value: text };
-  }
-}
+export { normaliseAnswer };
 
 /** Read / write a value by a field's `storage` path (`mca_applications.col` or `mca_applications.additional_owners[0].k`). */
 function storagePath(storage: string): { column: string; index: number | null; key: string | null } | null {
@@ -260,40 +200,141 @@ export function buildSavePatch(row: Row, product: UProduct, posted: unknown, now
 
 // ── The document copy of the row ─────────────────────────────────────────────
 /**
- * The row as the DOCUMENT gets it. Two stand-ins, applied to this copy only — our
+ * The row as the DOCUMENT gets it. One stand-in, applied to this copy only — our
  * own record is not touched (no XXXX written, no home address copied from the
- * business):
- *   · bank name / routing / account not on file → "Provided before funding", so the
- *     current templates print a true line instead of a raw {{tag}};
- *   · an SSN held as the last four → "XXX-XX-1234", so four bare digits are not
- *     printed as if they were the number.
+ * business): bank name / routing / account not on file → "Provided before
+ * funding", so the templates print a true line instead of a raw {{tag}}.
  */
 export function rowForDocument(row: Row): Row {
   const r: Row = { ...row };
   for (const k of ["bank_name", "bank_routing_number", "bank_account_number"]) {
     if (!isAnswered(k, r[k])) r[k] = BANK_STAND_IN;
   }
-  if (ssnStatus(r.owner_ssn) === "last4") r.owner_ssn = `XXX-XX-${digits(r.owner_ssn).slice(-4)}`;
   return r;
 }
 
+// How the printed lines are written. The shared builder (buildFields) is NOT
+// changed — the legacy send and its golden depend on its exact output — so the
+// universal application re-writes these values after it, on its own copy.
+//
+// MONEY. `templateHasDollar` is read off the template text (MCA V2/V3 and Loan
+// V1/V2 share pages 1–2 word for word): "Amount Requested: ${{…}}" and "Average
+// Monthly Revenue: ${{…}}" print their own "$", so those two get "25,000" and the
+// page reads $25,000. Pushing "$25,000" there printed "$$25,000" once already (see
+// `money` in application-fields.ts). The "(USD)" lines have no symbol of their
+// own and get "$25,000".
+const MONEY_LINES: Array<{ id: string; column: string; templateHasDollar: boolean }> = [
+  { id: F.amount_requested_doc, column: "amount_requested", templateHasDollar: true },
+  { id: F.avg_monthly_revenue_doc, column: "monthly_revenue", templateHasDollar: true },
+  { id: F.avg_monthly_deposits_doc, column: "average_monthly_deposits", templateHasDollar: false },
+  { id: F.annual_gross_revenue_doc, column: "annual_gross_revenue", templateHasDollar: false },
+  { id: F.net_income_annual_doc, column: "net_income_annual", templateHasDollar: false },
+];
+// TEXT fields that print a date. The typed DATE twin (business_established_date) is left as GoHighLevel wants it.
+const DATE_LINES: string[] = [F.date_established_text, F.owner_dob, F.additional_owner_dob];
+
+const amountOf = (v: unknown): number | null => {
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  const t = str(v).replace(/[$,\s]/g, "");
+  return /^-?\d+(\.\d+)?$/.test(t) ? Number(t) : null;
+};
+/** 25000 → "$25,000" · 1234.5 → "$1,234.50" · -5000 → "-$5,000". Cents only when there are some. */
+export function documentMoney(n: number, withDollar = true): string {
+  const abs = Math.abs(n);
+  const cents = Math.round(abs * 100) % 100 !== 0;
+  const body = cents
+    ? abs.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    : Math.round(abs).toLocaleString("en-US");
+  return `${n < 0 ? "-" : ""}${withDollar ? "$" : ""}${body}`;
+}
+/** "1980-04-09" (or a timestamp starting that way) → "04/09/1980". Anything else is left as it is. */
+export function documentDate(v: unknown): string {
+  const m = str(v).match(/^(\d{4})-(\d{2})-(\d{2})(?:$|[T ])/);
+  return m ? `${m[2]}/${m[3]}/${m[1]}` : str(v);
+}
+
+type DocField = { id: string; value: string | number };
+
+/**
+ * The GoHighLevel field set the universal application pushes before a document
+ * is made: the shared builder's output with —
+ *   · NO Social Security number (not the value, not an "N/A"): the owner types it
+ *     into the document, and no template merges it;
+ *   · money written as $25,000 and dates as MM/DD/YYYY on the lines that print;
+ *   · the account holder line standing in with the other bank lines when the bank
+ *     details are not on file.
+ */
+export function fieldsForDocument(row: Row, lane: DocLane): DocField[] {
+  const out: DocField[] = buildFields(rowForDocument(row), lane).filter((f) => f.id !== F.ssn).map((f) => ({ ...f }));
+  const line = (id: string) => out.find((f) => f.id === id);
+  for (const m of MONEY_LINES) {
+    const hit = line(m.id);
+    const n = amountOf(row[m.column]);
+    if (hit && n !== null) hit.value = documentMoney(n, !m.templateHasDollar);
+  }
+  for (const id of DATE_LINES) {
+    const hit = line(id);
+    if (hit && typeof hit.value === "string") hit.value = documentDate(hit.value);
+  }
+  if (!isAnswered("bank_name", row.bank_name)) {
+    const holder = line(F.bank_holder);
+    if (holder) holder.value = BANK_STAND_IN; else out.push({ id: F.bank_holder, value: BANK_STAND_IN });
+  }
+  return out;
+}
+
 /** The exact GoHighLevel field set for this application on this paper, and its fingerprint. */
-export async function documentFieldsFor(row: Row, lane: DocLane): Promise<{ fields: Array<{ id: string; value: string | number }>; hash: string }> {
-  const fields = buildFields(rowForDocument(row), lane);
+export async function documentFieldsFor(row: Row, lane: DocLane): Promise<{ fields: DocField[]; hash: string }> {
+  const fields = fieldsForDocument(row, lane);
   return { fields, hash: await fieldsHash(fields as Array<{ id: string; value: unknown }>, { mode: "prefill", lane }) };
 }
 
-type TemplateChoice = { templateId: string; name?: string; userId?: string };
-/** platform_settings.application_templates → the template for this paper, or null when none is configured. */
-export function configuredTemplate(value: unknown, lane: DocLane): TemplateChoice | null {
-  const v = typeof value === "string" ? (() => { try { return JSON.parse(value); } catch { return null; } })() : value;
-  const entry = v && typeof v === "object" ? (v as Row)[lane] : null;
-  if (!entry || typeof entry !== "object") return null;
+// ── Which document ───────────────────────────────────────────────────────────
+// The default is a DIRECT send of the current templates (proven on a live test
+// send 2026-12-29: POST /proposals/templates/send → 201 with links[], and
+// GoHighLevel emails the merchant the document itself). The setting
+// platform_settings.application_templates may:
+//   · be absent, or {}                         → these defaults
+//   · name a template per paper                → { "advance": { "templateId": "…", "name": "…" }, "loan": { … } }
+//                                                (a paper it leaves out keeps its default)
+//   · ask for the old workflow engine          → { "mode": "legacy_workflows" }  (MCA V2 / Loan V1)
+// Anything else is UNREADABLE and refuses: a setting we cannot understand must
+// not quietly choose a document.
+export type TemplateChoice = { templateId: string; name?: string; userId?: string };
+export const DEFAULT_TEMPLATES: Record<DocLane, { templateId: string; name: string }> = {
+  advance: { templateId: "6b340b7c0481b21aa7d15f57", name: "MCA V3" },
+  loan: { templateId: "6b340b890481b21aa7d16289", name: "Loan V2" },
+};
+export type TemplatePlan =
+  | { mode: "direct"; template: TemplateChoice; source: "default" | "setting" }
+  | { mode: "legacy_workflows" }
+  | { mode: "unreadable"; why: string };
+
+export function templatePlan(value: unknown, lane: DocLane): TemplatePlan {
+  const fallback: TemplatePlan = { mode: "direct", template: { ...DEFAULT_TEMPLATES[lane] }, source: "default" };
+  if (value === null || value === undefined) return fallback;
+  let v: unknown = value;
+  if (typeof v === "string") {
+    if (v.trim() === "") return fallback;
+    try { v = JSON.parse(v); } catch { return { mode: "unreadable", why: "the setting is not valid JSON" }; }
+  }
+  if (!v || typeof v !== "object" || Array.isArray(v)) return { mode: "unreadable", why: "the setting is not an object" };
+  const o = v as Row;
+  const mode = o.mode === undefined || o.mode === null ? "direct" : str(o.mode);
+  if (mode === "legacy_workflows") return { mode: "legacy_workflows" };
+  if (mode !== "direct") return { mode: "unreadable", why: `unknown mode “${mode}”` };
+  const entry = o[lane];
+  if (entry === undefined || entry === null) return fallback;
+  if (typeof entry !== "object" || Array.isArray(entry)) return { mode: "unreadable", why: `the ${lane} entry is not an object` };
   const id = str((entry as Row).templateId);
-  if (!id) return null;
-  return { templateId: id, ...(str((entry as Row).name) ? { name: str((entry as Row).name) } : {}), ...(str((entry as Row).userId) ? { userId: str((entry as Row).userId) } : {}) };
+  if (!id) return { mode: "unreadable", why: `the ${lane} entry has no templateId` };
+  const name = str((entry as Row).name) || (id === DEFAULT_TEMPLATES[lane].templateId ? DEFAULT_TEMPLATES[lane].name : "");
+  const userId = str((entry as Row).userId);
+  return { mode: "direct", template: { templateId: id, ...(name ? { name } : {}), ...(userId ? { userId } : {}) }, source: "setting" };
 }
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** A document made from template "MCA V3" is named "MCA V3 …" — and "MCA V30" or "MCA V2" is not it. */
+export const templateNameRe = (name: string) => new RegExp(`^\\s*${name.trim().split(/\s+/).map(escapeRe).join("\\s*")}(?![A-Za-z0-9])`, "i");
 const signingUrl = (referenceId: unknown) => (typeof referenceId === "string" && referenceId ? `https://link.vibereach.io/documents/v1/${referenceId}?locale=en-US` : null);
 
 // ── The handler ──────────────────────────────────────────────────────────────
@@ -344,7 +385,7 @@ export async function handleApplicationPage(deps: PageDeps, req: { body: unknown
   };
 
   if (state === "completed") {
-    if (action === "load") return reply({ ok: true, ...head, view: null, gaps: [], needsFullSsn: false, completedAt: link.completed_at });
+    if (action === "load") return reply({ ok: true, ...head, view: null, gaps: [], completedAt: link.completed_at });
     return refuse("completed", "This application has already been completed. Check your email for the document to sign, or call us.", { state });
   }
 
@@ -359,7 +400,6 @@ export async function handleApplicationPage(deps: PageDeps, req: { body: unknown
       ok: true, ...head,
       view: publicApplicationView(row),
       gaps: publicGapsFor(answers, product),
-      needsFullSsn: ssnStatus(row.owner_ssn) !== "full",
       // What `save` will accept, so the page does not offer an edit that is ignored.
       editable: [...writableFields(product).keys()],
     });
@@ -377,7 +417,6 @@ export async function handleApplicationPage(deps: PageDeps, req: { body: unknown
     return reply({
       ok: true, gaps: publicGapsFor(answersForRow(current), product),
       saved: outcome.saved, ignored: outcome.ignored, rejected: outcome.rejected,
-      needsFullSsn: ssnStatus(current.owner_ssn) !== "full",
     });
   }
 
@@ -429,11 +468,14 @@ async function finish(
   const email = [link.sent_to_email, row.owner_email, row.business_email, customer.email].map(str).find(isEmail) ?? "";
   if (!email) return refuse("unavailable", `We don't have an email address to send your document to. ${call}`);
 
-  // Which template: the configured one when there is one. An unreadable setting is
-  // not an absent setting — refuse rather than quietly fall back to another document.
+  // Which document (see templatePlan). A setting we could not read, or cannot
+  // understand, is not an absent setting — refuse rather than quietly pick a document.
   const { data: setting, error: sErr } = await db.from("platform_settings").select("value").eq("key", "application_templates").maybeSingle();
-  if (sErr) return refuse("unavailable", "We can't prepare your document right now. Please try again in a few minutes.", {}, 503);
-  const template = configuredTemplate(setting?.value, lane);
+  const plan: TemplatePlan = sErr ? { mode: "unreadable", why: sErr.message } : templatePlan(setting?.value, lane);
+  if (plan.mode === "unreadable") {
+    console.error("[application-page] platform_settings.application_templates is unreadable — refusing:", plan.why);
+    return refuse("unavailable", "We can't prepare your document right now. Please try again in a few minutes.", {}, 503);
+  }
 
   const { fields, hash } = await documentFieldsFor(row, lane);
   // Raw-tag guard: every line the current templates print must have something behind it.
@@ -503,43 +545,51 @@ async function finish(
   let verification: string = "confirmed";
   let templateName: string;
 
-  if (template) {
-    // ── A: the configured template, sent directly (the request-blank-application pattern). ──
+  if (plan.mode === "direct") {
+    // ── A (the default): the template, sent directly. GoHighLevel makes the document
+    //    from the contact's fields as they are NOW (frozen at this moment) and emails
+    //    it to the merchant itself; the response carries what the signing link is built from. ──
+    const template = plan.template;
     templateName = template.name ?? `template ${template.templateId}`;
     let reusedCopy = false;
+    // Reuse only a copy we KNOW was made from these exact answers (same fingerprint).
     if (template.name) {
-      const found = await engine.findLiveCopy(cfg, db, { customerId: customer.id as string, templateRe: new RegExp(`^\\s*${escapeRe(template.name)}`, "i"), recipientName });
+      const found = await engine.findLiveCopy(cfg, db, { customerId: customer.id as string, templateRe: templateNameRe(template.name), recipientName });
       if (found.copy && found.copy.fieldsHash === hash) {
-        const rs = await engine.resendExistingDocument(cfg, { documentId: found.copy.documentId, name: found.copy.name }, "link");
+        const rs = await engine.resendExistingDocument(cfg, { documentId: found.copy.documentId, name: found.copy.name }, "email");
         if (rs.ok) {
           await engine.recordResend(db, found.copy.documentId);
-          documentId = found.copy.documentId; signUrl = rs.signingUrl ?? found.copy.signingUrl; how = "resent_existing"; reusedCopy = true;
+          documentId = found.copy.documentId; signUrl = rs.signingUrl ?? found.copy.signingUrl; how = "resent_existing"; emailed = true; reusedCopy = true;
         }
       }
     }
     if (!reusedCopy) {
-      const sent = await ghlFetch<{ links?: Row[] }>(cfg, "POST", "/proposals/templates/send", {
+      const sent = await ghlFetch<{ success?: boolean; links?: Row[] }>(cfg, "POST", "/proposals/templates/send", {
         locationId: cfg.locationId, templateId: template.templateId, contactId, userId: template.userId ?? DOC_SEND_USER_ID,
       });
-      if (!sent.ok) return await release(refuse("unavailable", later));
-      const l = (sent.data?.links ?? [])[0] ?? {};
-      documentId = str(l.documentId) || str(l._id) || null;
+      if (!sent.ok || sent.data?.success === false) return await release(refuse("unavailable", later));
+      const links = (sent.data?.links ?? []).filter((x) => x && typeof x === "object");
+      // The merchant's own link: the recipient contact's. (One link came back on the live test; this is for the day two do.)
+      const l = links.find((x) => str(x.recipientCategory || "recipient") === "recipient" && str(x.entityName || "contacts") === "contacts") ?? links[0] ?? {};
+      documentId = str(l.documentId) || null;
       signUrl = signingUrl(l.referenceId);
+      emailed = true; // a direct template send emails the document itself (observed 2026-12-29)
       if (documentId) {
         const rm = await engine.recordMint(db, {
           documentId, customerId: customer.id as string, dealId: (deal?.id as string | null) ?? null, contactId,
-          templateName, mode: "prefill", lane, fieldsHash: hash, mintedBy: null, via: "application-page", recipientEmail: email, createdAt: null,
+          templateName, mode: "prefill", lane, fieldsHash: hash, mintedBy: null, via: "application-page", recipientEmail: email,
+          createdAt: str(l.createdAt) || null,
         });
         if (rm.error) console.warn("[application-page] mint bookkeeping failed:", rm.error);
       } else {
+        // Accepted, but the answer named no document: say so rather than pretend we read it back.
+        verification = "unconfirmed";
         console.warn("[application-page] template send returned no document id — this copy is not indexed");
       }
     }
-    // A direct template send hands back the signing link. Whether GoHighLevel ALSO
-    // emails the document is not something this path has confirmed, so it does not say so.
-    emailed = false;
   } else {
-    // ── B: the proven pre-filled engine (MCA V2 / Loan V1): reuse a live copy, else enrol + read back. ──
+    // ── B (only when the setting says { "mode": "legacy_workflows" }): the workflow
+    //    engine for MCA V2 / Loan V1 — reuse a live copy, else enrol + read back. ──
     const target = LANE_TEMPLATE[lane];
     templateName = target.name;
     const found = await engine.findLiveCopy(cfg, db, { customerId: customer.id as string, templateRe: target.re, recipientName });
@@ -591,10 +641,10 @@ async function finish(
     }
   }
 
-  if (!signUrl && !emailed) {
-    // A document exists but we can neither show it nor say it was emailed. Do not
-    // release the link (that would mint another); say what is true.
-    console.error("[application-page] document created with no signing link and no email:", documentId);
+  if (!signUrl) {
+    // The document was sent but we hold no link to show. Do not release the claim
+    // (that would mint another); the page tells the merchant to check their email.
+    console.warn("[application-page] no signing link to hand the page for document:", documentId);
   }
 
   // Stamp what happened. The link is already claimed; these record the rest.

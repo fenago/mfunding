@@ -10,9 +10,13 @@
 // Step rulings (owner, re-cut 2026-12-29) — five steps:
 //   QUALIFY the rep asks the qualifying numbers on the call, before anything is sent
 //   SEND    what delivers the one application link
-//   SIGN    what the signed application carries: tax ID, owner details, SSN, the
+//   SIGN    what the signed application carries: tax ID, owner details, the
 //           broker disclosure. What we already have is filled in; the merchant
 //           completes the rest and signs.
+//           THE SSN IS NOT ON THIS LIST (owner, 2026-12-29): the owner types it
+//           into the document at signing. We do not ask for it, no step waits for
+//           it, and a signed application on file is what carries it. The field,
+//           its masking and ssnStatus stay, for a number that is already stored.
 //   SUBMIT  product add-ons and a funder's own extras
 //   FUND    the bank numbers — they never block steps 1–4.
 import { BITTY_PREFERRED, BITTY_PROHIBITED, BITTY_STANDARD } from "../productFit/bittyIndustries.ts";
@@ -191,7 +195,7 @@ export const FIELDS: FieldDef[] = [
   }),
   f("amount_requested", "Amount requested", "request", "money", "qualify", M),
   f("use_of_funds", "Use of funds", "request", "select", "sign", { ...M, options: Object.values(USE_OF_FUNDS), help: "Free text in today's application; the choices here are ours." }),
-  f("funding_timeline", "How soon the money is needed", "request", "select", null, { ...M, storage: null, options: Object.values(FUNDING_TIMELINE) }),
+  f("funding_timeline", "How soon the money is needed", "request", "select", null, { ...M, options: Object.values(FUNDING_TIMELINE) }),
 
   // ── Business ──
   f("business_legal_name", "Business legal name", "business", "text", "send", M),
@@ -200,7 +204,7 @@ export const FIELDS: FieldDef[] = [
   f("ein", "EIN", "business", "text", "sign"),
   f("business_start_date", "Business start date", "business", "date", "sign"),
   f("time_in_business_months", "Months in business", "business", "number", "qualify", {
-    ...M, storage: null, help: "The merchant's own answer on the call. A real business start date answers this too, and replaces it once we have one.",
+    ...M, help: "The merchant's own answer on the call. A real business start date answers this too, and replaces it once we have one.",
   }),
   f("industry", "Industry", "business", "text", "sign", M),
   f("business_phone", "Business phone", "business", "phone", "sign"),
@@ -212,7 +216,7 @@ export const FIELDS: FieldDef[] = [
   f("business_website", "Business website", "business", "text", null),
   f("number_of_employees", "Number of employees", "business", "number", null),
   f("bitty_industry", "Bitty industry value", "business", "select", null, {
-    storage: null, products: ["advance"],
+    products: ["advance"],
     options: [...BITTY_PREFERRED, ...BITTY_STANDARD, ...BITTY_PROHIBITED],
     help: "Needed before a file goes to Bitty. The list is from Bitty's October 2026 underwriting guide; Bitty's own application dropdown is not identical — pick the value you will click there.",
   }),
@@ -225,8 +229,8 @@ export const FIELDS: FieldDef[] = [
   f("owner_title", "Owner title", "owner", "text", "sign"),
   f("owner_ownership_pct", "Ownership %", "owner", "percent", "sign"),
   f("owner_dob", "Owner date of birth", "owner", "date", "sign", { help: `${PLACEHOLDER_DOB} is the quick-application placeholder and does not count as answered.` }),
-  f("owner_ssn", "Owner SSN", "owner", "text", "sign", {
-    help: "All nine digits are wanted. The last four are the least we take — enough to sign, with a caution until the full number is in. Only ever shown as •••-••-1234.",
+  f("owner_ssn", "Owner SSN", "owner", "text", null, {
+    help: "Not asked for: the owner types it into the document when signing. A number already on file is only ever shown as •••-••-1234.",
   }),
   f("owner_home_address", "Home address", "owner", "text", "sign"),
   f("owner_home_city", "Home city", "owner", "text", "sign"),
@@ -240,7 +244,7 @@ export const FIELDS: FieldDef[] = [
   f("owner2_title", "Second owner title", "owner", "text", null, owner2("title")),
   f("owner2_ownership_pct", "Second owner ownership %", "owner", "percent", null, owner2("ownership_pct")),
   f("owner2_dob", "Second owner date of birth", "owner", "date", null, owner2("dob")),
-  f("owner2_ssn", "Second owner SSN", "owner", "text", null, { ...owner2("ssn"), help: "Same rule as the owner's: nine digits wanted, last four at least. Only ever shown masked." }),
+  f("owner2_ssn", "Second owner SSN", "owner", "text", null, { ...owner2("ssn"), help: "Not asked for: entered on the document at signing. A number already on file is only ever shown masked." }),
   f("owner2_email", "Second owner email", "owner", "email", null, owner2("email")),
   f("owner2_phone", "Second owner mobile", "owner", "phone", null, owner2("cell")),
   f("owner2_home_address", "Second owner home address", "owner", "text", null, owner2("home_address")),
@@ -266,7 +270,7 @@ export const FIELDS: FieldDef[] = [
   f("bank_account_number", "Account number", "bank", "text", "fund", { help: "XXXX is a placeholder and does not count as answered." }),
   f("bank_account_type", "Account type", "bank", "select", null, { options: ["Checking", "Savings"] }),
   f("business_checking_account", "The account is a business checking account (not personal)", "bank", "yesno", null, {
-    storage: null, products: ["advance"],
+    products: ["advance"],
     help: "Needed before a file goes to Bitty. Today's application records checking or savings, not business or personal.",
   }),
 
