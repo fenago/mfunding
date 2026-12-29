@@ -187,6 +187,9 @@ const navGroups: NavGroup[] = [
       // Product Lines — what we sell. Sits next to the cheat sheet on purpose:
       // a closer picks the PRODUCT first and the funder second.
       { name: "Product Lines", path: "/admin/products", icon: Squares2X2Icon, roles: OPS },
+      // Application preview — the universal application, as a PREVIEW that sends
+      // and saves nothing. Admin-only until the owner has tested it.
+      { name: "Application preview", path: "/admin/application-preview", icon: BeakerIcon, roles: ADMIN },
       // Product Fit — which line is best for a deal, from its bank statements.
       // Admin-only: it reads verified underwriting metrics (money wall).
       { name: "Product Fit", path: "/admin/product-fit", icon: ScaleIcon, roles: ADMIN },

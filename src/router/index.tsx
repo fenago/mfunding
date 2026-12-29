@@ -111,6 +111,7 @@ const LenderCatalogPage = lazyWithReload(() => import("../pages/admin/LenderCata
 const FunderCheatSheetPage = lazyWithReload(() => import("../pages/admin/FunderCheatSheetPage.tsx"));
 const ProductLinesPage = lazyWithReload(() => import("../pages/admin/ProductLinesPage.tsx"));
 const ProductFitPage = lazyWithReload(() => import("../pages/admin/ProductFitPage.tsx"));
+const ApplicationPreviewPage = lazyWithReload(() => import("../pages/admin/ApplicationPreviewPage.tsx"));
 const AskPage = lazyWithReload(() => import("../pages/admin/AskPage.tsx"));
 const EmailPage = lazyWithReload(() => import("../pages/admin/EmailPage.tsx"));
 const ColdEmailPlannerPage = lazyWithReload(() => import("../pages/admin/ColdEmailPlannerPage.tsx"));
@@ -583,6 +584,15 @@ export const routes: RouteObject[] = [
                 path: "product-fit",
                 element: <AdminOnlyProtectedRoute />,
                 children: [{ index: true, element: <ProductFitPage /> }],
+              },
+              // Application preview — a click-through PREVIEW of the universal
+              // application. Sends nothing, saves nothing to a deal. Admin +
+              // super_admin only: AdminOnlyProtectedRoute bounces closers/setters,
+              // and the page checks the exact role itself (the guard admits `employee`).
+              {
+                path: "application-preview",
+                element: <AdminOnlyProtectedRoute />,
+                children: [{ index: true, element: <ApplicationPreviewPage /> }],
               },
               // Ask — the general read-only chat over the whole business. Owner
               // decision 2026-12-28: admin + super_admin only. AdminOnlyProtectedRoute
