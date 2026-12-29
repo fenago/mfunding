@@ -187,14 +187,22 @@ export const TRANSITIONS = STAGES.slice(1).map((s, i) => ({
 
 /**
  * Conversion from one stage to the next. Leads→Qualified divides by leads with
- * a KNOWN verdict (qualified + unqualified) — unknown is not a "no". Everything
- * else divides by the previous stage. null = no denominator (nothing reached
+ * a KNOWN verdict (qualified + unqualified) — unknown is not a "no".
+ * Qualified→Applications divides by qualified + unknown. Everything else divides
+ * by the previous stage. null = no denominator (nothing reached
  * the earlier stage), which the UI prints as "—", never 0%.
  */
 export function conversion(r: ScorecardRow, from: StageKey, to: StageKey): number | null {
   if (from === "leads" && to === "qualified") {
     const known = r.qualified + r.unqualified;
     return known > 0 ? r.qualified / known : null;
+  }
+  if (from === "qualified" && to === "applications") {
+    // Applications come from unknown-verdict leads too (an aged list rarely
+    // carries revenue/TIB until the app is taken), so divide by qualified +
+    // unknown — everyone who could still be qualified — not qualified alone.
+    const could = r.qualified + r.unknown;
+    return could > 0 ? r.applications / could : null;
   }
   const den = r[from] as number;
   if (!den) return null;

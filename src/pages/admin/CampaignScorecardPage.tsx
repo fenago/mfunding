@@ -250,7 +250,7 @@ function HeadlineStrip({ rows, combined }: { rows: ScorecardRow[]; combined: Sco
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
       <div className="lg:col-span-2 grid grid-cols-2 lg:grid-cols-1 gap-3">
-        <BigStat label="Cost per lead" value={money(combined.cost_per_lead, 2)} sub={`${money(combined.total_cost)} ÷ ${combined.leads} leads`} />
+        <BigStat label="Cost per lead" value={money(combined.cost_per_lead, 2)} sub={`${money(combined.total_cost)} ÷ ${combined.leads} leads${uncosted.length ? ` · ${uncosted.length} with no cost recorded` : ""}`} />
         <BigStat label="Profit per lead" value={money(combined.profit_per_lead, 2)} tone={combined.profit_per_lead == null ? undefined : combined.profit_per_lead >= 0 ? "good" : "bad"}
           sub={anyFunded ? "actual" : "actual — nothing funded yet"} />
         <BigStat label="Projected profit / lead" value={money(combined.projected_profit_per_lead, 2)} tone={combined.projected_profit_per_lead == null ? undefined : combined.projected_profit_per_lead >= 0 ? "good" : "bad"} sub="PROJECTED — see basis on hover" muted />
@@ -283,10 +283,10 @@ function HeadlineStrip({ rows, combined }: { rows: ScorecardRow[]; combined: Sco
               formatter={(v, n, p) => [money(Number(v), 2), n === "ppl" ? "Actual profit / lead" : `PROJECTED — ${(p?.payload as { basis: string })?.basis}`]}
               labelFormatter={(l, p) => (p?.[0]?.payload?.full as string) ?? l} />
             <Legend formatter={(v) => (v === "ppl" ? "Actual" : "Projected")} wrapperStyle={{ fontSize: 11 }} />
-            <Bar dataKey="ppl" radius={[4, 4, 0, 0]}>
+            <Bar dataKey="ppl" fill={C.good} radius={[4, 4, 0, 0]}>
               {data.map((d, i) => <Cell key={i} fill={(d.ppl ?? 0) >= 0 ? C.good : C.bad} />)}
             </Bar>
-            <Bar dataKey="proj" radius={[4, 4, 0, 0]}>
+            <Bar dataKey="proj" fill={C.proj} radius={[4, 4, 0, 0]}>
               {data.map((d, i) => <Cell key={i} fill={(d.proj ?? 0) >= 0 ? C.proj : C.projBad} />)}
             </Bar>
           </BarChart>
@@ -332,6 +332,7 @@ function Funnel({ r }: { r: ScorecardRow }) {
                 <span>↓ {pct(conv)}</span>
                 {isWorst && <span className="px-1.5 rounded bg-red-100 dark:bg-red-900/40">biggest drop</span>}
                 {s.key === "qualified" && r.unknown > 0 && <span>of known · {r.unknown} unknown not counted as "no"</span>}
+                {s.key === "applications" && r.unknown > 0 && <span>of qualified + unknown</span>}
                 {s.key === "submitted" && r.signed_with_statements > 0 && (
                   <span>· underwritten {r.underwritten}, UW found a product fit for {r.uw_fit}</span>
                 )}
@@ -411,12 +412,12 @@ function Heatmap({ rows }: { rows: ScorecardRow[] }) {
                 <div className="text-[10px] text-gray-400">{r.leads} leads</div>
               </td>
               {grid[i].map((v, j) => {
-                const isBest = v != null && best[j] != null && v === best[j] && rows.length > 1;
+                const isBest = v != null && best[j] != null && v === best[j] && v > 0 && rows.length > 1;
                 const isWeak = weakest[i] === j;
                 return (
                   <td key={j} className="text-center rounded-md tabular-nums px-1 py-1.5"
                     style={{ background: heat(v), outline: isWeak ? `2px solid ${C.bad}` : undefined, outlineOffset: -2 }}
-                    title={`${TRANSITIONS[j].label}: ${pct(v)} (${r[TRANSITIONS[j].to]} of ${TRANSITIONS[j].from === "leads" ? r.qualified + r.unqualified + " known" : r[TRANSITIONS[j].from]})`}>
+                    title={`${TRANSITIONS[j].label}: ${pct(v)} (${r[TRANSITIONS[j].to]} of ${TRANSITIONS[j].from === "leads" ? r.qualified + r.unqualified + " known" : TRANSITIONS[j].from === "qualified" ? r.qualified + r.unknown + " qualified+unknown" : r[TRANSITIONS[j].from]})`}>
                     <span className={v != null && v > 0.6 ? "text-white font-semibold" : "text-gray-800 dark:text-gray-900"}>{v == null ? <span className="text-gray-300">—</span> : pct(v)}</span>
                     {isBest && <span className="ml-0.5 text-amber-500">★</span>}
                   </td>
@@ -429,7 +430,7 @@ function Heatmap({ rows }: { rows: ScorecardRow[] }) {
           ))}
         </tbody>
       </table>
-      <p className="text-[10px] text-gray-400 mt-1">— = nobody reached the earlier stage (no denominator), not 0%. Leads → Qualified is measured over leads with a known verdict.</p>
+      <p className="text-[10px] text-gray-400 mt-1">— = nobody reached the earlier stage (no denominator), not 0%. Leads → Qualified is measured over leads with a known verdict; Qualified → Applications over qualified + unknown.</p>
     </div>
   );
 }
