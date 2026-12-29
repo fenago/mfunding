@@ -9,7 +9,7 @@ import AppSendButtons from "@/components/admin/AppSendButtons";
 import { ApplicationDoor, OldSendOptions } from "@/components/admin/application/ApplicationDoor";
 import { useApplicationSendMode } from "@/hooks/useApplicationSendMode";
 import { fieldsFor, PRODUCT_LABELS, type FieldDef, type UProduct } from "@/lib/universalApp";
-import { parseDelivery, parsePageLoad, parseSend, signState, parseStart, parseStatus, type ApplicationPageApi, type Gap, type PageLoad, type Primitive } from "@/lib/applicationLinkClient";
+import { mergeSignFacts, parseDelivery, parsePageLoad, parseSend, parseSignFacts, signState, parseStart, parseStatus, type ApplicationPageApi, type Gap, type PageLoad, type Primitive } from "@/lib/applicationLinkClient";
 import { liveSteps, AFTER_SIGNING, NOT_CHECKED } from "@/components/admin/application/liveSteps";
 import { stageStatus } from "@/lib/universalApp";
 import { MemoryRouter } from "react-router-dom";
@@ -68,6 +68,7 @@ function pageFor(product: UProduct, paper: PageLoad["paper"], over: Partial<Page
     signingUrl: null,
     stage: null,
     signedAt: null,
+    statementsUrl: null,
     ...over,
   };
 }
@@ -158,6 +159,31 @@ export const checks: Check[] = [
       const top = parsePageLoad({ ok: true, state: "completed", view: null, gaps: [], stage: "awaiting_signature", signingUrl: SIGN_URL, signedAt: null });
       expect(top?.signingUrl === SIGN_URL && signState(top) === "to_sign", "a top-level stage and link");
       expect(signState(parsePageLoad({ ok: true, state: "completed", view: null, gaps: [] })!) === "unknown", "today's answer says neither");
+    },
+  },
+  {
+    name: "back from the document: a readable 'signed' moves the page on with the statements step; an unreadable answer changes nothing",
+    run: () => {
+      const waiting = pageFor("advance", "advance", { state: "completed", gaps: [], stage: "awaiting_signature", signingUrl: SIGN_URL });
+      const bank = "https://my.mfunding.net/connect-bank/abcdefghijklmnop1234";
+      const signed = parseSignFacts({ ok: true, state: "completed", stage: "signed_need_statements", signingUrl: null, signedAt: "2026-12-29T15:00:00Z", statementsUrl: bank, checked: true });
+      expect(signed && signed.stage === "signed_need_statements" && signed.statementsUrl === bank, "the checkSigned answer is read");
+      const after = mergeSignFacts(waiting, signed!);
+      expect(signState(after) === "signed" && after.signingUrl === null && after.statementsUrl === bank, "a signed answer moves the page on");
+      const real = html(<MerchantApplicationView token="test-token" api={never} initial={after} statements={(p) => <StatementsStep token={p.token} view={p.view} />} />);
+      expect(real.includes(SIGNED_THANKS) && real.includes('data-statements-step="needed"') && real.includes(`<a href="${bank}"`) && real.includes(STATEMENTS_BUTTON) && !real.includes(SIGN_LABEL), "signed: the thank-you with the real statements step under it");
+      expect(!LENDING.test(real), `the signed advance page says a lending word: ${around(real, LENDING)}`);
+      const got = html(<MerchantApplicationView token="test-token" api={never} initial={{ ...after, stage: "statements_received" }} statements={(p) => <StatementsStep token={p.token} view={p.view} />} />);
+      expect(got.includes(STATEMENTS_RECEIVED) && got.includes(SIGNED_THANKS), "statements received");
+      // Not signed yet, asked inside the minute, or unreadable: the page stays exactly as it was.
+      const same = mergeSignFacts(waiting, parseSignFacts({ ok: true, stage: "awaiting_signature", signingUrl: SIGN_URL, signedAt: null, statementsUrl: null, checked: false, retryAfterSeconds: 40 })!);
+      expect(signState(same) === "to_sign" && same.signingUrl === SIGN_URL, "still waiting stays waiting");
+      const blank = mergeSignFacts(waiting, parseSignFacts({ ok: true, stage: null, signingUrl: null, signedAt: null, statementsUrl: null, checked: true })!);
+      expect(blank.stage === "awaiting_signature" && blank.signingUrl === SIGN_URL && signState(blank) === "to_sign", "an answer that says nothing erased what the page knew");
+      expect(parseSignFacts({ ok: false, reason: "rate_limited", message: "x" }) === null && parseSignFacts("nonsense") === null, "a refusal is not an answer");
+      // An open link now says "answering": that is the questions, not a claim about signing.
+      const answering = draw(pageFor("advance", "advance", { stage: "answering" }));
+      expect(answering.includes("Step 1 of 3") && !answering.includes(SIGNED_THANKS) && !answering.includes(SIGN_LABEL), "an open link is the questions");
     },
   },
   {

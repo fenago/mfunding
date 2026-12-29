@@ -26,7 +26,7 @@
 // The server calls arrive as the `api` prop, so the page can be drawn without a network.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { buildSignableDocument, fieldsFor, PRODUCT_LABELS, type FieldDef, type UProduct } from "@/lib/universalApp";
-import { httpsUrl, signState, type ApplicationPageApi, type Gap, type PageLoad, type Primitive } from "@/lib/applicationLinkClient";
+import { httpsUrl, mergeSignFacts, signState, type ApplicationPageApi, type Gap, type PageLoad, type Primitive } from "@/lib/applicationLinkClient";
 import type { OnFile } from "@/lib/universalAppStorage";
 
 export const SUPPORT_PHONE = "(754) 233-3461";
@@ -236,6 +236,34 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
   }, [initial, load]);
 
   const page = phase.kind === "ready" ? phase.page : null;
+
+  // Back from the document: ask the server whether it is signed, so the page moves
+  // on by itself. Only while a signature is what we are waiting for, at most once
+  // every 20 seconds, and an answer that cannot be read changes nothing.
+  const awaitingSignature = !!page && signState(page) !== "signed" && (done === "signing" || (page.state === "completed" && signState(page) === "to_sign"));
+  const lastCheck = useRef(0);
+  useEffect(() => {
+    const ask = api.checkSigned;
+    if (!awaitingSignature || !ask || typeof document === "undefined") return;
+    let alive = true;
+    const check = () => {
+      if (document.visibilityState !== "visible" || Date.now() - lastCheck.current < 20_000) return;
+      lastCheck.current = Date.now();
+      void ask(token).then((facts) => {
+        if (!alive || !facts) return;
+        setPhase((ph) => (ph.kind === "ready" ? { kind: "ready", page: mergeSignFacts(ph.page, facts) } : ph));
+      });
+    };
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+    window.addEventListener("pageshow", check);
+    return () => {
+      alive = false;
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("focus", check);
+      window.removeEventListener("pageshow", check);
+    };
+  }, [awaitingSignature, api, token]);
   const paper: Paper = page?.paper ?? null;
   const w = wordsFor(paper);
   /** Text the server sent. On advance paper a lending word is never drawn — the line is left out instead. */

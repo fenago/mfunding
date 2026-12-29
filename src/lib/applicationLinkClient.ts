@@ -217,7 +217,21 @@ export type PageLoad = {
   stage: string | null;
   /** When it was signed. null = the server did not say — NOT "unsigned". */
   signedAt: string | null;
+  /** The merchant's bank-statements page, once signed. null = no link on file. */
+  statementsUrl: string | null;
 };
+
+/** The four facts `load` and `checkSigned` both carry about where a finished application stands. */
+export type SignFacts = Pick<PageLoad, "signingUrl" | "stage" | "signedAt" | "statementsUrl">;
+export function parseSignFacts(data: unknown): SignFacts | null {
+  if (!isObj(data) || data.ok !== true) return null;
+  return {
+    signingUrl: httpsUrl(data.signingUrl),
+    stage: str(data.stage) ?? (isObj(data.view) ? str(data.view.stage) : null),
+    signedAt: str(data.signedAt),
+    statementsUrl: httpsUrl(data.statementsUrl),
+  };
+}
 
 /** Only an https address is ever opened from this page. */
 export const httpsUrl = (v: unknown): string | null => {
@@ -229,6 +243,18 @@ export const httpsUrl = (v: unknown): string | null => {
     return null;
   }
 };
+
+/** A fresh answer laid over the page. A fact the answer does not carry keeps the value the page already had — a blank never erases something known. */
+export function mergeSignFacts<T extends SignFacts>(page: T, facts: SignFacts): T {
+  return {
+    ...page,
+    stage: facts.stage ?? page.stage,
+    signedAt: facts.signedAt ?? page.signedAt,
+    statementsUrl: facts.statementsUrl ?? page.statementsUrl,
+    // Once signed there is nothing left to sign, whatever link the page was holding.
+    signingUrl: facts.signedAt || (facts.stage && SIGNED_STAGES.has(facts.stage)) ? null : facts.signingUrl ?? page.signingUrl,
+  };
+}
 
 const SIGNED_STAGES = new Set(["signed_need_statements", "statements_received"]);
 /**
@@ -299,6 +325,7 @@ export function parsePageLoad(data: unknown): PageLoad | null {
     signingUrl: httpsUrl(data.signingUrl),
     stage: str(data.stage) ?? (isObj(data.view) ? str(data.view.stage) : null),
     signedAt: str(data.signedAt),
+    statementsUrl: httpsUrl(data.statementsUrl),
   };
 }
 
@@ -313,6 +340,11 @@ export type ApplicationPageApi = {
   load: (token: string) => Promise<PageLoad>;
   save: (token: string, answers: Record<string, Primitive>) => Promise<PageSave>;
   finish: (token: string) => Promise<PageFinish>;
+  /**
+   * "Signed yet?" — asked when the merchant comes back to this tab from the
+   * document. null = no answer we can read; the page then changes nothing.
+   */
+  checkSigned?: (token: string) => Promise<SignFacts | null>;
 };
 
 const PAGE_DOWN = "We couldn't reach your application just now.";
@@ -335,6 +367,13 @@ export const applicationPageApi: ApplicationPageApi = {
       return { ok: false, message: (isObj(data) && (str(data.message) ?? str(data.error))) || "That answer was not saved. Please try again." };
     } catch (e) {
       return { ok: false, message: e instanceof Error ? e.message : "That answer was not saved. Please try again." };
+    }
+  },
+  async checkSigned(token) {
+    try {
+      return parseSignFacts(await invoke("application-page", { token, action: "checkSigned" }));
+    } catch {
+      return null;
     }
   },
   async finish(token) {
