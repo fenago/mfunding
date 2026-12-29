@@ -94,11 +94,11 @@ function oneWestRules(product: UProduct): Rules {
 
 // Bitty — every figure with the file it was read from.
 const BITTY_SRC = {
-  playbook: "src/components/admin/funder/BittyPlaybook.tsx (Bitty Underwriting Guide, October 2026)",
-  flows: "src/components/admin/products/flows.ts (Micro line, corrected 2026-12-06 from Bitty's Underwriting Guide v10, Partner Funding Overview and Referral Agreement v6)",
-  lines: "src/components/admin/products/lines.ts (Micro line checklist)",
-  industries: "src/components/admin/funder/bittyIndustries.ts",
-  skill: ".claude/skills/funder-bitty-advance/SKILL.md (generated from the funder record)",
+  playbook: "our Bitty playbook (Bitty Underwriting Guide, October 2026)",
+  flows: "our Micro line notes (corrected 2026-12-06 from Bitty's Underwriting Guide v10, Partner Funding Overview and Referral Agreement v6)",
+  lines: "our Micro line checklist",
+  industries: "our copy of Bitty's industry list",
+  skill: "our Bitty funder record",
 };
 export const BITTY = {
   minFico: 500,
@@ -159,7 +159,7 @@ function oneWestView(product: UProduct): SheetView {
       sizing: null,
       contested: [],
       howToSubmit: `1 West says (Partner Guide): “${ONE_WEST_GUIDE_HOW_TO_SUBMIT}” Partner contact: ${ONE_WEST_PARTNER_CONTACT.name}, ${ONE_WEST_PARTNER_CONTACT.email}. ${ONE_WEST_PRODUCT_FIELD_RULE}`,
-      source: `1 West ${ONE_WEST_GUIDE.sheet} (${ONE_WEST_GUIDE.updated}); product row as recorded in src/components/admin/products/lines.ts. No term-loan product sheet exists.`,
+      source: `1 West ${ONE_WEST_GUIDE.sheet} (${ONE_WEST_GUIDE.updated}); product row as recorded on our Term & LOC line. No term-loan product sheet exists.`,
     };
   }
   return {
@@ -182,7 +182,7 @@ function oneWestView(product: UProduct): SheetView {
       note: c.note,
     })),
     howToSubmit: `1 West says: “${p.howToSubmit}” ${ONE_WEST_PRODUCT_FIELD_RULE}`,
-    source: `1 West ${p.source.sheet} sheet (Updated ${p.source.updated}) and ${ONE_WEST_GUIDE.sheet} (Updated ${ONE_WEST_GUIDE.updated}), via src/components/admin/products/oneWestCatalog.ts`,
+    source: `1 West ${p.source.sheet} sheet (Updated ${p.source.updated}) and ${ONE_WEST_GUIDE.sheet} (Updated ${ONE_WEST_GUIDE.updated})`,
   };
 }
 

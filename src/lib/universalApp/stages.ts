@@ -15,7 +15,7 @@ import type { Answers, DocDef, DocsOnFile, FieldDef, FunderId, Override, Stage, 
 
 const OURS = "Our rule — universal application stage ruling (owner, 2026-12-29)";
 const GUIDE = `1 West ${ONE_WEST_GUIDE.sheet} (${ONE_WEST_GUIDE.updated}): “${ONE_WEST_STATEMENT_RULE}”`;
-const BITTY_SRC = "src/components/admin/funder/BittyPlaybook.tsx and src/components/admin/products/lines.ts (Micro line checklist)";
+const BITTY_SRC = "our Bitty playbook and Micro line checklist";
 const SCREENSHOT = "A bank-portal screenshot showing the account holder, account number and routing number does the same job.";
 
 export function signableDocumentFor(product: UProduct): "advance" | "loan" {
