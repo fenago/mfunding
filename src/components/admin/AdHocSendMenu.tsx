@@ -24,6 +24,10 @@ import {
   useApplicationDocState, resendableCopy, resendLabel, deliveryResultText, CORRECTED_LABEL,
 } from "../../hooks/useApplicationDocState";
 import ApplicationRetireNote from "./ApplicationRetireNote";
+import { createPortal } from "react-dom";
+import { useApplicationSendMode } from "../../hooks/useApplicationSendMode";
+import type { ApplicationSendMode } from "../../lib/applicationSendMode";
+import UniversalApplication from "./application/UniversalApplication";
 
 interface AdhocDocDef {
   key: string;
@@ -45,6 +49,8 @@ interface Props {
   /** GHL contact — enables the "Their signing links" section (per-merchant
    *  bearer links, copyable for texting). */
   ghlContactId?: string | null;
+  /** Tests and static renders only — otherwise the `application_send_mode` setting decides. */
+  mode?: ApplicationSendMode;
 }
 
 type Busy = string | null; // the in-flight item key
@@ -81,8 +87,15 @@ interface NoteState {
   onPickLane?: ((lane: DocLane) => void) | null;
 }
 
-export default function AdHocSendMenu({ dealId, merchantEmail, ghlContactId }: Props) {
+export default function AdHocSendMenu({ dealId, merchantEmail, ghlContactId, mode: modeOverride }: Props) {
   const [open, setOpen] = useState(false);
+  // application_send_mode. legacy → the three application items exactly as before.
+  // both → one "Application" item, the three fold under "Old send options".
+  // universal → the one item only.
+  const sendMode = useApplicationSendMode(modeOverride);
+  const [oldOpen, setOldOpen] = useState(false);
+  const [showApplication, setShowApplication] = useState(false);
+  const showOldApp = sendMode === "legacy" || (sendMode === "both" && oldOpen);
   const [docs, setDocs] = useState<AdhocDocDef[]>([]);
   const [busy, setBusy] = useState<Busy>(null);
   const [note, setNote] = useState<NoteState | null>(null);
@@ -315,8 +328,26 @@ export default function AdHocSendMenu({ dealId, merchantEmail, ghlContactId }: P
       {open && (
         <div className="absolute z-30 mt-1 w-72 rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 shadow-lg py-1">
           <p className="px-3 py-1 text-[10px] uppercase tracking-wide text-gray-400">Application</p>
-          <ApplicationRetireNote state={appDocState} className="px-3 pb-1" />
-          {([
+          {sendMode !== "legacy" && (
+            <button
+              type="button"
+              className={`${itemCls} font-semibold`}
+              title="Open the application: fill in what you know, then send the merchant one link to finish and sign"
+              onClick={() => { setOpen(false); setShowApplication(true); }}
+            >
+              📄 Application — fill in, then send one link
+            </button>
+          )}
+          {sendMode === "both" && !oldOpen && (
+            <button type="button" className={`${itemCls} text-[11px] text-gray-500 dark:text-gray-400`} onClick={() => setOldOpen(true)}>
+              ▸ Old send options
+            </button>
+          )}
+          {sendMode === "both" && oldOpen && (
+            <p className="px-3 py-1 text-[10px] uppercase tracking-wide text-gray-400 border-t border-gray-100 dark:border-gray-700">Old send options</p>
+          )}
+          {showOldApp && <ApplicationRetireNote state={appDocState} className="px-3 pb-1" />}
+          {showOldApp && ([
             ["partial", "⚡ Partial application (04C) — we prefill, they finish", "partial (04C)"],
             ["blank", "📨 Blank application — they fill everything", "blank"],
             ["prefill", "📄 Prefilled application (MCA V2 / Loan V1 by product) — needs the form completed", "prefilled"],
@@ -548,6 +579,10 @@ export default function AdHocSendMenu({ dealId, merchantEmail, ghlContactId }: P
             </button>
           )}
         </div>
+      )}
+      {showApplication && createPortal(
+        <UniversalApplication dealId={dealId} onClose={() => setShowApplication(false)} />,
+        document.body,
       )}
     </div>
   );

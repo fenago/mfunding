@@ -15,6 +15,8 @@ import supabase from "@/supabase";
 import { mustWrite } from "@/supabase/writes";
 import { useUserProfile } from "@/context/UserProfileContext";
 import QuickAppModal from "@/components/admin/processor/QuickAppModal";
+import { ApplicationDoor } from "@/components/admin/application/ApplicationDoor";
+import { useApplicationSendMode } from "@/hooks/useApplicationSendMode";
 import SchedulePicker from "@/components/admin/processor/SchedulePicker";
 import { addDealNote, updateDealStatus } from "@/services/dealService";
 import { applicationCompleteness } from "@/lib/applicationCompleteness";
@@ -290,6 +292,8 @@ export default function SetterDealList({
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [filter, setFilter] = useState<QueueFilter>({ kind: "all" });
   const [quickAppDealId, setQuickAppDealId] = useState<string | null>(null);
+  // application_send_mode: anything but "legacy" → the row button opens the one application.
+  const sendMode = useApplicationSendMode();
   // Application send + signature state per DEAL, from deal_application_status().
   // A deal absent from this map was not answered for, which renders "signature
   // unknown" — never "unsigned". See src/hooks/useApplicationSignatures.ts.
@@ -899,10 +903,10 @@ export default function SetterDealList({
                     <button
                       type="button"
                       onClick={() => setQuickAppDealId(r.id)}
-                      title="Quick App — fast mandatory-only application"
+                      title={sendMode !== "legacy" ? "Application — fill in what you know, then send the merchant one link" : "Quick App — fast mandatory-only application"}
                       className="shrink-0 self-center inline-flex items-center gap-1 text-[11px] font-bold px-2 py-1 rounded-full bg-amber-500 text-white hover:bg-amber-600"
                     >
-                      <BoltIcon className="w-3 h-3" /> Quick App
+                      <BoltIcon className="w-3 h-3" /> {sendMode !== "legacy" ? "Application" : "Quick App"}
                     </button>
                   </div>
 
@@ -1001,10 +1005,19 @@ export default function SetterDealList({
       {/* Quick App launched from a row — loads the deal via getDealById (own-deal
           for a setter), no console load required. Refresh the book on save. */}
       {quickAppDealId && (
+        <ApplicationDoor
+          dealId={quickAppDealId}
+          legacyLabel="Old quick application"
+          onClose={() => setQuickAppDealId(null)}
+          onSaved={() => void load()}
+          onSent={() => void load()}
+          legacy={
         <QuickAppModal
           dealId={quickAppDealId}
           onClose={() => setQuickAppDealId(null)}
           onSaved={() => void load()}
+        />
+          }
         />
       )}
     </div>

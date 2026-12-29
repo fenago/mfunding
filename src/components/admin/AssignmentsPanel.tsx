@@ -56,6 +56,7 @@ import { dateTimeET } from "@/utils/time";
 import { sourceLabel, sourceMeta, SOURCE_TONE_CLASS } from "@/lib/sourceLabel";
 import BookAppointmentControl from "./BookAppointmentControl";
 import MerchantApplicationModal from "./MerchantApplicationModal";
+import { ApplicationDoor } from "./application/ApplicationDoor";
 
 // ── Contract ─────────────────────────────────────────────────────────────────
 // One unbroken string literal on purpose: the client is untyped, so supabase-js
@@ -774,10 +775,17 @@ export default function AssignmentsPanel({
       {/* Fill the application in-app and send it to e-sign — the SAME modal the
           playbook's green card opens, not a second implementation of it. */}
       {appDeal && (
+        <ApplicationDoor
+          dealId={appDeal.id}
+          onClose={() => setAppDeal(null)}
+          onSent={() => { setAppDeal(null); void load(); }}
+          legacy={
         <MerchantApplicationModal
           deal={appDeal}
           onClose={() => setAppDeal(null)}
           onSent={() => { setAppDeal(null); void load(); }}
+        />
+          }
         />
       )}
 

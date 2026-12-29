@@ -64,6 +64,7 @@
 // account for is never counted, dated, attributed or chased as though it were
 // one.
 
+import { useApplicationSendMode } from "@/hooks/useApplicationSendMode";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -695,6 +696,8 @@ function ChaseRowCard({
   onUwClosed: () => void;
 }) {
   const { r, v, signature, hist } = s;
+  // application_send_mode: anything but "legacy" → the row button opens the one application.
+  const sendMode = useApplicationSendMode();
   const meta = CHASE_BUCKETS[v.bucket];
   const chip = stageChip(r.deal_status);
   const phone = phoneOf(r);
@@ -907,10 +910,10 @@ function ChaseRowCard({
         <button
           type="button"
           onClick={() => onQuickApp(r.deal_id)}
-          title="Quick App — fast mandatory-only application"
+          title={sendMode !== "legacy" ? "Application — fill in what you know, then send the merchant one link" : "Quick App — fast mandatory-only application"}
           className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-500 text-white hover:bg-amber-600"
         >
-          <BoltIcon className="w-3 h-3" /> Quick App
+          <BoltIcon className="w-3 h-3" /> {sendMode !== "legacy" ? "Application" : "Quick App"}
         </button>
         {/* The whole job of this tab is chasing an unsigned application, and
             until now a row here couldn't hand anyone the link to chase WITH —

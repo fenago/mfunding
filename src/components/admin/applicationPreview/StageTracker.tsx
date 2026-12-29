@@ -86,15 +86,21 @@ export function StageTracker({
   gapLine,
   onFocusField,
   onOpenMerchant,
+  sendSlot,
+  signSlot,
 }: {
   statuses: StageStatus[];
-  months: number;
+  /** null = not counted on this screen (the live application reads it from the server's own step). */
+  months: number | null;
   monthsRequired: number;
   /** "The merchant will be asked 11 questions, then sign" — worked out from the answers. */
   gapLine: string;
   onFocusField: (key: string) => void;
-  /** Opens the merchant's page at a screen: 0 questions, 1 review, 2 the document. */
-  onOpenMerchant: (screen: 0 | 1 | 2) => void;
+  /** Opens the merchant's page at a screen: 0 questions, 1 review, 2 the document. Preview only. */
+  onOpenMerchant?: (screen: 0 | 1 | 2) => void;
+  /** The live application's own Send and Sign controls. Given → they replace the preview's simulated ones. */
+  sendSlot?: ReactNode;
+  signSlot?: ReactNode;
 }) {
   const ordered = STAGE_ORDER.map((st) => statuses.find((s) => s.stage === st)).filter((s): s is StageStatus => !!s);
 
@@ -104,29 +110,31 @@ export function StageTracker({
       <div className="mt-2 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-5">
         {ordered.map((s, i) => (
           <StageCard key={s.stage} n={i + 1} s={s} onFocusField={onFocusField}>
-            {s.stage === "send" && (
+            {s.stage === "send" && sendSlot}
+            {s.stage === "sign" && signSlot}
+            {s.stage === "send" && !sendSlot && (
               <div className="mt-2">
                 <p className="text-sm font-bold text-gray-900 dark:text-white">{gapLine}.</p>
                 <p className={MUTED}>
                   Blank, partly filled and fully filled are the same link — only the number of questions left changes.
                 </p>
-                <button type="button" className={`mt-2 w-full ${BTN_PRIMARY}`} disabled={!s.ready} onClick={() => onOpenMerchant(0)}>
+                <button type="button" className={`mt-2 w-full ${BTN_PRIMARY}`} disabled={!s.ready} onClick={() => onOpenMerchant?.(0)}>
                   Send application
                 </button>
                 <p className={`mt-1 ${MUTED}`}>Preview: this sends nothing. It opens the page the merchant would get.</p>
               </div>
             )}
-            {s.stage === "sign" && (
+            {s.stage === "sign" && !signSlot && (
               <div className="mt-2">
                 <p className="text-xs text-gray-800 dark:text-gray-200">
                   The signed application carries the tax ID, the owner's details and the broker disclosure.
                 </p>
-                <button type="button" className={`mt-2 w-full ${BTN}`} onClick={() => onOpenMerchant(2)}>
+                <button type="button" className={`mt-2 w-full ${BTN}`} onClick={() => onOpenMerchant?.(2)}>
                   See the document to be signed
                 </button>
               </div>
             )}
-            {s.stage === "submit" && (
+            {s.stage === "submit" && months !== null && (
               <p className="mt-2 text-sm text-gray-900 dark:text-gray-100">
                 <strong>{months}</strong> of <strong>{monthsRequired}</strong> months of bank statements on file
               </p>

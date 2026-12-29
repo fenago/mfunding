@@ -5,6 +5,8 @@ import AdHocSendMenu from "../AdHocSendMenu";
 import MerchantLinksMenu from "../MerchantLinksMenu";
 import RequestBankStatements from "../RequestBankStatements";
 import QuickAppModal from "../processor/QuickAppModal";
+import { ApplicationDoor } from "../application/ApplicationDoor";
+import { useApplicationSendMode } from "../../../hooks/useApplicationSendMode";
 import SetterDndButton from "./SetterDndButton";
 import { ensureDealStageAtLeast } from "../../../services/dealService";
 import type { DealWithCustomer } from "../../../types/deals";
@@ -37,6 +39,8 @@ export default function SetterActionRail({
 }) {
   const [showApp, setShowApp] = useState(false);
   const [showQuickApp, setShowQuickApp] = useState(false);
+  // application_send_mode: anything but "legacy" → one "Application" button.
+  const sendMode = useApplicationSendMode();
   // One auto-open per deal id: hold the id we've already popped for so switching
   // merchants re-arms it, but a close on the same deal stays closed.
   const autoOpenedFor = useRef<string | null>(null);
@@ -47,10 +51,35 @@ export default function SetterActionRail({
     }
   }, [autoOpen, deal.id]);
 
+  const sentApp = async () => {
+    setShowApp(false);
+    // The modal's send paths already set application_sent; this is a
+    // forward-only safety net (no-op if already there), then refresh.
+    await ensureDealStageAtLeast(deal, "application_sent");
+    onRefresh();
+  };
+  const savedApp = async () => {
+    // Draft/save = the setter WORKED the application → advance to at least
+    // Qualifying (forward-only). NOT fired on the modal merely opening.
+    await ensureDealStageAtLeast(deal, "qualifying");
+    onRefresh();
+  };
+
   return (
     <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4 space-y-3">
       {/* PRIMARY / headline actions — the fast mandatory-only Quick App beside the
           full application. Same width, side by side. */}
+      {sendMode !== "legacy" ? (
+        <button
+          type="button"
+          onClick={() => setShowApp(true)}
+          title="Fill in what you know on the call, then send the merchant one link to finish and sign"
+          className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-ocean-blue px-4 py-3 text-sm font-bold text-white shadow-sm hover:bg-ocean-blue/90"
+        >
+          <PencilSquareIcon className="w-5 h-5" />
+          Application
+        </button>
+      ) : (
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <button
           type="button"
@@ -70,6 +99,7 @@ export default function SetterActionRail({
           Fill out application
         </button>
       </div>
+      )}
 
       {/* Secondary actions — send docs + take them off the list (DND), together so
           the setter can act on "take me off your list" right where they send. */}
@@ -116,22 +146,13 @@ export default function SetterActionRail({
       )}
 
       {showApp && (
-        <MerchantApplicationModal
-          deal={deal}
+        <ApplicationDoor
+          dealId={deal.id}
           onClose={() => setShowApp(false)}
-          onSent={async () => {
-            setShowApp(false);
-            // The modal's send paths already set application_sent; this is a
-            // forward-only safety net (no-op if already there), then refresh.
-            await ensureDealStageAtLeast(deal, "application_sent");
-            onRefresh();
-          }}
-          onSaved={async () => {
-            // Draft/save = the setter WORKED the application → advance to at least
-            // Qualifying (forward-only). NOT fired on the modal merely opening.
-            await ensureDealStageAtLeast(deal, "qualifying");
-            onRefresh();
-          }}
+          onSent={() => void sentApp()}
+          onSaved={() => void savedApp()}
+          extraOld={[{ label: "Old quick application", onOpen: () => { setShowApp(false); setShowQuickApp(true); } }]}
+          legacy={<MerchantApplicationModal deal={deal} onClose={() => setShowApp(false)} onSent={sentApp} onSaved={savedApp} />}
         />
       )}
     </div>

@@ -24,6 +24,8 @@ import SchedulePicker from "@/components/admin/processor/SchedulePicker";
 import ProcessorDetailDrawer from "@/components/admin/processor/ProcessorDetailDrawer";
 import GateTracker from "@/components/admin/processor/GateTracker";
 import QuickAppModal from "@/components/admin/processor/QuickAppModal";
+import { ApplicationDoor } from "@/components/admin/application/ApplicationDoor";
+import { useApplicationSendMode } from "@/hooks/useApplicationSendMode";
 import ProcessorScoreboard from "@/components/admin/processor/ProcessorScoreboard";
 import ApplicationChaseTab from "@/components/admin/processor/ApplicationChaseTab";
 import FunderChaseTab from "@/components/admin/processor/FunderChaseTab";
@@ -204,6 +206,8 @@ export default function ProcessorPage() {
   // drawer. Cleared whenever the drawer closes, so a later open is neutral.
   const [drawerFocus, setDrawerFocus] = useState<"funders" | null>(null);
   const [quickAppDealId, setQuickAppDealId] = useState<string | null>(null);
+  // application_send_mode: anything but "legacy" → the row button opens the one application.
+  const sendMode = useApplicationSendMode();
   const [rowBusy, setRowBusy] = useState<string | null>(null);
   // Per-row armed nurture (armOrFire) — houses the two-step confirm without a popup.
   const [nurtureArmed, setNurtureArmed] = useState<string | null>(null);
@@ -1181,10 +1185,10 @@ export default function ProcessorPage() {
                               <button
                                 type="button"
                                 onClick={() => setQuickAppDealId(r.id)}
-                                title="Quick App — fast mandatory-only application"
+                                title={sendMode !== "legacy" ? "Application — fill in what you know, then send the merchant one link" : "Quick App — fast mandatory-only application"}
                                 className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-1 rounded-full bg-amber-500 text-white hover:bg-amber-600"
                               >
-                                <BoltIcon className="w-3 h-3" /> Quick App
+                                <BoltIcon className="w-3 h-3" /> {sendMode !== "legacy" ? "Application" : "Quick App"}
                               </button>
                               <TextMerchantPanel
                                 merchantPhone={r.phone}
@@ -1295,10 +1299,19 @@ export default function ProcessorPage() {
 
       {/* Quick App launched straight from a row (no drawer needed). */}
       {quickAppDealId && (
+        <ApplicationDoor
+          dealId={quickAppDealId}
+          legacyLabel="Old quick application"
+          onClose={() => setQuickAppDealId(null)}
+          onSaved={reloadAll}
+          onSent={reloadAll}
+          legacy={
         <QuickAppModal
           dealId={quickAppDealId}
           onClose={() => setQuickAppDealId(null)}
           onSaved={reloadAll}
+        />
+          }
         />
       )}
     </div>

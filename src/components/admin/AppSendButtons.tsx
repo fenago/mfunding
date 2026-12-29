@@ -1,4 +1,7 @@
 import { DocumentTextIcon } from "@heroicons/react/24/outline";
+import { useApplicationSendMode } from "@/hooks/useApplicationSendMode";
+import type { ApplicationSendMode } from "@/lib/applicationSendMode";
+import { ApplicationButton, OldSendOptions } from "./application/ApplicationDoor";
 
 // The three application-send actions, extracted so they can live in MORE than one
 // place (the Application-Sent playbook step, the green merchant card up top, and
@@ -22,6 +25,7 @@ export default function AppSendButtons({
   size = "md",
   className = "",
   doNotContact,
+  mode: modeOverride,
 }: {
   onSendPartial: () => void;
   onSendDocs: () => void;
@@ -29,8 +33,25 @@ export default function AppSendButtons({
   size?: "sm" | "md";
   className?: string;
   doNotContact?: boolean | null;
+  /** Tests and static renders only — otherwise the `application_send_mode` setting decides. */
+  mode?: ApplicationSendMode;
 }) {
+  // legacy → exactly the three buttons below. both → one "Application" button
+  // (it opens through onFillApplication, the same door as before) with "Send
+  // partial" and "Send blank" folded under "Old send options". universal → the one button.
+  const mode = useApplicationSendMode(modeOverride);
   const pad = size === "sm" ? "px-2.5 py-1 text-[11px]" : "px-3 py-1.5";
+  if (mode !== "legacy" && doNotContact === true) {
+    // The application can still be opened and filled in; its own Send is what is blocked.
+    return (
+      <div className={`flex flex-wrap items-center gap-2 ${className}`}>
+        <ApplicationButton onClick={onFillApplication} size={size} />
+        <span className="text-[11px] font-semibold text-red-700 dark:text-red-300">
+          Do Not Contact — it can be filled in, but nothing can be sent to this merchant.
+        </span>
+      </div>
+    );
+  }
   if (doNotContact === true) {
     return (
       <div className={`flex flex-wrap items-center gap-2 ${className}`}>
@@ -54,6 +75,7 @@ export default function AppSendButtons({
   }
   return (
     <div className={`flex flex-wrap items-center gap-2 ${className}`}>
+      <OldSendOptions mode={mode} primary={<ApplicationButton onClick={onFillApplication} size={size} />}>
       {/* Path 3 — 04C PARTIAL, the DEFAULT: we prefill the lead's info, the
           merchant completes EIN/SSN/banking on the doc. Closer types nothing. */}
       <button
@@ -73,7 +95,10 @@ export default function AppSendButtons({
       >
         📨 Send blank <span className="font-normal opacity-90">(they fill everything)</span>
       </button>
-      {/* Path 2 — white-glove: closer fills it all, merchant just signs. */}
+      {/* Path 2 — white-glove: closer fills it all, merchant just signs. In "both"
+          it is not repeated here: the Application button above opens the same door,
+          and the old form is under "Old send options" inside it. */}
+      {mode === "legacy" && (
       <button
         type="button"
         onClick={onFillApplication}
@@ -82,6 +107,8 @@ export default function AppSendButtons({
       >
         <DocumentTextIcon className="w-4 h-4" /> Fill it in for them first
       </button>
+      )}
+      </OldSendOptions>
     </div>
   );
 }

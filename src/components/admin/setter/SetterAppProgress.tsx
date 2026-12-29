@@ -23,6 +23,8 @@ import {
   type CompletenessResult,
 } from "@/lib/applicationCompleteness";
 import MerchantApplicationModal from "@/components/admin/MerchantApplicationModal";
+import { ApplicationDoor } from "@/components/admin/application/ApplicationDoor";
+import { useApplicationSendMode } from "@/hooks/useApplicationSendMode";
 import { ensureDealStageAtLeast } from "@/services/dealService";
 import ApplicationSignatureBadge from "@/components/admin/ApplicationSignatureBadge";
 import useApplicationSignatures from "@/hooks/useApplicationSignatures";
@@ -100,6 +102,9 @@ export default function SetterAppProgress({ deal, onRefresh, onStatus }: Props) 
     void load();
   }, [load]);
 
+  // One application (application_send_mode ≠ legacy) → the button just says so.
+  const sendMode = useApplicationSendMode();
+
   // ── Header row is shared across states ──
   const openBtn = (
     <button
@@ -108,9 +113,26 @@ export default function SetterAppProgress({ deal, onRefresh, onStatus }: Props) 
       className="inline-flex items-center gap-1.5 rounded-lg bg-ocean-blue px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-ocean-blue/90"
     >
       <PencilSquareIcon className="w-4 h-4" />
-      {state.phase === "ready" && state.result.filled > 0 ? "Continue application" : "Fill out application"}
+      {sendMode !== "legacy" ? "Application" : state.phase === "ready" && state.result.filled > 0 ? "Continue application" : "Fill out application"}
     </button>
   );
+
+  const closeApp = () => {
+    setShowApp(false);
+    // Re-read the draft on close — the setter may have saved.
+    void load();
+  };
+  const sentApp = async () => {
+    setShowApp(false);
+    await ensureDealStageAtLeast(deal, "application_sent");
+    onRefresh();
+    void load();
+  };
+  const savedApp = async () => {
+    await ensureDealStageAtLeast(deal, "qualifying");
+    onRefresh();
+    void load();
+  };
 
   let body: React.ReactNode;
 
@@ -234,24 +256,12 @@ export default function SetterAppProgress({ deal, onRefresh, onStatus }: Props) 
       {body}
 
       {showApp && (
-        <MerchantApplicationModal
-          deal={deal}
-          onClose={() => {
-            setShowApp(false);
-            // Re-read the draft on close — the setter may have saved.
-            void load();
-          }}
-          onSent={async () => {
-            setShowApp(false);
-            await ensureDealStageAtLeast(deal, "application_sent");
-            onRefresh();
-            void load();
-          }}
-          onSaved={async () => {
-            await ensureDealStageAtLeast(deal, "qualifying");
-            onRefresh();
-            void load();
-          }}
+        <ApplicationDoor
+          dealId={deal.id}
+          onClose={closeApp}
+          onSent={() => void sentApp()}
+          onSaved={() => void savedApp()}
+          legacy={<MerchantApplicationModal deal={deal} onClose={closeApp} onSent={sentApp} onSaved={savedApp} />}
         />
       )}
     </div>

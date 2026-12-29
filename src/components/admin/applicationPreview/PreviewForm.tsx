@@ -5,6 +5,7 @@
 //
 // An SSN is never drawn on screen: its box hides what is typed and the readout
 // under it shows only •••-••-1234.
+import type { ReactNode } from "react";
 import { maskSsn, ssnStatus, type Answers, type FieldDef, type FieldGroup, type Flag, type Stage } from "@/lib/universalApp";
 import { LEVEL_CLS, fieldDomId } from "./tokens";
 import { CARD, H2, INPUT, LevelChip, MUTED, StageBadge } from "./ui";
@@ -162,6 +163,7 @@ export function StaffForm({
   funderStage,
   funderLabel,
   onChange,
+  renderControl,
 }: {
   fields: FieldDef[];
   answers: Answers;
@@ -171,6 +173,8 @@ export function StaffForm({
   funderStage: Map<string, Stage>;
   funderLabel: string;
   onChange: (key: string, v: Value) => void;
+  /** The live application draws some boxes itself (an SSN it never holds; a save error). undefined → the usual box. */
+  renderControl?: (f: FieldDef, value: Value, onChange: (v: Value) => void) => ReactNode | undefined;
 }) {
   // The qualifying questions come first, whatever section they belong to.
   const first = fields.filter((f) => f.requiredAt === "qualify" || f.askedAt === "qualify");
@@ -204,7 +208,7 @@ export function StaffForm({
                 <StageBadge stage={f.requiredAt} askedAt={f.askedAt} />
               )}
             </div>
-            <FieldControl f={f} value={answers[f.key]} onChange={(v) => onChange(f.key, v)} />
+            {renderControl?.(f, answers[f.key], (v) => onChange(f.key, v)) ?? <FieldControl f={f} value={answers[f.key]} onChange={(v) => onChange(f.key, v)} />}
             {f.help && <p className={`mt-1 ${MUTED}`}>{f.help}</p>}
             {flags.map((fl) => (
               <InlineFlag key={fl.id} flag={fl} funderLabel={fl.funder ? (funderLabels[fl.funder] ?? fl.funder) : null} />

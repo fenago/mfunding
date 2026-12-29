@@ -72,6 +72,8 @@ import CallHistoryPanel from "../../components/admin/CallHistoryPanel";
 import LeadGradeChip from "../../components/admin/LeadGradeChip";
 import EnrichmentCard from "../../components/admin/EnrichmentCard";
 import AppSendButtons from "../../components/admin/AppSendButtons";
+import { ApplicationButton, ApplicationDoor, OldSendOptions } from "../../components/admin/application/ApplicationDoor";
+import { useApplicationSendMode } from "../../hooks/useApplicationSendMode";
 import BookAppointmentControl from "../../components/admin/BookAppointmentControl";
 import { getDealStats, getAllDeals, getDealById, updateDealStatus, updateCustomerAdditionalEmails, updateCustomerAdditionalPhones, addDealNote, syncDealNoteToGhl, isHumanNoteSubject, CLOSER_NOTE_SUBJECT, listActiveCloserOptions, reassignDealCloser, updateDealProducts, fetchHandoffStates, setHandoffDropFlag, updateExistingPositions, resyncDealPositions, setContactDnd, type CloserOption } from "../../services/dealService";
 import { useLeadAlerts } from "../../context/LeadAlertContext";
@@ -1519,6 +1521,12 @@ export default function PlaybooksPage() {
           then send it to the merchant to e-sign — replaces the old "open the GHL
           contact" busywork on the Send-the-application step. */}
       {showApplication && deal && (
+        <ApplicationDoor
+          dealId={deal.id}
+          onClose={() => setShowApplication(false)}
+          onSent={() => { setShowApplication(false); refreshDeal(deal.id); }}
+          onSaved={() => refreshDeal(deal.id)}
+          legacy={
         <MerchantApplicationModal
           deal={deal}
           onClose={() => setShowApplication(false)}
@@ -1527,6 +1535,8 @@ export default function PlaybooksPage() {
              the deal WITHOUT closing the modal so the header behind it stops showing
              the old number the moment the closer saves the new one. */
           onSaved={() => refreshDeal(deal.id)}
+        />
+          }
         />
       )}
 
@@ -5175,6 +5185,9 @@ function StepCard({
   onSendPartial: (resend: boolean) => void;
 }) {
   const tone = step.tone ? toneStyles[step.tone] : null;
+  // application_send_mode: "legacy" = today's send buttons, untouched. Otherwise the
+  // one "Application" button leads and the old ones fold under "Old send options".
+  const sendMode = useApplicationSendMode();
 
   // When did the deal reach this step's stage? (e.g. when the docs were sent)
   const tsCol = step.stageKey ? STAGE_DONE_AT[step.stageKey] : undefined;
@@ -5451,11 +5464,18 @@ function StepCard({
               onFillApplication={onFillApplication}
               doNotContact={deal?.customer?.do_not_contact}
             />
+            {sendMode === "legacy" ? (
             <p className="mt-1.5 text-[11px] text-gray-500 dark:text-gray-400">
               Three ways to send: <b>Send partial</b> prefills what the lead told us and the merchant completes the
               rest — the fastest path, use it by default. <b>Send blank</b> emails the empty application for them to
               fill entirely. <b>Fill it in for them first</b> is white-glove — you type everything, they just sign.
             </p>
+            ) : (
+            <p className="mt-1.5 text-[11px] text-gray-500 dark:text-gray-400">
+              One way to send: <b>Application</b> opens the form — fill in what you know, then <b>Send application</b>{" "}
+              emails the merchant <b>one link</b>. They are asked only what is still missing, then they sign.
+            </p>
+            )}
           </div>
         )}
 
@@ -5526,6 +5546,7 @@ function StepCard({
               reached them — <b>send it below</b>.
             </p>
             <div className="flex flex-wrap items-center gap-3">
+              <OldSendOptions mode={sendMode} primary={<ApplicationButton onClick={onFillApplication} size="sm" title="Open the application — check what is filled in, then send or resend the one link" />}>
               <button
                 type="button"
                 onClick={() => onSendDocs(true)}
@@ -5534,6 +5555,7 @@ function StepCard({
               >
                 ↻ Resend original docs
               </button>
+              {sendMode === "legacy" && (
               <button
                 type="button"
                 onClick={onFillApplication}
@@ -5542,6 +5564,8 @@ function StepCard({
               >
                 ✍️ Fill &amp; resend
               </button>
+              )}
+              </OldSendOptions>
               {deal?.ghl_contact_id ? (
                 <a
                   href={`https://app.vibereach.io/v2/location/${GHL_LOCATION}/contacts/detail/${deal.ghl_contact_id}`}
@@ -5624,6 +5648,7 @@ function StepCard({
                   : <>📨 Sent to e-sign{doneAt ? ` ${fmtWhen(doneAt)}` : ""} — read back from GHL:{" "}</>}
                 <b>{docEvidence.names.join(", ")}</b>
               </span>
+              <OldSendOptions mode={sendMode} primary={<ApplicationButton onClick={onFillApplication} size="sm" title="Open the application — check what is filled in, then send or resend the one link" />}>
               <button
                 type="button"
                 onClick={() => onSendDocs(true)}
@@ -5632,6 +5657,7 @@ function StepCard({
               >
                 ↻ Resend original docs
               </button>
+              {sendMode === "legacy" && (
               <button
                 type="button"
                 onClick={onFillApplication}
@@ -5640,6 +5666,8 @@ function StepCard({
               >
                 ✍️ Fill &amp; resend
               </button>
+              )}
+              </OldSendOptions>
             </div>
             <p className="text-[11px] text-gray-500 dark:text-gray-400">
               Those are the documents VibeReach holds for this merchant, read back after the fact —{" "}

@@ -28,6 +28,7 @@ import { mustWrite, tryWrite } from "@/supabase/writes";
 import { normalizePhoneForStorage } from "@/lib/phone";
 import { REQUIRED_APPLICATION_FIELDS } from "@/lib/applicationCompleteness";
 import { applyAppAutofill } from "@/lib/appAutofill";
+import { seedApplicationFields, txt } from "@/lib/applicationSeed";
 import { dealFieldOf } from "@/lib/maskedDeal";
 import { updateDealStatus, updateCustomerAdditionalEmails } from "../../services/dealService";
 import EnrichmentCard, { type EnrichmentUseField } from "./EnrichmentCard";
@@ -191,54 +192,8 @@ const ENTITY_TYPES = [
 // again while the merchant is on the phone is how you get typos on a contract — and
 // how you lose the call. We seed, the closer confirms.
 
-const txt = (v: unknown) => String(v ?? "").trim();
-
-/** "$125,000" → "125000". Anything with no number in it ("N/A") → "". */
-function money(v: unknown): string {
-  const raw = txt(v);
-  if (!raw) return "";
-  const n = raw.replace(/[^0-9.]/g, "");
-  if (!n || !Number.isFinite(Number(n))) return "";
-  return String(Number(n));
-}
-
-/** The vendor's count/balance answers come through as "N/A" | "No" | a number.
- * "N/A" and "No" mean NONE — i.e. 0. They must never reach a funding application
- * as the literal string "No". */
-function countOrZero(v: unknown): string {
-  const raw = txt(v);
-  if (!raw) return "";
-  if (/^(n\/?a|no|none)$/i.test(raw)) return "0";
-  return money(raw);
-}
-
-/** "Carlton Rankin" → { first: "Carlton", last: "Rankin" } (split on the LAST space,
- * so "Mary Anne Vandermeer" keeps "Mary Anne" as the first name). */
-function splitName(v: unknown): { first: string; last: string } {
-  const raw = txt(v).replace(/\s+/g, " ");
-  if (!raw) return { first: "", last: "" };
-  const i = raw.lastIndexOf(" ");
-  if (i < 0) return { first: raw, last: "" };
-  return { first: raw.slice(0, i), last: raw.slice(i + 1) };
-}
-
-/** "7 Years" / "18 Months" → an APPROXIMATE start date (today minus that span).
- *
- * This is an ESTIMATE, never a fact: the vendor asked "how long have you owned it",
- * not "what is your incorporation date". It is written into the field so the closer
- * SEES it and can correct it on the call (the field carries a hint saying so), rather
- * than being asserted silently onto a legal document. Unparseable → "", because an
- * empty field a closer must fill beats a wild guess they might not notice. */
-function startDateFromTenure(v: unknown): string {
-  const m = txt(v).match(/^(\d+(?:\.\d+)?)\s*(years?|yrs?|months?|mos?)\b/i);
-  if (!m) return "";
-  const n = parseFloat(m[1]);
-  if (!Number.isFinite(n) || n <= 0) return "";
-  const months = /^(y)/i.test(m[2]) ? Math.round(n * 12) : Math.round(n);
-  const d = new Date();
-  d.setMonth(d.getMonth() - months);
-  return d.toISOString().slice(0, 10);
-}
+// The seeding rules live in @/lib/applicationSeed (one copy, shared with the
+// universal application).
 
 // Which tab each required field lives on — powers the per-tab "N missing" badge.
 const TAB_OF: Partial<Record<keyof AppForm, Tab>> = {
@@ -532,54 +487,10 @@ export default function MerchantApplicationModal({
         const dealAskField = dealFieldOf<number>(deal, "amount_requested");
         const dealAskSeed =
           dealAskField.kind === "value" && dealAskField.value != null ? String(dealAskField.value) : "";
-        const name = splitName(q.contact_name);
-        const tenure = txt(q.time_as_owner);
-        const startEst = startDateFromTenure(tenure);
-
-        // First non-empty wins.
-        const pick = (...vals: (string | null | undefined)[]) =>
-          vals.find((v) => txt(v) !== "") ?? "";
-
-        const seeded: AppForm = {
-          ...EMPTY,
-          business_legal_name: pick(cust?.business_name, txt(q.company)),
-          business_email: pick(cust?.email, txt(q.email)),
-          business_phone: pick(cust?.phone, txt(q.phone)),
-          /* Address was never seeded — not the street, city or ZIP — even when
-             customers.address_* was fully populated (it is, on every UCC-sourced
-             lead). All three are REQUIRED for 04B, so the closer was retyping an
-             address the record already held, mid-call, off a screen that was
-             showing it to them two lines up.
-
-             Street/city/ZIP come from the customer ONLY: lead_qual carries `state`
-             but has no address, city or zip key on any of the 154 rows that have
-             one, so a fallback there would be dead code implying a source that
-             does not exist. */
-          business_address: txt(cust?.address_street),
-          business_city: txt(cust?.address_city),
-          business_state: pick(cust?.address_state, txt(q.state)).toUpperCase().slice(0, 2),
-          business_zip: txt(cust?.address_zip),
-          business_start_date: startEst,
-          industry: pick(cust?.industry, txt(q.industry)),
-          owner_first_name: pick(cust?.first_name, name.first),
-          owner_last_name: pick(cust?.last_name, name.last),
-          owner_email: pick(cust?.email, txt(q.email)),
-          owner_phone: pick(cust?.phone, txt(q.phone)),
-          // is_owner was "Yes" on 100% of real leads — seed the common case, editable.
-          owner_title: "Owner",
-          owner_ownership_pct: "100",
-          amount_requested: pick(
-            dealAskSeed,
-            money(q.requested_amount),
-          ),
-          use_of_funds: pick(deal.use_of_funds, txt(q.use_of_funds)),
-          monthly_revenue: pick(
-            cust?.monthly_revenue != null ? String(cust.monthly_revenue) : "",
-            money(q.monthly_deposits),
-          ),
-          existing_positions: countOrZero(q.open_positions),
-          existing_balance: countOrZero(q.positions_balance),
-        };
+        const { fields: seedFields, tenure, startEst } = seedApplicationFields({
+          cust, dealAsk: dealAskSeed, dealUseOfFunds: deal.use_of_funds, q,
+        });
+        const seeded: AppForm = { ...EMPTY, ...seedFields };
         // Autofill rules (fill-empties only): bank placeholders, home address
         // mirrored from the business address, entity type inferred from the name.
         const filled = applyAppAutofill(seeded);

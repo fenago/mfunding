@@ -44,6 +44,7 @@ import OptinPage from "../pages/OptinPage.tsx";
 import ApplyPage from "../pages/ApplyPage.tsx";
 import SendAppPage from "../pages/SendAppPage.tsx";
 import ConnectBankPage from "../pages/ConnectBankPage.tsx";
+import ApplicationPage from "../pages/ApplicationPage.tsx";
 import MCAFundingCalculatorPage from "../pages/calculators/MCAFundingCalculatorPage.tsx";
 import MCACostCalculatorPage from "../pages/calculators/MCACostCalculatorPage.tsx";
 import CloserEarningsCalculatorPage from "../pages/calculators/CloserEarningsCalculatorPage.tsx";
@@ -291,6 +292,13 @@ export const routes: RouteObject[] = [
         // shows the "thanks for signing" + email-only state without a token.
         path: "/connect-bank",
         element: <ConnectBankPage />,
+      },
+      {
+        // Public, tokenized application page (logged out) — the one link staff
+        // send with "Send application". The merchant answers only what is still
+        // missing, reviews, and goes on to sign.
+        path: "/application/:token",
+        element: <ApplicationPage />,
       },
       {
         path: "/calculators/how-much-can-i-get",

@@ -40,6 +40,8 @@ import {
 import SchedulePicker from "./SchedulePicker";
 import GateTracker from "./GateTracker";
 import QuickAppModal from "./QuickAppModal";
+import { ApplicationDoor } from "../application/ApplicationDoor";
+import { useApplicationSendMode } from "@/hooks/useApplicationSendMode";
 import MerchantLinksMenu from "../MerchantLinksMenu";
 import RequestBankStatements from "../RequestBankStatements";
 import {
@@ -324,6 +326,8 @@ export default function ProcessorDetailDrawer({
   const [noGoOpen, setNoGoOpen] = useState(false);
   const [noGoReason, setNoGoReason] = useState("");
   const [quickApp, setQuickApp] = useState(false);
+  // application_send_mode: anything but "legacy" → the button opens the one application.
+  const sendMode = useApplicationSendMode();
   const fundersRef = useRef<HTMLDivElement | null>(null);
   // Has this deal gone out to any funder? Gates the funder workspace below.
   //
@@ -784,7 +788,7 @@ export default function ProcessorDetailDrawer({
                 onClick={() => setQuickApp(true)}
                 className="flex-1 inline-flex items-center justify-center gap-2 text-sm font-bold px-3 py-2.5 rounded-lg bg-amber-500 text-white hover:bg-amber-600"
               >
-                <BoltIcon className="w-4 h-4" /> Quick App — fast fill + send
+                <BoltIcon className="w-4 h-4" /> {sendMode !== "legacy" ? "Application — fill in, then send one link" : "Quick App — fast fill + send"}
               </button>
               {/* The two links the processor texts a merchant: their application
                   (the per-recipient signing link — opens and signs with no
@@ -1649,10 +1653,19 @@ export default function ProcessorDetailDrawer({
 
       {/* Quick App — mandatory-only fast application. Re-reads the deal on save. */}
       {quickApp && dealId && (
+        <ApplicationDoor
+          dealId={dealId}
+          legacyLabel="Old quick application"
+          onClose={() => setQuickApp(false)}
+          onSaved={() => { onChanged(); void load(); }}
+          onSent={() => { onChanged(); void load(); }}
+          legacy={
         <QuickAppModal
           dealId={dealId}
           onClose={() => setQuickApp(false)}
           onSaved={() => { onChanged(); void load(); }}
+        />
+          }
         />
       )}
     </div>
