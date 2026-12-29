@@ -115,12 +115,12 @@ const CSS = `
 .osw-step-live{border-color:rgba(246,178,75,.35)}
 
 .osw-step-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}
-.osw-n{font-family:'Anton',sans-serif;font-size:clamp(40px,4.5vw,56px);line-height:.8;color:var(--tx)}
+.osw-n{font-family:'Anton','Anton Fallback',sans-serif;font-size:clamp(40px,4.5vw,56px);line-height:.8;color:var(--tx)}
 .osw-step-done .osw-n{color:var(--go-text);text-shadow:0 0 34px rgba(22,217,146,.28)}
 .osw-step-live .osw-n{color:var(--amber);text-shadow:0 0 34px rgba(246,178,75,.24)}
-.osw-arrow{font-family:'Space Mono',monospace;font-size:20px;color:var(--faint)}
+.osw-arrow{font-family:'Space Mono','Space Mono Fallback',monospace;font-size:20px;color:var(--faint)}
 
-.osw-step-title{display:flex;align-items:center;gap:9px;font-family:'Space Mono',monospace;
+.osw-step-title{display:flex;align-items:center;gap:9px;font-family:'Space Mono','Space Mono Fallback',monospace;
   font-weight:700;font-size:15px;letter-spacing:.06em;color:var(--tx);margin-bottom:10px}
 .osw-tick{font-size:14px}
 .osw-pulse{width:9px;height:9px;border-radius:50%;background:var(--amber);
@@ -128,7 +128,7 @@ const CSS = `
 
 .osw-desc{font-size:15px;line-height:1.55;color:var(--lede);margin:0 0 18px}
 
-.osw-chip{font-family:'Space Mono',monospace;font-size:12px;letter-spacing:.08em;
+.osw-chip{font-family:'Space Mono','Space Mono Fallback',monospace;font-size:12px;letter-spacing:.08em;
   border:1px solid var(--hair);border-radius:999px;padding:7px 14px;display:inline-flex;
   color:var(--muted)}
 .osw-step-done .osw-chip{color:var(--go-text);border-color:rgba(22,217,146,.32);background:rgba(22,217,146,.06)}
@@ -136,7 +136,7 @@ const CSS = `
 
 /* footer CTA row */
 .osw-foot{display:flex;align-items:center;gap:22px;flex-wrap:wrap;margin-top:44px}
-.osw-fine{font-family:'Space Mono',monospace;font-size:12px;letter-spacing:.05em;color:var(--muted);margin:0}
+.osw-fine{font-family:'Space Mono','Space Mono Fallback',monospace;font-size:12px;letter-spacing:.05em;color:var(--muted);margin:0}
 
 @media (max-width:820px){
   .osw-board{grid-template-columns:1fr;gap:14px}

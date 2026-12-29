@@ -110,7 +110,7 @@ const CSS = `
   border:1px solid var(--hair);border-radius:999px;padding:5px 13px;
 }
 .osart-title{
-  font-family:'Anton',sans-serif;font-weight:400;text-transform:uppercase;letter-spacing:.006em;
+  font-family:'Anton','Anton Fallback',sans-serif;font-weight:400;text-transform:uppercase;letter-spacing:.006em;
   line-height:.98;font-size:clamp(30px,5vw,50px);color:var(--tx);margin:18px 0 0;
 }
 .osart-byline{margin-top:18px;font-size:12.5px;letter-spacing:.06em;color:var(--faint);display:flex;gap:9px;align-items:center}
@@ -122,7 +122,7 @@ const CSS = `
 /* long-form body — plain text (whitespace preserved) rendered as a calm reading measure */
 .osart-body{
   margin-top:38px;
-  font-family:'Inter',sans-serif;font-size:18px;line-height:1.75;color:var(--lede);
+  font-family:'Inter','Inter Fallback',sans-serif;font-size:18px;line-height:1.75;color:var(--lede);
   white-space:pre-wrap;letter-spacing:.002em;
 }
 .osart-body strong{color:var(--tx);font-weight:600}

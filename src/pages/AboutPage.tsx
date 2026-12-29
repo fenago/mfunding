@@ -224,13 +224,13 @@ const ABOUT_CSS = `
   border:1px solid var(--hair);border-radius:12px;overflow:hidden}
 .ab-stat{background:linear-gradient(180deg,var(--panel),var(--panel2));padding:26px 24px;
   display:flex;flex-direction:column;gap:8px}
-.ab-stat-val{font-family:'Anton',sans-serif;font-size:clamp(28px,3.4vw,40px);line-height:1;color:var(--go-text)}
-.ab-stat-label{font-family:'Space Mono',monospace;font-size:11px;letter-spacing:.14em;color:var(--muted)}
+.ab-stat-val{font-family:'Anton','Anton Fallback',sans-serif;font-size:clamp(28px,3.4vw,40px);line-height:1;color:var(--go-text)}
+.ab-stat-label{font-family:'Space Mono','Space Mono Fallback',monospace;font-size:11px;letter-spacing:.14em;color:var(--muted)}
 
 /* story */
 .ab-storyhead{max-width:44em;margin-bottom:36px}
 .ab-boardtop{display:flex;align-items:center;justify-content:space-between;gap:16px;
-  font-family:'Space Mono',monospace;font-size:12px;letter-spacing:.14em;color:var(--muted);
+  font-family:'Space Mono','Space Mono Fallback',monospace;font-size:12px;letter-spacing:.14em;color:var(--muted);
   padding:0 2px 12px;border-bottom:1px solid var(--hair);margin-bottom:2px}
 .ab-boardnote{color:var(--faint)}
 .ab-storygrid{display:grid;gap:1px;background:var(--hair);border:1px solid var(--hair);border-top:none}
@@ -240,13 +240,13 @@ const ABOUT_CSS = `
 .ab-storyrow::before{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--go);opacity:0;transition:opacity .18s}
 .ab-storyrow:hover{box-shadow:inset 0 0 0 1px rgba(22,217,146,.3)}
 .ab-storyrow:hover::before{opacity:1}
-.ab-storycode{font-family:'Space Mono',monospace;font-size:12px;color:var(--faint);letter-spacing:.06em}
-.ab-storywho{font-family:'Space Mono',monospace;font-weight:700;font-size:13px;letter-spacing:.1em;color:var(--go-text)}
+.ab-storycode{font-family:'Space Mono','Space Mono Fallback',monospace;font-size:12px;color:var(--faint);letter-spacing:.06em}
+.ab-storywho{font-family:'Space Mono','Space Mono Fallback',monospace;font-weight:700;font-size:13px;letter-spacing:.1em;color:var(--go-text)}
 .ab-storypain{font-size:15px;color:var(--lede);line-height:1.5}
 .ab-storyclose{margin-top:34px;max-width:44em}
 .ab-closelede{font-size:18px;line-height:1.6;color:var(--lede);margin:0 0 18px}
 .ab-closelede strong{color:var(--tx);font-weight:600}
-.ab-closego{font-family:'Anton',sans-serif;text-transform:uppercase;letter-spacing:.006em;
+.ab-closego{font-family:'Anton','Anton Fallback',sans-serif;text-transform:uppercase;letter-spacing:.006em;
   font-size:clamp(22px,2.6vw,30px);line-height:1.05;color:var(--tx);margin:0}
 
 /* team */
@@ -256,20 +256,20 @@ const ABOUT_CSS = `
 .ab-photo{position:relative;height:280px;background:linear-gradient(135deg,var(--ink2),var(--panel));overflow:hidden}
 .ab-photo-img{width:100%;height:100%;object-fit:cover;object-position:top}
 .ab-photo-fallback{position:absolute;inset:0;display:none;align-items:center;justify-content:center}
-.ab-initials{font-family:'Anton',sans-serif;font-size:40px;color:var(--go-text);
+.ab-initials{font-family:'Anton','Anton Fallback',sans-serif;font-size:40px;color:var(--go-text);
   width:96px;height:96px;display:grid;place-items:center;border-radius:50%;
   background:rgba(22,217,146,.1);border:1px solid rgba(22,217,146,.3)}
-.ab-teamname{font-family:'Anton',sans-serif;font-size:22px;letter-spacing:.01em;margin:22px 26px 4px;color:var(--tx)}
-.ab-teamrole{font-family:'Space Mono',monospace;font-size:11px;letter-spacing:.12em;color:var(--go-text);margin:0 26px 12px}
+.ab-teamname{font-family:'Anton','Anton Fallback',sans-serif;font-size:22px;letter-spacing:.01em;margin:22px 26px 4px;color:var(--tx)}
+.ab-teamrole{font-family:'Space Mono','Space Mono Fallback',monospace;font-size:11px;letter-spacing:.12em;color:var(--go-text);margin:0 26px 12px}
 .ab-teambio{font-size:14.5px;line-height:1.55;color:var(--lede);margin:0 26px 26px}
 
 /* values */
 .ab-valhead{margin-bottom:34px}
 .ab-valgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}
 .ab-valcard{display:flex;flex-direction:column}
-.ab-valcode{font-family:'Anton',sans-serif;font-size:34px;line-height:1;color:var(--go-text);
+.ab-valcode{font-family:'Anton','Anton Fallback',sans-serif;font-size:34px;line-height:1;color:var(--go-text);
   text-shadow:0 0 34px rgba(22,217,146,.24);margin-bottom:14px}
-.ab-valtitle{font-family:'Space Mono',monospace;font-weight:700;font-size:15px;letter-spacing:.04em;color:var(--tx);margin:0 0 10px}
+.ab-valtitle{font-family:'Space Mono','Space Mono Fallback',monospace;font-weight:700;font-size:15px;letter-spacing:.04em;color:var(--tx);margin:0 0 10px}
 .ab-valbody{font-size:14.5px;line-height:1.55;color:var(--lede);margin:0}
 
 /* why */

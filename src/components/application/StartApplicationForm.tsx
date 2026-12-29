@@ -231,7 +231,7 @@ const SA_CSS = `
 .sa-root{--sa-panel:var(--panel,#FFFFFF);--sa-field:var(--ink2,#FBF8F1);--sa-hair:var(--hair,rgba(14,24,34,.14));
   --sa-tx:var(--tx,#101B26);--sa-muted:var(--muted,#586674);--sa-lede:var(--lede,#3B4A57);
   --sa-go:var(--go,#0BA968);--sa-go-text:var(--go-text,#0A7A42);--sa-on-go:var(--on-green,#06231A);--sa-red:#B42318;
-  font-family:'Inter',system-ui,sans-serif;color:var(--sa-tx);text-align:left}
+  font-family:'Inter','Inter Fallback',system-ui,sans-serif;color:var(--sa-tx);text-align:left}
 .dark .sa-root{--sa-panel:var(--panel,#111A2C);--sa-field:var(--ink2,#0E1524);--sa-hair:var(--hair,rgba(255,255,255,.09));
   --sa-tx:var(--tx,#E9EEF2);--sa-muted:var(--muted,#8695A6);--sa-lede:var(--lede,#C4CFDA);
   --sa-go:var(--go,#16D992);--sa-go-text:var(--go-text,#16D992);--sa-red:#FF8A80}

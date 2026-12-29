@@ -65,12 +65,12 @@ const CSS = `
 }
 .oslegal-eyedot{width:8px;height:8px;border-radius:9px;background:var(--go);box-shadow:0 0 0 4px rgba(22,217,146,.16)}
 .oslegal-title{
-  font-family:'Anton',sans-serif;font-weight:400;text-transform:uppercase;letter-spacing:.006em;
+  font-family:'Anton','Anton Fallback',sans-serif;font-weight:400;text-transform:uppercase;letter-spacing:.006em;
   line-height:.96;font-size:clamp(34px,5.6vw,56px);color:var(--tx);margin:0;
 }
 .oslegal-updated{margin:20px 0 0;font-size:12px;letter-spacing:.08em;color:var(--faint)}
 
-.oslegal-body{font-family:'Inter',sans-serif}
+.oslegal-body{font-family:'Inter','Inter Fallback',sans-serif}
 .oslegal-intro{font-size:18px;line-height:1.7;color:var(--lede);margin:0 0 34px}
 .oslegal-intro strong{color:var(--tx);font-weight:600}
 
@@ -79,7 +79,7 @@ const CSS = `
 }
 .oslegal-section:first-of-type{border-top:none;padding-top:0}
 .oslegal-h2{
-  font-family:'Space Mono',monospace;font-size:13px;letter-spacing:.14em;text-transform:uppercase;
+  font-family:'Space Mono','Space Mono Fallback',monospace;font-size:13px;letter-spacing:.14em;text-transform:uppercase;
   color:var(--go-text);margin:0 0 16px;font-weight:700;
 }
 .oslegal-p{font-size:16.5px;line-height:1.7;color:var(--lede);margin:0 0 16px}

@@ -73,8 +73,8 @@ const CSS = `
 .osfoot{background:var(--ink);border-top:1px solid var(--hair);padding:44px 0 40px}
 .osfoot-row{display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap;margin-bottom:24px}
 .osfoot-brand{display:flex;align-items:center;gap:12px}
-.osfoot-mark{font-family:'Anton',sans-serif;font-size:18px;width:34px;height:34px;display:grid;place-items:center;color:var(--on-green);background:var(--go);border-radius:8px}
-.osfoot-name{font-family:'Anton',sans-serif;font-size:18px;letter-spacing:.02em}
+.osfoot-mark{font-family:'Anton','Anton Fallback',sans-serif;font-size:18px;width:34px;height:34px;display:grid;place-items:center;color:var(--on-green);background:var(--go);border-radius:8px}
+.osfoot-name{font-family:'Anton','Anton Fallback',sans-serif;font-size:18px;letter-spacing:.02em}
 .osfoot-sub{font-size:11px;color:var(--faint);margin-top:2px}
 .osfoot-links{display:flex;gap:22px;flex-wrap:wrap}
 .osfoot-links a{color:var(--muted);text-decoration:none;font-size:14px}

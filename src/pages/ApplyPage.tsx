@@ -54,11 +54,13 @@ function StartApplyPage() {
       <SEO title="Apply for Business Funding" description="Start your business funding request in a few quick answers. No upfront fees." keywords="apply for business funding, business funding application" />
       <ScrollToTop />
       <OSNav />
-      <OSSection tone="ink">
-        <div style={{ maxWidth: 560, margin: "0 auto" }}>
-          <StartApplicationForm product={product} campaign={new URLSearchParams(search).get("campaign")} />
-        </div>
-      </OSSection>
+      <main>
+        <OSSection tone="ink">
+          <div style={{ maxWidth: 560, margin: "0 auto" }}>
+            <StartApplicationForm product={product} campaign={new URLSearchParams(search).get("campaign")} />
+          </div>
+        </OSSection>
+      </main>
       <OSFooter />
     </div>
   );
@@ -128,6 +130,7 @@ function LegacyApplyPage() {
       <ScrollToTop />
       <OSNav />
 
+      <main>
       <OSSection tone="ink">
         <div className="apply-wrap">
           {submitted ? (
@@ -210,6 +213,7 @@ function LegacyApplyPage() {
           )}
         </div>
       </OSSection>
+      </main>
 
       <OSFooter />
     </div>
@@ -231,7 +235,7 @@ const APPLY_CSS = `
 .apply-field-full{grid-column:1 / -1}
 .apply-label{font-size:12px;letter-spacing:.02em;color:var(--muted);font-weight:500;margin-bottom:6px}
 .apply-input{width:100%;padding:11px 13px;border-radius:9px;border:1px solid var(--hair);
-  background:var(--ink2);color:var(--tx);font-size:14px;font-family:'Inter',sans-serif;outline:none;transition:border-color .15s}
+  background:var(--ink2);color:var(--tx);font-size:14px;font-family:'Inter','Inter Fallback',sans-serif;outline:none;transition:border-color .15s}
 .apply-input:focus{border-color:var(--go)}
 
 .apply-bank{margin-top:18px;border:1px solid var(--hair);border-radius:11px;padding:16px;background:rgba(22,217,146,.035)}
@@ -246,7 +250,7 @@ const APPLY_CSS = `
 
 .apply-success{text-align:center}
 .apply-success-ico{width:56px;height:56px;color:var(--go-text);margin:0 auto 14px}
-.apply-h1{font-family:'Anton',sans-serif;font-weight:400;text-transform:uppercase;font-size:30px;color:var(--tx);margin:0 0 10px;letter-spacing:.01em}
+.apply-h1{font-family:'Anton','Anton Fallback',sans-serif;font-weight:400;text-transform:uppercase;font-size:30px;color:var(--tx);margin:0 0 10px;letter-spacing:.01em}
 .apply-sub{font-size:15px;line-height:1.65;color:var(--lede);max-width:40em;margin:0 auto}
 .apply-pipeline{margin-top:28px;text-align:left}
 .apply-pipeline-label{font-size:11px;letter-spacing:.14em;color:var(--faint);text-align:center;margin-bottom:12px}

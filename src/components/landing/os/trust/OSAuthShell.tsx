@@ -53,15 +53,15 @@ const AUTH_CSS = `
   color:var(--muted);text-decoration:none;z-index:2}
 .os-auth-home:hover{color:var(--go-text)}
 .os-auth-brand{display:flex;align-items:center;gap:11px;text-decoration:none;margin-bottom:28px}
-.os-auth-mark{font-family:'Anton',sans-serif;font-size:22px;width:38px;height:38px;display:grid;place-items:center;
+.os-auth-mark{font-family:'Anton','Anton Fallback',sans-serif;font-size:22px;width:38px;height:38px;display:grid;place-items:center;
   color:var(--on-green);background:var(--go);border-radius:9px}
-.os-auth-word{font-family:'Anton',sans-serif;font-size:24px;letter-spacing:.02em;color:var(--tx)}
+.os-auth-word{font-family:'Anton','Anton Fallback',sans-serif;font-size:24px;letter-spacing:.02em;color:var(--tx)}
 .os-auth-inner{width:100%}
 
 /* the OS auth card */
 .os-authcard{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--hair);
   border-radius:16px;padding:32px}
-.os-auth-title{font-family:'Anton',sans-serif;font-size:24px;letter-spacing:.01em;color:var(--tx);text-align:center;margin:0 0 8px}
+.os-auth-title{font-family:'Anton','Anton Fallback',sans-serif;font-size:24px;letter-spacing:.01em;color:var(--tx);text-align:center;margin:0 0 8px}
 .os-auth-sub{font-size:14px;line-height:1.5;color:var(--muted);text-align:center;margin:0 0 22px}
 .os-auth-link{color:var(--go-text);text-decoration:none;font-weight:600}
 .os-auth-link:hover{text-decoration:underline}
@@ -69,7 +69,7 @@ const AUTH_CSS = `
 
 /* shared control overrides — MerchantLoginLinkForm + team form use .input-field/.btn-primary */
 .os-root.os-auth .input-field{height:48px;width:100%;border:1px solid var(--hair);border-radius:10px;
-  padding:0 14px;font-size:15px;font-family:'Inter',sans-serif;background:var(--ink2);color:var(--tx);
+  padding:0 14px;font-size:15px;font-family:'Inter','Inter Fallback',sans-serif;background:var(--ink2);color:var(--tx);
   transition:border-color .15s,box-shadow .15s;box-shadow:none}
 .os-root.os-auth .input-field::placeholder{color:var(--faint)}
 .os-root.os-auth .input-field:focus{outline:none;border-color:var(--go-text);box-shadow:0 0 0 3px rgba(22,217,146,.12)}

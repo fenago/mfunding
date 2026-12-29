@@ -92,7 +92,7 @@ const CSS = `
 
 .osres-boardtop{
   display:flex;align-items:center;justify-content:space-between;gap:16px;
-  font-family:'Space Mono',monospace;font-size:12px;letter-spacing:.14em;color:var(--muted);
+  font-family:'Space Mono','Space Mono Fallback',monospace;font-size:12px;letter-spacing:.14em;color:var(--muted);
   padding:0 2px 12px;border-bottom:1px solid var(--hair);margin-bottom:24px;
 }
 .osres-boardnote{color:var(--faint)}

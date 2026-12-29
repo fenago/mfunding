@@ -124,13 +124,13 @@ const CSS = `
 }
 .osprod-badge{
   position:absolute;top:-9px;left:22px;
-  font-family:'Space Mono',monospace;font-size:10px;font-weight:700;letter-spacing:.14em;
+  font-family:'Space Mono','Space Mono Fallback',monospace;font-size:10px;font-weight:700;letter-spacing:.14em;
   color:var(--on-green);background:var(--go);padding:4px 9px;border-radius:6px;
   box-shadow:0 6px 16px -6px rgba(22,217,146,.6);
 }
 
 .osprod-name{
-  font-family:'Anton',sans-serif;font-weight:400;text-transform:uppercase;letter-spacing:.01em;
+  font-family:'Anton','Anton Fallback',sans-serif;font-weight:400;text-transform:uppercase;letter-spacing:.01em;
   font-size:22px;line-height:1.02;color:var(--tx);margin:2px 0 12px;
 }
 .osprod-blurb{font-size:14.5px;line-height:1.55;color:var(--muted);margin:0 0 20px;flex:1}
@@ -140,17 +140,17 @@ const CSS = `
   padding-top:14px;border-top:1px solid var(--hair);
 }
 .osprod-spec{
-  font-family:'Space Mono',monospace;font-weight:700;font-size:13px;letter-spacing:.03em;
+  font-family:'Space Mono','Space Mono Fallback',monospace;font-weight:700;font-size:13px;letter-spacing:.03em;
   color:var(--tx);
 }
 .osprod-see{
-  font-family:'Space Mono',monospace;font-size:11.5px;letter-spacing:.04em;color:var(--faint);
+  font-family:'Space Mono','Space Mono Fallback',monospace;font-size:11.5px;letter-spacing:.04em;color:var(--faint);
   display:inline-flex;align-items:center;gap:6px;transition:color .15s;white-space:nowrap;
 }
 
 .osprod-cta{display:flex;align-items:center;gap:20px;flex-wrap:wrap;margin-top:40px}
 .osprod-cta-fine{font-size:14px;color:var(--muted);margin:0}
-.osprod-fine{font-family:'Space Mono',monospace;font-size:11.5px;color:var(--faint);margin:20px 0 0}
+.osprod-fine{font-family:'Space Mono','Space Mono Fallback',monospace;font-size:11.5px;color:var(--faint);margin:20px 0 0}
 
 @media (max-width:900px){
   .osprod-grid{grid-template-columns:repeat(2,1fr)}

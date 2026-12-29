@@ -92,7 +92,7 @@ const RE_CSS = `
 .re-card-ico{width:48px;height:48px;border-radius:12px;display:grid;place-items:center;margin-bottom:18px;
   color:var(--go-text);background:rgba(22,217,146,.08);border:1px solid rgba(22,217,146,.22)}
 .re-card-svg{width:24px;height:24px}
-.re-card-name{font-family:'Anton',sans-serif;font-weight:400;text-transform:uppercase;letter-spacing:.01em;
+.re-card-name{font-family:'Anton','Anton Fallback',sans-serif;font-weight:400;text-transform:uppercase;letter-spacing:.01em;
   font-size:23px;line-height:1.03;color:var(--tx);margin:0 0 10px}
 .re-card-blurb{font-size:14.5px;line-height:1.55;color:var(--muted);margin:0 0 20px}
 .re-card-specs{margin:0 0 18px;padding:16px 0 4px;border-top:1px solid var(--hair);display:flex;flex-direction:column;gap:11px}

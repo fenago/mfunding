@@ -5,23 +5,20 @@
 // the clock/urgency. Anton (billboard display) + Inter (body) + Space Mono (data).
 //
 // Every section imports from here so the page reads as ONE system. Tokens live as CSS
-// variables on .os-root; components below compose them. Fonts load once via useOSFonts.
-import { useEffect, type ReactNode } from "react";
+// variables on .os-root; components below compose them.
+//
+// Fonts: the three faces are self-hosted (public/fonts/*.woff2) and declared with
+// @font-face in src/index.css, each with a metric-matched "<Name> Fallback" face so the
+// swap does not move the layout. Every font stack here must keep that fallback name:
+// 'Anton','Anton Fallback',sans-serif.
+import type { ReactNode } from "react";
 
-const FONT_HREF =
-  "https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap";
-
-/** Load the three faces once for the whole page. */
-export function useOSFonts() {
-  useEffect(() => {
-    if (document.getElementById("os-fonts")) return;
-    const link = document.createElement("link");
-    link.id = "os-fonts";
-    link.rel = "stylesheet";
-    link.href = FONT_HREF;
-    document.head.appendChild(link);
-  }, []);
-}
+/**
+ * Kept so the pages that call it need no change. It used to inject a Google Fonts
+ * stylesheet from JS, which arrived late and shifted the layout (CLS 0.18 on /apply).
+ * The faces now load with the page's own stylesheet, so there is nothing to do here.
+ */
+export function useOSFonts() {}
 
 // ── Primitives ──────────────────────────────────────────────────────────────
 
@@ -76,7 +73,7 @@ export const OS_CSS = `
   --go:#0BA968; --go-deep:#0A8F58; --go-text:#0A7A42; --amber:#B4740F; --amber-hi:#8A5A0C; --paper:#101B26;
   --on-green:#06231A; --shadow:rgba(16,24,34,.16);
   background:var(--ink); color:var(--tx);
-  font-family:'Inter',system-ui,sans-serif; -webkit-font-smoothing:antialiased;
+  font-family:'Inter','Inter Fallback',system-ui,sans-serif; -webkit-font-smoothing:antialiased;
   overflow-x:hidden;
 }
 .dark .os-root{
@@ -103,19 +100,19 @@ export const OS_CSS = `
 
 /* type primitives */
 .os-eyebrow{
-  font-family:'Space Mono',monospace; font-size:13px; letter-spacing:.18em;
+  font-family:'Space Mono','Space Mono Fallback',monospace; font-size:13px; letter-spacing:.18em;
   color:var(--muted); text-transform:uppercase; display:inline-flex; align-items:center; gap:10px; margin:0 0 20px;
 }
 .os-eyedot{width:8px;height:8px;border-radius:9px;background:var(--go);box-shadow:0 0 0 4px rgba(22,217,146,.16)}
 .os-display{
-  font-family:'Anton',sans-serif; font-weight:400; text-transform:uppercase;
+  font-family:'Anton','Anton Fallback',sans-serif; font-weight:400; text-transform:uppercase;
   letter-spacing:.006em; line-height:.92; font-size:clamp(34px,4.6vw,60px); margin:0 0 20px; color:var(--tx);
 }
 .os-go{color:var(--go-text); text-shadow:0 0 40px rgba(22,217,146,.25)}
 .os-amber{color:var(--amber)}
 .os-lede{font-size:18px; line-height:1.6; color:var(--lede); max-width:38em; margin:0}
 .os-lede strong{color:var(--tx); font-weight:600}
-.os-mono{font-family:'Space Mono',monospace}
+.os-mono{font-family:'Space Mono','Space Mono Fallback',monospace}
 
 /* CTAs */
 .os-cta-primary{
@@ -142,7 +139,7 @@ export const OS_CSS = `
 
 /* small shared bits */
 .os-chip{
-  font-family:'Space Mono',monospace; font-size:12px; letter-spacing:.06em; color:var(--muted);
+  font-family:'Space Mono','Space Mono Fallback',monospace; font-size:12px; letter-spacing:.06em; color:var(--muted);
   border:1px solid var(--hair); border-radius:999px; padding:7px 14px; display:inline-flex; align-items:center; gap:8px;
 }
 .os-check{color:var(--go-text)}

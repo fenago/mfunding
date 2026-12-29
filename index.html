@@ -7,10 +7,12 @@
     <!-- Primary SEO Meta Tags -->
     <title>Fast Business Funding When Banks Say No | Momentum Funding</title>
     <meta name="description" content="Get $5K-$3M business funding in 24-48 hours. 93% approval rate. No collateral required. Merchant cash advance, business lines of credit & equipment financing for small business owners." />
-    <meta name="keywords" content="small business funding, merchant cash advance, business line of credit, equipment financing, fast business loans, working capital, business funding bad credit, alternative business financing, MCA funding, quick business loans" />
+    <meta name="keywords" content="small business funding, merchant cash advance, business line of credit, equipment financing, fast business funding, working capital, business funding bad credit, alternative business financing, MCA funding, quick business funding" />
     <meta name="author" content="Momentum Funding" />
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
-    <link rel="canonical" href="https://mfunding.net/" />
+    <!-- No canonical here on purpose: every route is served this same file, so a
+         static one would tell crawlers each page is a copy of the home page.
+         src/components/seo/SEO.tsx adds the one self-referencing canonical per page. -->
 
     <!-- Open Graph / Facebook -->
     <meta property="og:type" content="website" />
@@ -29,7 +31,7 @@
     <meta name="twitter:url" content="https://mfunding.net/" />
     <meta name="twitter:title" content="Fast Business Funding When Banks Say No | Momentum Funding" />
     <meta name="twitter:description" content="Get $5K-$3M business funding in 24-48 hours. 93% approval rate. Merchant cash advance & more." />
-    <meta name="twitter:image" content="https://mfunding.net/twitter-image.jpg" />
+    <meta name="twitter:image" content="https://mfunding.net/og-image.jpg" />
     <meta name="twitter:image:alt" content="Momentum Funding - Fast Business Funding" />
 
     <!-- Additional SEO Meta Tags -->
@@ -55,12 +57,11 @@
     <link rel="manifest" href="/site.webmanifest" />
 
     <!-- Preconnect for Performance -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="dns-prefetch" href="https://www.googletagmanager.com" />
 
-    <!-- Fonts -->
-    <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+    <!-- Fonts: self-hosted in /fonts and declared in src/index.css (no third-party,
+         render-blocking font stylesheet). Only the headline face is preloaded. -->
+    <link rel="preload" href="/fonts/anton-latin-400.woff2" as="font" type="font/woff2" crossorigin />
 
     <!-- Structured Data: Organization -->
     <script type="application/ld+json">
@@ -120,18 +121,13 @@
     }
     </script>
 
-    <!-- Structured Data: WebSite with SearchAction -->
+    <!-- Structured Data: WebSite (no SearchAction — the site has no search page) -->
     <script type="application/ld+json">
     {
       "@context": "https://schema.org",
       "@type": "WebSite",
       "name": "Momentum Funding",
-      "url": "https://mfunding.net",
-      "potentialAction": {
-        "@type": "SearchAction",
-        "target": "https://mfunding.net/search?q={search_term_string}",
-        "query-input": "required name=search_term_string"
-      }
+      "url": "https://mfunding.net"
     }
     </script>
 

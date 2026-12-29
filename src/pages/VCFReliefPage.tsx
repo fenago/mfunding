@@ -298,7 +298,7 @@ const VCF_CSS = `
 
 .vcf-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;text-align:center}
 .vcf-stat{border:1px solid var(--hair);border-radius:12px;padding:22px 14px;background:linear-gradient(180deg,var(--panel),var(--panel2))}
-.vcf-stat-v{font-family:'Anton',sans-serif;font-weight:400;font-size:clamp(24px,2.6vw,32px);color:var(--go-text);margin:0;line-height:1;text-shadow:0 0 34px rgba(22,217,146,.22)}
+.vcf-stat-v{font-family:'Anton','Anton Fallback',sans-serif;font-weight:400;font-size:clamp(24px,2.6vw,32px);color:var(--go-text);margin:0;line-height:1;text-shadow:0 0 34px rgba(22,217,146,.22)}
 .vcf-stat-k{font-size:12.5px;line-height:1.4;color:var(--muted);margin:10px 0 0}
 .vcf-disclaimer{font-size:11px;line-height:1.7;color:var(--faint);max-width:56em;margin:22px auto 0;text-align:center}
 
@@ -310,7 +310,7 @@ const VCF_CSS = `
 .vcf-prog-ico{width:46px;height:46px;border-radius:12px;display:grid;place-items:center;color:var(--go-text);background:rgba(22,217,146,.08);border:1px solid rgba(22,217,146,.22)}
 .vcf-prog-svg{width:23px;height:23px}
 .vcf-prog-tag{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--go-text);border:1px solid rgba(22,217,146,.3);border-radius:999px;padding:5px 11px;background:rgba(22,217,146,.06)}
-.vcf-prog-title{font-family:'Anton',sans-serif;font-weight:400;text-transform:uppercase;font-size:23px;line-height:1.04;color:var(--tx);margin:0 0 10px;letter-spacing:.01em}
+.vcf-prog-title{font-family:'Anton','Anton Fallback',sans-serif;font-weight:400;text-transform:uppercase;font-size:23px;line-height:1.04;color:var(--tx);margin:0 0 10px;letter-spacing:.01em}
 .vcf-prog-blurb{font-size:15px;line-height:1.6;color:var(--muted);margin:0 0 20px}
 .vcf-prog-points{list-style:none;margin:0 0 20px;padding:0;display:flex;flex-direction:column;gap:11px}
 .vcf-prog-points li{display:flex;gap:11px;font-size:14.5px;line-height:1.5;color:var(--lede)}
@@ -320,7 +320,7 @@ const VCF_CSS = `
 .vcf-why{display:flex;flex-direction:column}
 .vcf-why-ico{width:42px;height:42px;border-radius:11px;display:grid;place-items:center;margin-bottom:16px;color:var(--go-text);background:rgba(22,217,146,.08);border:1px solid rgba(22,217,146,.22)}
 .vcf-why-svg{width:21px;height:21px}
-.vcf-why-title{font-family:'Anton',sans-serif;font-weight:400;text-transform:uppercase;font-size:17px;color:var(--tx);margin:0 0 9px;letter-spacing:.01em}
+.vcf-why-title{font-family:'Anton','Anton Fallback',sans-serif;font-weight:400;text-transform:uppercase;font-size:17px;color:var(--tx);margin:0 0 9px;letter-spacing:.01em}
 .vcf-why-body{font-size:14px;line-height:1.6;color:var(--muted);margin:0}
 
 .vcf-form-wrap{max-width:680px;margin:0 auto}
@@ -329,7 +329,7 @@ const VCF_CSS = `
 .vcf-field{display:flex;flex-direction:column}
 .vcf-field-full{grid-column:1 / -1}
 .vcf-label{font-size:12px;letter-spacing:.02em;color:var(--muted);font-weight:500;margin-bottom:6px}
-.vcf-input{width:100%;padding:11px 13px;border-radius:9px;border:1px solid var(--hair);background:var(--ink2);color:var(--tx);font-size:14px;font-family:'Inter',sans-serif;outline:none;transition:border-color .15s}
+.vcf-input{width:100%;padding:11px 13px;border-radius:9px;border:1px solid var(--hair);background:var(--ink2);color:var(--tx);font-size:14px;font-family:'Inter','Inter Fallback',sans-serif;outline:none;transition:border-color .15s}
 .vcf-input:focus{border-color:var(--go)}
 .vcf-textarea{min-height:88px;resize:vertical}
 .vcf-error{font-size:13px;color:#ef4444;margin:14px 0 0}
@@ -340,7 +340,7 @@ const VCF_CSS = `
 
 .vcf-success{text-align:center}
 .vcf-success-ico{width:56px;height:56px;color:var(--go-text);margin:0 auto 14px}
-.vcf-success-h{font-family:'Anton',sans-serif;font-weight:400;text-transform:uppercase;font-size:28px;color:var(--tx);margin:0 0 10px;letter-spacing:.01em}
+.vcf-success-h{font-family:'Anton','Anton Fallback',sans-serif;font-weight:400;text-transform:uppercase;font-size:28px;color:var(--tx);margin:0 0 10px;letter-spacing:.01em}
 .vcf-success-sub{font-size:15px;line-height:1.65;color:var(--lede);max-width:40em;margin:0 auto}
 .vcf-pipeline{margin-top:26px;text-align:left}
 .vcf-pipeline-label{font-size:11px;letter-spacing:.14em;color:var(--faint);text-align:center;margin-bottom:12px}

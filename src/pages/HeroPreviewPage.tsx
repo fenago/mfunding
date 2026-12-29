@@ -13,9 +13,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
-const FONT_HREF =
-  "https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap";
-
 const START_SECONDS = 48 * 3600; // the promise, as a countdown
 
 function fmt(total: number): [string, string, string] {
@@ -31,12 +28,7 @@ export default function HeroPreviewPage() {
   const reduced = useRef(false);
 
   useEffect(() => {
-    // Load the display/body/mono faces (scoped to this preview via useEffect).
-    const link = document.createElement("link");
-    link.rel = "stylesheet";
-    link.href = FONT_HREF;
-    document.head.appendChild(link);
-
+    // The display/body/mono faces are self-hosted and declared in src/index.css.
     reduced.current =
       typeof window !== "undefined" &&
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -49,7 +41,6 @@ export default function HeroPreviewPage() {
     }
     return () => {
       if (id) clearInterval(id);
-      link.remove();
     };
   }, []);
 
@@ -161,7 +152,7 @@ const CSS = `
   --tx:#E9EEF2; --muted:#8695A6; --faint:#57687B;
   --go:#16D992; --go-deep:#0BA968; --amber:#F6B24B; --paper:#F3ECDD;
   min-height:100vh; background:var(--ink); color:var(--tx);
-  font-family:'Inter',system-ui,sans-serif; position:relative; overflow-x:hidden;
+  font-family:'Inter','Inter Fallback',system-ui,sans-serif; position:relative; overflow-x:hidden;
   /* faint dispatch-board grid, NOT a gradient blob */
   background-image:
     linear-gradient(var(--hair) 1px,transparent 1px),
@@ -177,7 +168,7 @@ const CSS = `
 
 .hp-ribbon{
   position:relative; z-index:3; display:flex; align-items:center; gap:10px;
-  font-family:'Space Mono',monospace; font-size:12px; letter-spacing:.06em;
+  font-family:'Space Mono','Space Mono Fallback',monospace; font-size:12px; letter-spacing:.06em;
   color:var(--amber); background:rgba(246,178,75,.08);
   border-bottom:1px solid rgba(246,178,75,.22); padding:8px 20px;
 }
@@ -191,12 +182,12 @@ const CSS = `
 }
 .hp-brand{display:flex;align-items:baseline;gap:10px}
 .hp-mark{
-  font-family:'Anton',sans-serif; font-size:20px; line-height:1;
+  font-family:'Anton','Anton Fallback',sans-serif; font-size:20px; line-height:1;
   width:34px;height:34px; display:grid;place-items:center; color:var(--ink);
   background:var(--go); border-radius:8px; transform:translateY(2px);
 }
-.hp-brandname{font-family:'Anton',sans-serif; letter-spacing:.02em; font-size:22px}
-.hp-brandsub{font-family:'Space Mono',monospace; font-size:11px; color:var(--faint)}
+.hp-brandname{font-family:'Anton','Anton Fallback',sans-serif; letter-spacing:.02em; font-size:22px}
+.hp-brandsub{font-family:'Space Mono','Space Mono Fallback',monospace; font-size:11px; color:var(--faint)}
 .hp-navlinks{display:flex;align-items:center;gap:26px}
 .hp-navlinks a{color:var(--muted);text-decoration:none;font-size:14px;font-weight:500}
 .hp-navlinks a:hover{color:var(--tx)}
@@ -209,12 +200,12 @@ const CSS = `
 
 .hp-left{animation:hp-in .7s cubic-bezier(.2,.7,.2,1) both}
 .hp-eyebrow{
-  font-family:'Space Mono',monospace; font-size:13px; letter-spacing:.18em; color:var(--muted);
+  font-family:'Space Mono','Space Mono Fallback',monospace; font-size:13px; letter-spacing:.18em; color:var(--muted);
   display:flex; align-items:center; gap:10px; margin:0 0 18px;
 }
 .hp-eyedot{width:8px;height:8px;border-radius:9px;background:var(--go);box-shadow:0 0 0 4px rgba(22,217,146,.16)}
 .hp-h1{
-  font-family:'Anton',sans-serif; font-weight:400; letter-spacing:.005em;
+  font-family:'Anton','Anton Fallback',sans-serif; font-weight:400; letter-spacing:.005em;
   font-size:clamp(52px,7.4vw,104px); line-height:.9; margin:0 0 22px; text-transform:uppercase;
 }
 .hp-go{color:var(--go); text-shadow:0 0 40px rgba(22,217,146,.28)}
@@ -236,7 +227,7 @@ const CSS = `
 .hp-cta-ghost:hover{border-color:var(--go); background:rgba(22,217,146,.06)}
 .hp-cta-primary:focus-visible,.hp-cta-ghost:focus-visible,.hp-navcta:focus-visible{outline:2px solid var(--go); outline-offset:3px}
 
-.hp-trust{font-family:'Space Mono',monospace; font-size:12px; letter-spacing:.05em; color:var(--muted); margin:0 0 8px}
+.hp-trust{font-family:'Space Mono','Space Mono Fallback',monospace; font-size:12px; letter-spacing:.05em; color:var(--muted); margin:0 0 8px}
 .hp-fine{font-size:12.5px; color:var(--faint); margin:0}
 
 /* SIGNATURE — the dispatch board */
@@ -247,23 +238,23 @@ const CSS = `
   box-shadow:0 40px 80px -30px rgba(0,0,0,.7), inset 0 1px 0 rgba(255,255,255,.05);
 }
 .hp-board-top{display:flex; align-items:center; justify-content:space-between; margin-bottom:18px}
-.hp-board-title{font-family:'Space Mono',monospace; font-size:12px; letter-spacing:.12em; color:var(--muted)}
-.hp-live{font-family:'Space Mono',monospace; font-size:11px; letter-spacing:.14em; color:var(--go); display:flex; align-items:center; gap:7px}
+.hp-board-title{font-family:'Space Mono','Space Mono Fallback',monospace; font-size:12px; letter-spacing:.12em; color:var(--muted)}
+.hp-live{font-family:'Space Mono','Space Mono Fallback',monospace; font-size:11px; letter-spacing:.14em; color:var(--go); display:flex; align-items:center; gap:7px}
 .hp-live-dot{width:7px;height:7px;border-radius:9px;background:var(--go); animation:hp-blink 1.6s ease-in-out infinite}
 
 .hp-clock{
   text-align:center; padding:22px 12px 20px; margin-bottom:16px;
   border:1px solid rgba(246,178,75,.22); border-radius:12px; background:rgba(246,178,75,.05);
 }
-.hp-clock-num{font-family:'Space Mono',monospace; font-weight:700; font-size:clamp(38px,6vw,58px); color:var(--amber); letter-spacing:.02em; line-height:1}
+.hp-clock-num{font-family:'Space Mono','Space Mono Fallback',monospace; font-weight:700; font-size:clamp(38px,6vw,58px); color:var(--amber); letter-spacing:.02em; line-height:1}
 .hp-clock-num i{opacity:.5; font-style:normal; padding:0 2px}
 .hp-clock-sec{color:#FFD79A}
-.hp-clock-label{font-family:'Space Mono',monospace; font-size:11px; letter-spacing:.18em; color:var(--faint); margin-top:12px}
+.hp-clock-label{font-family:'Space Mono','Space Mono Fallback',monospace; font-size:11px; letter-spacing:.18em; color:var(--faint); margin-top:12px}
 
 .hp-rows{display:flex; flex-direction:column; gap:2px; margin-bottom:16px}
 .hp-row{
   display:grid; grid-template-columns:auto 1fr auto auto; align-items:center; gap:14px;
-  font-family:'Space Mono',monospace; font-size:13px; padding:13px 4px; border-bottom:1px solid var(--hair);
+  font-family:'Space Mono','Space Mono Fallback',monospace; font-size:13px; padding:13px 4px; border-bottom:1px solid var(--hair);
 }
 .hp-row:last-child{border-bottom:none}
 .hp-row-n{color:var(--faint)}
@@ -279,7 +270,7 @@ const CSS = `
 
 .hp-progress{height:6px; border-radius:6px; background:rgba(255,255,255,.06); overflow:hidden; margin-bottom:12px}
 .hp-progress span{display:block; height:100%; background:linear-gradient(90deg,var(--go-deep),var(--go)); border-radius:6px}
-.hp-board-fine{font-family:'Space Mono',monospace; font-size:11px; color:var(--faint); text-align:center; margin:0}
+.hp-board-fine{font-family:'Space Mono','Space Mono Fallback',monospace; font-size:11px; color:var(--faint); text-align:center; margin:0}
 
 @keyframes hp-in{from{opacity:0; transform:translateY(16px)} to{opacity:1; transform:none}}
 @keyframes hp-blink{0%,100%{opacity:1} 50%{opacity:.25}}

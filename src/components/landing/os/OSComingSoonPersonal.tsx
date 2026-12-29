@@ -35,16 +35,16 @@ const CSS = `
 }
 .oscs-badge{
   position:absolute;top:-9px;left:22px;
-  font-family:'Space Mono',monospace;font-size:10px;font-weight:700;letter-spacing:.14em;
+  font-family:'Space Mono','Space Mono Fallback',monospace;font-size:10px;font-weight:700;letter-spacing:.14em;
   color:var(--muted);background:var(--ink2);border:1px solid var(--hair);padding:3px 9px;border-radius:6px;
 }
 .oscs-name{
-  font-family:'Anton',sans-serif;font-weight:400;text-transform:uppercase;letter-spacing:.01em;
+  font-family:'Anton','Anton Fallback',sans-serif;font-weight:400;text-transform:uppercase;letter-spacing:.01em;
   font-size:20px;line-height:1.05;color:var(--muted);margin:4px 0 10px;
 }
 .oscs-blurb{font-size:14.5px;line-height:1.55;color:var(--muted);margin:0 0 14px}
 .oscs-fine{
-  font-family:'Space Mono',monospace;font-size:11.5px;color:var(--faint);margin:0;
+  font-family:'Space Mono','Space Mono Fallback',monospace;font-size:11.5px;color:var(--faint);margin:0;
   padding-top:12px;border-top:1px solid var(--hair);
 }
 `;

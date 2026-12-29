@@ -87,15 +87,15 @@ const CSS = `
 }
 .osproof-card{position:relative; display:flex; flex-direction:column; padding:30px 28px}
 .osproof-mark{
-  font-family:'Anton',sans-serif; font-size:62px; line-height:.6; color:var(--go-text);
+  font-family:'Anton','Anton Fallback',sans-serif; font-size:62px; line-height:.6; color:var(--go-text);
   opacity:.28; height:26px; margin-bottom:6px; user-select:none;
 }
 .osproof-quote{
-  font-family:'Inter',sans-serif; font-size:19px; line-height:1.5; color:var(--tx);
+  font-family:'Inter','Inter Fallback',sans-serif; font-size:19px; line-height:1.5; color:var(--tx);
   font-weight:500; margin:0 0 20px; flex:1;
 }
 .osproof-who{
-  font-family:'Space Mono',monospace; font-size:12px; letter-spacing:.1em;
+  font-family:'Space Mono','Space Mono Fallback',monospace; font-size:12px; letter-spacing:.1em;
   color:var(--go-text); margin:0;
 }
 
@@ -106,10 +106,10 @@ const CSS = `
 }
 .osproof-fact{display:inline-flex; align-items:center; gap:6px}
 .osproof-facttext{
-  font-family:'Space Mono',monospace; font-size:12.5px; letter-spacing:.08em;
+  font-family:'Space Mono','Space Mono Fallback',monospace; font-size:12.5px; letter-spacing:.08em;
   color:var(--muted); text-transform:uppercase;
 }
-.osproof-dot{color:var(--faint); font-family:'Space Mono',monospace}
+.osproof-dot{color:var(--faint); font-family:'Space Mono','Space Mono Fallback',monospace}
 
 .osproof-cta{display:flex; align-items:center; gap:20px; flex-wrap:wrap; margin-bottom:16px}
 .osproof-range{font-size:12px; letter-spacing:.1em; color:var(--faint)}

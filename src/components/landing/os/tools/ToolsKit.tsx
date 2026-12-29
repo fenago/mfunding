@@ -207,7 +207,7 @@ export const TOOLS_CSS = `
 .ost-cols{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start}
 .ost-panel{padding:30px}
 .ost-paneltitle{
-  font-family:'Anton',sans-serif;font-weight:400;text-transform:uppercase;letter-spacing:.01em;
+  font-family:'Anton','Anton Fallback',sans-serif;font-weight:400;text-transform:uppercase;letter-spacing:.01em;
   font-size:22px;line-height:1.02;color:var(--tx);margin:0 0 24px;
   display:flex;align-items:center;gap:11px;
 }
@@ -217,9 +217,9 @@ export const TOOLS_CSS = `
 .ost-slider{margin-bottom:26px}
 .ost-slider:last-child{margin-bottom:0}
 .ost-sliderhead{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:12px}
-.ost-sliderlabel{font-family:'Space Mono',monospace;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--faint)}
-.ost-slidernum{font-family:'Space Mono',monospace;font-weight:700;font-size:18px;color:var(--go-text);letter-spacing:-.01em}
-.ost-sliderticks{display:flex;justify-content:space-between;font-family:'Space Mono',monospace;font-size:11px;letter-spacing:.04em;color:var(--faint);margin-top:9px}
+.ost-sliderlabel{font-family:'Space Mono','Space Mono Fallback',monospace;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--faint)}
+.ost-slidernum{font-family:'Space Mono','Space Mono Fallback',monospace;font-weight:700;font-size:18px;color:var(--go-text);letter-spacing:-.01em}
+.ost-sliderticks{display:flex;justify-content:space-between;font-family:'Space Mono','Space Mono Fallback',monospace;font-size:11px;letter-spacing:.04em;color:var(--faint);margin-top:9px}
 .ost-range{
   -webkit-appearance:none;appearance:none;width:100%;height:6px;border-radius:999px;
   background:var(--hair);outline:none;cursor:pointer;
@@ -240,7 +240,7 @@ export const TOOLS_CSS = `
 /* segmented + fields */
 .ost-seg{display:inline-flex;border:1px solid var(--hair);border-radius:10px;overflow:hidden;background:var(--ink2)}
 .ost-seg button{
-  font-family:'Space Mono',monospace;font-size:13px;letter-spacing:.04em;text-transform:uppercase;
+  font-family:'Space Mono','Space Mono Fallback',monospace;font-size:13px;letter-spacing:.04em;text-transform:uppercase;
   padding:10px 18px;background:transparent;border:none;color:var(--muted);cursor:pointer;
   transition:background .15s,color .15s;
 }
@@ -250,25 +250,25 @@ export const TOOLS_CSS = `
 
 .ost-field{display:block}
 .ost-field-label{
-  font-family:'Space Mono',monospace;font-size:11px;letter-spacing:.1em;text-transform:uppercase;
+  font-family:'Space Mono','Space Mono Fallback',monospace;font-size:11px;letter-spacing:.1em;text-transform:uppercase;
   color:var(--faint);margin-bottom:7px;display:block;
 }
 .ost-input,.ost-select{
   width:100%;padding:12px 14px;border-radius:10px;border:1px solid var(--hair);
-  background:var(--ink2);color:var(--tx);font-size:15px;font-family:'Inter',system-ui,sans-serif;
+  background:var(--ink2);color:var(--tx);font-size:15px;font-family:'Inter','Inter Fallback',system-ui,sans-serif;
   outline:none;transition:border-color .15s;
 }
 .ost-input:focus,.ost-select:focus{border-color:var(--go-text)}
 .ost-input::placeholder{color:var(--faint)}
 .ost-select{appearance:none;cursor:pointer}
-.ost-fieldnote{font-family:'Space Mono',monospace;font-size:11px;line-height:1.6;letter-spacing:.02em;color:var(--faint);margin:22px 0 0}
+.ost-fieldnote{font-family:'Space Mono','Space Mono Fallback',monospace;font-size:11px;line-height:1.6;letter-spacing:.02em;color:var(--faint);margin:22px 0 0}
 
 /* forms */
 .ost-form{display:flex;flex-direction:column;gap:16px}
 .ost-formgrid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .ost-formgrid .ost-col2{grid-column:1 / -1}
 .ost-submit{
-  width:100%;justify-content:center;border:none;cursor:pointer;font-family:'Inter',system-ui,sans-serif;
+  width:100%;justify-content:center;border:none;cursor:pointer;font-family:'Inter','Inter Fallback',system-ui,sans-serif;
 }
 .ost-submit:disabled{opacity:.6;cursor:default;transform:none;box-shadow:0 10px 30px -8px rgba(22,217,146,.5)}
 .ost-err{font-size:13px;color:#ef6b6b;margin:0}
@@ -278,10 +278,10 @@ export const TOOLS_CSS = `
   border:1px solid rgba(22,217,146,.4);border-radius:14px;padding:26px;
   background:rgba(22,217,146,.06);text-align:center;
 }
-.ost-result-cap{font-family:'Space Mono',monospace;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin:0 0 10px}
-.ost-result-num{font-family:'Space Mono',monospace;font-weight:700;font-size:clamp(28px,5vw,40px);line-height:1;letter-spacing:-.02em;color:var(--go-text);margin:0;text-shadow:0 0 40px rgba(22,217,146,.25)}
+.ost-result-cap{font-family:'Space Mono','Space Mono Fallback',monospace;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin:0 0 10px}
+.ost-result-num{font-family:'Space Mono','Space Mono Fallback',monospace;font-weight:700;font-size:clamp(28px,5vw,40px);line-height:1;letter-spacing:-.02em;color:var(--go-text);margin:0;text-shadow:0 0 40px rgba(22,217,146,.25)}
 .ost-result-num small{font-size:.5em;font-weight:400;color:var(--muted)}
-.ost-result-sub{font-family:'Space Mono',monospace;font-size:12px;letter-spacing:.02em;color:var(--muted);margin:12px 0 0}
+.ost-result-sub{font-family:'Space Mono','Space Mono Fallback',monospace;font-size:12px;letter-spacing:.02em;color:var(--muted);margin:12px 0 0}
 
 .ost-statgrid{display:grid;gap:12px;margin:16px 0}
 .ost-statgrid-3{grid-template-columns:repeat(3,1fr)}
@@ -290,8 +290,8 @@ export const TOOLS_CSS = `
   border:1px solid var(--hair);border-radius:12px;padding:18px 14px;
   background:linear-gradient(180deg,var(--panel),var(--panel2));text-align:center;
 }
-.ost-stat-num{font-family:'Space Mono',monospace;font-weight:700;font-size:18px;letter-spacing:-.01em;color:var(--tx);margin:0}
-.ost-stat-label{font-family:'Space Mono',monospace;font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint);margin:7px 0 0}
+.ost-stat-num{font-family:'Space Mono','Space Mono Fallback',monospace;font-weight:700;font-size:18px;letter-spacing:-.01em;color:var(--tx);margin:0}
+.ost-stat-label{font-family:'Space Mono','Space Mono Fallback',monospace;font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint);margin:7px 0 0}
 .ost-stat-go{border-color:rgba(22,217,146,.4);background:rgba(22,217,146,.07)}
 .ost-stat-go .ost-stat-num{color:var(--go-text)}
 
@@ -304,12 +304,12 @@ export const TOOLS_CSS = `
 .ost-note p{font-size:14px;line-height:1.55;color:var(--lede);margin:0}
 .ost-note strong{color:var(--tx);font-weight:600}
 .ost-fine{
-  font-family:'Space Mono',monospace;font-size:11px;line-height:1.7;letter-spacing:.01em;
+  font-family:'Space Mono','Space Mono Fallback',monospace;font-size:11px;line-height:1.7;letter-spacing:.01em;
   color:var(--faint);margin:0;
 }
 .ost-fine svg{width:14px;height:14px;display:inline-block;vertical-align:-2px;margin-right:5px}
 .ost-fine strong{color:var(--muted)}
-.ost-back{font-family:'Space Mono',monospace;font-size:12px;letter-spacing:.04em;color:var(--muted);text-decoration:none;display:inline-block;margin-top:6px}
+.ost-back{font-family:'Space Mono','Space Mono Fallback',monospace;font-size:12px;letter-spacing:.04em;color:var(--muted);text-decoration:none;display:inline-block;margin-top:6px}
 .ost-back:hover{color:var(--go-text)}
 
 .ost-lockhead{display:flex;align-items:center;gap:11px;margin-bottom:10px}
@@ -319,7 +319,7 @@ export const TOOLS_CSS = `
 /* tools hub (FreeToolsPage) */
 .ost-groupbar{
   display:flex;align-items:center;justify-content:space-between;gap:16px;
-  font-family:'Space Mono',monospace;font-size:12px;letter-spacing:.14em;text-transform:uppercase;
+  font-family:'Space Mono','Space Mono Fallback',monospace;font-size:12px;letter-spacing:.14em;text-transform:uppercase;
   color:var(--muted);padding:0 2px 12px;border-bottom:1px solid var(--hair);margin-bottom:20px;
 }
 .ost-groupbar-title{display:inline-flex;align-items:center;gap:9px;color:var(--tx)}
@@ -333,12 +333,12 @@ export const TOOLS_CSS = `
 }
 .ost-toolico svg{width:22px;height:22px}
 .ost-toolname{
-  font-family:'Anton',sans-serif;font-weight:400;text-transform:uppercase;letter-spacing:.01em;
+  font-family:'Anton','Anton Fallback',sans-serif;font-weight:400;text-transform:uppercase;letter-spacing:.01em;
   font-size:18px;line-height:1.05;color:var(--tx);margin:0 0 9px;
 }
 .ost-tooldesc{font-size:13.5px;line-height:1.55;color:var(--muted);margin:0 0 18px;flex:1}
 .ost-toolopen{
-  font-family:'Space Mono',monospace;font-size:11.5px;letter-spacing:.04em;color:var(--faint);
+  font-family:'Space Mono','Space Mono Fallback',monospace;font-size:11.5px;letter-spacing:.04em;color:var(--faint);
   display:inline-flex;align-items:center;gap:6px;padding-top:14px;border-top:1px solid var(--hair);
   transition:color .15s;
 }
@@ -352,7 +352,7 @@ export const TOOLS_CSS = `
   background:rgba(22,217,146,.05);
 }
 .ost-ctaband h2{
-  font-family:'Anton',sans-serif;font-weight:400;text-transform:uppercase;letter-spacing:.01em;
+  font-family:'Anton','Anton Fallback',sans-serif;font-weight:400;text-transform:uppercase;letter-spacing:.01em;
   font-size:clamp(26px,3.4vw,36px);line-height:1;color:var(--tx);margin:0 0 12px;
 }
 .ost-ctaband p{font-size:16px;line-height:1.6;color:var(--lede);max-width:38em;margin:0 auto 24px}

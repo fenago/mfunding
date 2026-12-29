@@ -184,31 +184,31 @@ const CONTACT_CSS = `
 .ct-grid{display:grid;grid-template-columns:5fr 7fr;gap:40px;align-items:start}
 
 .ct-boardtop{display:flex;align-items:center;justify-content:space-between;gap:16px;
-  font-family:'Space Mono',monospace;font-size:12px;letter-spacing:.14em;color:var(--muted);
+  font-family:'Space Mono','Space Mono Fallback',monospace;font-size:12px;letter-spacing:.14em;color:var(--muted);
   padding:0 2px 12px;border-bottom:1px solid var(--hair);margin-bottom:2px}
 .ct-boardnote{color:var(--faint)}
 .ct-channels{display:grid;gap:1px;background:var(--hair);border:1px solid var(--hair);border-top:none}
 .ct-channel{background:linear-gradient(180deg,var(--panel),var(--panel2));padding:18px 20px;display:flex;flex-direction:column;gap:3px}
-.ct-channel-label{font-family:'Space Mono',monospace;font-size:11px;letter-spacing:.14em;color:var(--faint)}
+.ct-channel-label{font-family:'Space Mono','Space Mono Fallback',monospace;font-size:11px;letter-spacing:.14em;color:var(--faint)}
 .ct-channel-val{font-size:16px;font-weight:600;color:var(--tx)}
 .ct-link{text-decoration:none;transition:color .15s}
 .ct-link:hover{color:var(--go-text)}
-.ct-channel-desc{font-family:'Space Mono',monospace;font-size:12px;color:var(--muted)}
+.ct-channel-desc{font-family:'Space Mono','Space Mono Fallback',monospace;font-size:12px;color:var(--muted)}
 
 .ct-apply{margin-top:20px;border:1px solid rgba(22,217,146,.28);border-radius:14px;
   background:rgba(22,217,146,.05);padding:22px}
-.ct-apply-title{font-family:'Space Mono',monospace;font-weight:700;font-size:13px;letter-spacing:.1em;color:var(--tx);margin:0 0 8px}
+.ct-apply-title{font-family:'Space Mono','Space Mono Fallback',monospace;font-weight:700;font-size:13px;letter-spacing:.1em;color:var(--tx);margin:0 0 8px}
 .ct-apply-body{font-size:14.5px;line-height:1.5;color:var(--lede);margin:0 0 18px}
 
 /* form */
 .ct-formcard{background:linear-gradient(180deg,var(--panel),var(--panel2));
   border:1px solid var(--hair);border-radius:16px;padding:30px}
-.ct-form-title{font-family:'Space Mono',monospace;font-weight:700;font-size:14px;letter-spacing:.1em;color:var(--tx);margin:0 0 22px}
+.ct-form-title{font-family:'Space Mono','Space Mono Fallback',monospace;font-weight:700;font-size:14px;letter-spacing:.1em;color:var(--tx);margin:0 0 22px}
 .ct-row2{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px}
 .ct-field{display:flex;flex-direction:column;gap:7px;margin-bottom:0}
 .ct-flabel{font-size:13px;font-weight:500;color:var(--muted)}
 .ct-input{width:100%;padding:12px 14px;border-radius:10px;border:1px solid var(--hair);
-  background:var(--ink2);color:var(--tx);font-size:15px;font-family:'Inter',sans-serif;
+  background:var(--ink2);color:var(--tx);font-size:15px;font-family:'Inter','Inter Fallback',sans-serif;
   transition:border-color .15s,box-shadow .15s;outline:none}
 .ct-input::placeholder{color:var(--faint)}
 .ct-input:focus{border-color:var(--go-text);box-shadow:0 0 0 3px rgba(22,217,146,.12)}
@@ -229,7 +229,7 @@ const CONTACT_CSS = `
 .ct-success{text-align:center;padding:52px 30px}
 .ct-success-mark{display:inline-grid;place-items:center;width:60px;height:60px;border-radius:50%;
   background:var(--go);color:var(--on-green);font-size:28px;font-weight:700;margin-bottom:22px}
-.ct-success-title{font-family:'Anton',sans-serif;font-size:26px;letter-spacing:.01em;color:var(--tx);margin:0 0 12px}
+.ct-success-title{font-family:'Anton','Anton Fallback',sans-serif;font-size:26px;letter-spacing:.01em;color:var(--tx);margin:0 0 12px}
 .ct-success-body{font-size:15px;line-height:1.55;color:var(--lede);margin:0 0 20px;max-width:30em;margin-inline:auto}
 .ct-backlink{color:var(--go-text);text-decoration:none;font-weight:600;font-size:14px}
 .ct-backlink:hover{text-decoration:underline}

@@ -125,7 +125,7 @@ const CSS = `
 .osfaq-btn{
   width:100%; display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:16px;
   background:none; border:none; cursor:pointer; text-align:left;
-  padding:22px 6px; color:var(--tx); font-family:'Inter',sans-serif;
+  padding:22px 6px; color:var(--tx); font-family:'Inter','Inter Fallback',sans-serif;
   transition:color .15s;
 }
 .osfaq-btn:hover{color:var(--go-text)}
@@ -135,7 +135,7 @@ const CSS = `
 .osfaq-q{font-size:clamp(16px,2.1vw,19px); font-weight:500; line-height:1.35}
 .osfaq-marker{
   width:30px; height:30px; flex:none; display:grid; place-items:center;
-  font-family:'Space Mono',monospace; font-size:20px; line-height:1; color:var(--muted);
+  font-family:'Space Mono','Space Mono Fallback',monospace; font-size:20px; line-height:1; color:var(--muted);
   border:1px solid var(--hair); border-radius:8px; transition:color .15s, border-color .15s, background .15s;
 }
 .osfaq-item.is-open .osfaq-marker{
@@ -149,7 +149,7 @@ const CSS = `
   animation:osfaq-reveal .22s ease both;
 }
 .osfaq-a{
-  font-family:'Inter',sans-serif; font-size:16px; line-height:1.65; color:var(--lede);
+  font-family:'Inter','Inter Fallback',sans-serif; font-size:16px; line-height:1.65; color:var(--lede);
   max-width:56ch; margin:0;
   border-left:2px solid var(--go); padding-left:16px;
 }

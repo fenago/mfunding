@@ -83,7 +83,7 @@ const CSS = `
 /* board header strip */
 .oswho-boardtop{
   display:flex;align-items:center;justify-content:space-between;gap:16px;
-  font-family:'Space Mono',monospace;font-size:12px;letter-spacing:.14em;color:var(--muted);
+  font-family:'Space Mono','Space Mono Fallback',monospace;font-size:12px;letter-spacing:.14em;color:var(--muted);
   padding:0 2px 12px;border-bottom:1px solid var(--hair);margin-bottom:2px;
 }
 .oswho-boardnote{color:var(--faint)}
@@ -110,7 +110,7 @@ const CSS = `
 
 .oswho-code{
   grid-row:1 / span 2;align-self:start;margin-top:2px;
-  font-family:'Space Mono',monospace;font-size:12px;color:var(--faint);letter-spacing:.06em;
+  font-family:'Space Mono','Space Mono Fallback',monospace;font-size:12px;color:var(--faint);letter-spacing:.06em;
 }
 .oswho-ico{color:var(--muted);transition:color .18s;flex:0 0 auto}
 .oswho-name{
@@ -119,7 +119,7 @@ const CSS = `
 }
 .oswho-tag{
   grid-column:2;grid-row:2;
-  font-family:'Space Mono',monospace;font-size:11px;letter-spacing:.14em;color:var(--muted);
+  font-family:'Space Mono','Space Mono Fallback',monospace;font-size:11px;letter-spacing:.14em;color:var(--muted);
 }
 
 /* qualification strip */
@@ -128,9 +128,9 @@ const CSS = `
   background:rgba(22,217,146,.035);
   display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;
 }
-.oswho-qual-label{font-family:'Space Mono',monospace;font-size:11px;letter-spacing:.16em;color:var(--faint)}
+.oswho-qual-label{font-family:'Space Mono','Space Mono Fallback',monospace;font-size:11px;letter-spacing:.16em;color:var(--faint)}
 .oswho-qual-line{
-  font-family:'Space Mono',monospace;font-size:13px;letter-spacing:.05em;font-weight:700;color:var(--tx);
+  font-family:'Space Mono','Space Mono Fallback',monospace;font-size:13px;letter-spacing:.05em;font-weight:700;color:var(--tx);
   display:inline-flex;flex-wrap:wrap;align-items:center;gap:10px;
 }
 .oswho-qual-line i{color:var(--go-text);font-style:normal;font-weight:700}

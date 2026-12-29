@@ -20,14 +20,16 @@ export default function LandingOS() {
       <style>{OS_CSS}</style>
       <HomePageSEO />
       <ScrollToTop />
-      <OSHero />
-      <OSProblem />
-      <OSProducts />
-      <OSHowItWorks />
-      <OSWhoWeFund />
-      <OSProof />
-      <OSFaq />
-      <OSFinalCTA />
+      <main>
+        <OSHero />
+        <OSProblem />
+        <OSProducts />
+        <OSHowItWorks />
+        <OSWhoWeFund />
+        <OSProof />
+        <OSFaq />
+        <OSFinalCTA />
+      </main>
     </div>
   );
 }

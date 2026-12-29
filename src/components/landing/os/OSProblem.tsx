@@ -97,7 +97,7 @@ const CSS = `
   padding:16px 22px;
   display:flex;flex-direction:column;gap:6px;
   border-bottom:1px solid var(--hair);
-  font-family:'Space Mono',monospace;
+  font-family:'Space Mono','Space Mono Fallback',monospace;
 }
 .osp-col-bank{grid-column:1 / 3;background:rgba(255,255,255,.015)}
 .osp-col-mo{grid-column:3 / 4;position:relative;background:rgba(22,217,146,.05)}
@@ -118,14 +118,14 @@ const CSS = `
 .osp-rlabel{
   display:flex;align-items:center;
   padding:15px 22px;
-  font-family:'Space Mono',monospace;font-size:12px;letter-spacing:.06em;
+  font-family:'Space Mono','Space Mono Fallback',monospace;font-size:12px;letter-spacing:.06em;
   color:var(--muted);text-transform:uppercase;
   border-right:1px solid var(--hair2);
 }
 .osp-cell{
   display:flex;align-items:center;gap:10px;
   padding:15px 22px;
-  font-family:'Space Mono',monospace;font-size:13.5px;letter-spacing:.01em;
+  font-family:'Space Mono','Space Mono Fallback',monospace;font-size:13.5px;letter-spacing:.01em;
 }
 .osp-cell-bank{color:var(--muted);opacity:.85;background:rgba(0,0,0,.12)}
 .osp-cell-mo{color:var(--tx);position:relative;background:rgba(22,217,146,.045)}

@@ -62,6 +62,6 @@ const FLYER_CSS = `
 .money-flyer{display:flex;gap:32px;align-items:center;max-width:760px;margin:0 auto;flex-wrap:wrap;justify-content:center}
 .money-flyer-img{width:200px;border-radius:12px;border:1px solid var(--hair);box-shadow:0 24px 50px -24px var(--shadow)}
 .money-flyer-copy{flex:1;min-width:240px}
-.money-flyer-title{font-family:'Anton',sans-serif;font-weight:400;font-size:22px;color:var(--tx);margin:0 0 10px;letter-spacing:.01em}
+.money-flyer-title{font-family:'Anton','Anton Fallback',sans-serif;font-weight:400;font-size:22px;color:var(--tx);margin:0 0 10px;letter-spacing:.01em}
 .money-flyer-desc{font-size:15px;line-height:1.6;color:var(--muted);margin:0 0 20px}
 `;

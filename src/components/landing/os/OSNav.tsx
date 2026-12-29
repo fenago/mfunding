@@ -32,9 +32,9 @@ const CSS = `
 .osn-nav{position:relative;z-index:3;border-bottom:1px solid var(--hair2);background:var(--ink)}
 .osn-navrow{display:flex;align-items:center;justify-content:space-between;padding-top:20px;padding-bottom:20px}
 .osn-brand{display:flex;align-items:baseline;gap:10px;text-decoration:none;color:var(--tx)}
-.osn-mark{font-family:'Anton',sans-serif;font-size:20px;width:34px;height:34px;display:grid;place-items:center;color:var(--on-green);background:var(--go);border-radius:8px;transform:translateY(2px)}
-.osn-brandname{font-family:'Anton',sans-serif;letter-spacing:.02em;font-size:22px}
-.osn-brandsub{font-family:'Space Mono',monospace;font-size:11px;color:var(--faint)}
+.osn-mark{font-family:'Anton','Anton Fallback',sans-serif;font-size:20px;width:34px;height:34px;display:grid;place-items:center;color:var(--on-green);background:var(--go);border-radius:8px;transform:translateY(2px)}
+.osn-brandname{font-family:'Anton','Anton Fallback',sans-serif;letter-spacing:.02em;font-size:22px}
+.osn-brandsub{font-family:'Space Mono','Space Mono Fallback',monospace;font-size:11px;color:var(--faint)}
 .osn-links{display:flex;align-items:center;gap:26px}
 .osn-links a{color:var(--muted);text-decoration:none;font-size:14px;font-weight:500}
 .osn-links a:hover{color:var(--tx)}

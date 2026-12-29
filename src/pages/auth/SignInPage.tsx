@@ -223,7 +223,7 @@ const PAGE_CSS = `
 
 .os-auth-secondary{margin-top:26px;text-align:center}
 .os-auth-toggle{display:inline-flex;align-items:center;gap:6px;background:none;border:none;cursor:pointer;
-  font-size:13.5px;color:var(--muted);font-family:'Inter',sans-serif}
+  font-size:13.5px;color:var(--muted);font-family:'Inter','Inter Fallback',sans-serif}
 .os-auth-toggle:hover{color:var(--go-text)}
 .os-auth-chev{transition:transform .18s}
 .os-auth-chev-open{transform:rotate(180deg)}
@@ -231,7 +231,7 @@ const PAGE_CSS = `
 .os-auth-teamform,.os-auth-secpanel{margin-top:16px;text-align:left;
   background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--hair);
   border-radius:14px;padding:22px}
-.os-auth-secheading{font-family:'Space Mono',monospace;font-weight:700;font-size:14px;letter-spacing:.06em;color:var(--tx);margin:0 0 12px}
+.os-auth-secheading{font-family:'Space Mono','Space Mono Fallback',monospace;font-weight:700;font-size:14px;letter-spacing:.06em;color:var(--tx);margin:0 0 12px}
 .os-auth-secsub{font-size:12.5px;color:var(--muted);margin:0 0 14px}
 `;
 

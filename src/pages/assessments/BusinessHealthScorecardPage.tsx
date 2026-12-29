@@ -432,7 +432,7 @@ export default function BusinessHealthScorecardPage() {
                             </span>
                             <span
                               className={gradeTextClass(grade)}
-                              style={{ fontFamily: "'Anton',sans-serif", fontSize: 24, lineHeight: 1 }}
+                              style={{ fontFamily: "'Anton','Anton Fallback',sans-serif", fontSize: 24, lineHeight: 1 }}
                             >
                               {grade}
                             </span>
@@ -505,7 +505,7 @@ export default function BusinessHealthScorecardPage() {
                               </span>
                               <span
                                 style={{
-                                  fontFamily: "'Anton',sans-serif",
+                                  fontFamily: "'Anton','Anton Fallback',sans-serif",
                                   fontSize: 24,
                                   lineHeight: 1,
                                   color: "var(--faint)",

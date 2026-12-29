@@ -85,11 +85,11 @@ const CSS = `
 
 .os404-eyebrow{font-size:12px;letter-spacing:.18em;color:var(--muted);margin:0 0 8px}
 .os404-code{
-  font-family:'Anton',sans-serif;font-weight:400;letter-spacing:.02em;line-height:.9;
+  font-family:'Anton','Anton Fallback',sans-serif;font-weight:400;letter-spacing:.02em;line-height:.9;
   font-size:clamp(72px,15vw,132px);color:var(--tx);margin:0;
 }
 .os404-head{
-  font-family:'Anton',sans-serif;font-weight:400;text-transform:uppercase;letter-spacing:.006em;
+  font-family:'Anton','Anton Fallback',sans-serif;font-weight:400;text-transform:uppercase;letter-spacing:.006em;
   line-height:.94;font-size:clamp(24px,4.4vw,40px);color:var(--tx);margin:6px 0 0;
 }
 .os404-lede{font-size:16.5px;line-height:1.65;color:var(--lede);max-width:40em;margin:20px 0 0}

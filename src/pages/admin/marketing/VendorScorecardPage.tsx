@@ -188,7 +188,7 @@ export default function VendorScorecardPage() {
   };
 
   return (
-    <div style={{ background: C.paper, minHeight: "100vh", color: C.slate, fontFamily: "'Inter', ui-sans-serif, system-ui, sans-serif" }}>
+    <div style={{ background: C.paper, minHeight: "100vh", color: C.slate, fontFamily: "'Inter','Inter Fallback',ui-sans-serif, system-ui, sans-serif" }}>
       <style>{`
         .sc * { box-sizing: border-box; }
         .sc .wrap { max-width: 880px; margin: 0 auto; padding: 20px 16px 60px; }

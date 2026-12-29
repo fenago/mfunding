@@ -370,13 +370,13 @@ export const ASSESS_CSS = `
 }
 .as-hero-inner{max-width:44rem}
 .as-badge{
-  font-family:'Space Mono',monospace; font-size:12px; letter-spacing:.14em; text-transform:uppercase;
+  font-family:'Space Mono','Space Mono Fallback',monospace; font-size:12px; letter-spacing:.14em; text-transform:uppercase;
   color:var(--go-text); background:rgba(22,217,146,.08); border:1px solid rgba(22,217,146,.28);
   border-radius:999px; padding:8px 14px; display:inline-flex; align-items:center; gap:8px; margin-bottom:22px;
 }
 .as-badge svg{width:15px;height:15px}
 .as-hero-title{
-  font-family:'Anton',sans-serif; font-weight:400; text-transform:uppercase; letter-spacing:.006em;
+  font-family:'Anton','Anton Fallback',sans-serif; font-weight:400; text-transform:uppercase; letter-spacing:.006em;
   line-height:.94; font-size:clamp(32px,4.4vw,54px); margin:0 0 18px; color:var(--tx);
 }
 .as-hero-lede{font-size:17px; line-height:1.6; color:var(--lede); max-width:40em; margin:0}
@@ -394,7 +394,7 @@ export const ASSESS_CSS = `
   background:linear-gradient(180deg,var(--panel),var(--panel2));
   border:1px solid var(--hair); border-radius:16px; padding:28px;
 }
-.as-card-title{font-family:'Anton',sans-serif; font-weight:400; text-transform:uppercase; letter-spacing:.01em;
+.as-card-title{font-family:'Anton','Anton Fallback',sans-serif; font-weight:400; text-transform:uppercase; letter-spacing:.01em;
   font-size:22px; line-height:1.05; color:var(--tx); margin:0}
 .as-card-head{display:flex; align-items:center; gap:10px; margin-bottom:20px}
 .as-card-head svg{width:22px;height:22px;color:var(--go-text)}
@@ -416,7 +416,7 @@ export const ASSESS_CSS = `
 .as-step-label.is-on{color:var(--go-text)}
 
 /* question heading + hint */
-.as-qlabel{font-family:'Space Mono',monospace; font-size:12px; letter-spacing:.1em; text-transform:uppercase;
+.as-qlabel{font-family:'Space Mono','Space Mono Fallback',monospace; font-size:12px; letter-spacing:.1em; text-transform:uppercase;
   color:var(--go-text); display:inline-flex; align-items:center; gap:8px; margin:0 0 10px}
 .as-qlabel svg{width:15px;height:15px}
 .as-qtitle{font-size:22px; line-height:1.25; font-weight:700; color:var(--tx); margin:0 0 18px; letter-spacing:-.01em}
@@ -455,7 +455,7 @@ export const ASSESS_CSS = `
 .as-slider-scale{display:flex; justify-content:space-between; font-size:11px; color:var(--faint); margin-top:8px}
 
 /* mono values */
-.as-value{font-family:'Space Mono',monospace; font-weight:700; color:var(--go-text); font-variant-numeric:tabular-nums}
+.as-value{font-family:'Space Mono','Space Mono Fallback',monospace; font-weight:700; color:var(--go-text); font-variant-numeric:tabular-nums}
 
 /* nav */
 .as-nav{display:flex; align-items:center; justify-content:space-between; margin-top:30px}
@@ -468,7 +468,7 @@ export const ASSESS_CSS = `
   box-shadow:0 10px 26px -10px rgba(22,217,146,.55); transition:transform .15s, box-shadow .15s}
 .as-next:hover:not(:disabled){transform:translateY(-2px)}
 .as-next:disabled{opacity:.45; cursor:default; box-shadow:none}
-.as-nexthint{font-family:'Space Mono',monospace; font-size:13px; color:var(--go-text); font-weight:700}
+.as-nexthint{font-family:'Space Mono','Space Mono Fallback',monospace; font-size:13px; color:var(--go-text); font-weight:700}
 
 /* stat tiles */
 .as-statrow{display:grid; gap:12px; margin:16px 0}
@@ -485,11 +485,11 @@ export const ASSESS_CSS = `
 .as-verdict.is-danger{border-left-color:var(--as-danger); background:var(--as-danger-soft)}
 .as-verdict.is-info{border-left-color:var(--go-text); background:var(--as-info-soft)}
 .as-verdict-cap{font-size:13px; color:var(--muted); margin:0 0 6px}
-.as-verdict-big{font-family:'Space Mono',monospace; font-weight:700; font-variant-numeric:tabular-nums;
+.as-verdict-big{font-family:'Space Mono','Space Mono Fallback',monospace; font-weight:700; font-variant-numeric:tabular-nums;
   font-size:clamp(30px,5vw,42px); line-height:1; margin:0}
 .as-verdict-sub{font-size:12px; color:var(--muted); margin:8px 0 0}
 .as-verdict-blurb{font-size:14px; line-height:1.55; color:var(--lede); margin:12px 0 0}
-.as-chip{display:inline-block; font-family:'Space Mono',monospace; font-size:12px; font-weight:700;
+.as-chip{display:inline-block; font-family:'Space Mono','Space Mono Fallback',monospace; font-size:12px; font-weight:700;
   letter-spacing:.05em; text-transform:uppercase; padding:6px 14px; border-radius:999px; margin-bottom:12px}
 .as-chip.is-go{background:rgba(22,217,146,.14); color:var(--go-text)}
 .as-chip.is-amber{background:rgba(180,116,15,.16); color:var(--amber)}
@@ -502,7 +502,7 @@ export const ASSESS_CSS = `
 .as-t-danger{color:var(--as-danger)}
 
 /* big grade readout */
-.as-grade{font-family:'Anton',sans-serif; font-weight:400; font-size:88px; line-height:.85; margin:0}
+.as-grade{font-family:'Anton','Anton Fallback',sans-serif; font-weight:400; font-size:88px; line-height:.85; margin:0}
 
 /* meter bars (score breakdown) */
 .as-meter{height:8px; width:100%; border-radius:999px; background:var(--hair); overflow:hidden}
@@ -517,7 +517,7 @@ export const ASSESS_CSS = `
 .as-locked{position:relative; overflow:hidden}
 .as-blur{filter:blur(9px); user-select:none; pointer-events:none}
 .as-lockchip{position:absolute; inset:0; display:flex; align-items:center; justify-content:center}
-.as-lockchip span{display:inline-flex; align-items:center; gap:8px; font-family:'Space Mono',monospace;
+.as-lockchip span{display:inline-flex; align-items:center; gap:8px; font-family:'Space Mono','Space Mono Fallback',monospace;
   font-size:13px; font-weight:700; color:var(--tx); background:var(--panel); border:1px solid var(--hair);
   padding:9px 16px; border-radius:999px}
 .as-lockchip svg{width:15px;height:15px}

@@ -15,7 +15,8 @@ export default function TcpaConsent({
   /** Open the two policy links in a new tab — for a form that must not lose what was typed, or that sits in an iframe. Same words either way. */
   newTab?: boolean;
 }) {
-  const cls = "text-ocean-blue hover:underline";
+  // Always underlined (not colour alone) and dark enough for 4.5:1 at 12px on the card.
+  const cls = "underline text-sky-800 hover:text-sky-900 dark:text-sky-300 dark:hover:text-sky-200";
   const policy = (to: string, label: string) =>
     newTab ? <a href={to} target="_blank" rel="noopener noreferrer" className={cls}>{label}</a> : <Link to={to} className={cls}>{label}</Link>;
   return (

@@ -179,10 +179,10 @@ const HUB_CSS = `
 .hub-card-pop{border-color:rgba(22,217,146,.45)}
 .hub-card-pop::before{content:"";position:absolute;inset:0;border-radius:14px;pointer-events:none;
   box-shadow:inset 0 0 0 1px rgba(22,217,146,.28),0 0 44px -14px rgba(22,217,146,.5)}
-.hub-badge{position:absolute;top:-9px;left:22px;font-family:'Space Mono',monospace;font-size:10px;font-weight:700;
+.hub-badge{position:absolute;top:-9px;left:22px;font-family:'Space Mono','Space Mono Fallback',monospace;font-size:10px;font-weight:700;
   letter-spacing:.14em;color:var(--on-green);background:var(--go);padding:4px 9px;border-radius:6px;
   box-shadow:0 6px 16px -6px rgba(22,217,146,.6)}
-.hub-card-name{font-family:'Anton',sans-serif;font-weight:400;text-transform:uppercase;letter-spacing:.01em;
+.hub-card-name{font-family:'Anton','Anton Fallback',sans-serif;font-weight:400;text-transform:uppercase;letter-spacing:.01em;
   font-size:21px;line-height:1.03;color:var(--tx);margin:0 0 10px}
 .hub-card-blurb{font-size:14px;line-height:1.55;color:var(--muted);margin:0 0 20px;flex:1}
 .hub-card-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:14px;border-top:1px solid var(--hair)}
@@ -197,7 +197,7 @@ const HUB_CSS = `
 
 .hub-table-wrap{overflow-x:auto;border:1px solid var(--hair);border-radius:14px}
 .hub-table{width:100%;border-collapse:collapse;font-size:14px;min-width:640px}
-.hub-table th{font-family:'Space Mono',monospace;font-size:11px;letter-spacing:.1em;text-transform:uppercase;
+.hub-table th{font-family:'Space Mono','Space Mono Fallback',monospace;font-size:11px;letter-spacing:.1em;text-transform:uppercase;
   text-align:left;color:var(--muted);padding:14px 16px;background:var(--ink2);border-bottom:1px solid var(--hair)}
 .hub-table td{padding:14px 16px;color:var(--lede);border-bottom:1px solid var(--hair2)}
 .hub-table tr:last-child td{border-bottom:none}

@@ -287,7 +287,7 @@ export const MONEY_CSS = `
 .money-manifest-heads{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:16px 0;border-bottom:1px solid var(--hair)}
 .money-manifest-heads>div{display:flex;flex-direction:column;gap:4px}
 .money-manifest-k{font-size:10px;letter-spacing:.14em;color:var(--faint)}
-.money-manifest-v{font-family:'Anton',sans-serif;font-size:24px;line-height:1;letter-spacing:.01em}
+.money-manifest-v{font-family:'Anton','Anton Fallback',sans-serif;font-size:24px;line-height:1;letter-spacing:.01em}
 .money-go{color:var(--go-text)}
 .money-amber{color:var(--amber)}
 .money-manifest-rows{margin:0;padding:6px 0}
@@ -305,7 +305,7 @@ export const MONEY_CSS = `
 .money-benefit-ico{width:44px;height:44px;border-radius:11px;display:grid;place-items:center;margin-bottom:16px;
   color:var(--go-text);background:rgba(22,217,146,.08);border:1px solid rgba(22,217,146,.22)}
 .money-benefit-svg{width:22px;height:22px}
-.money-benefit-title{font-family:'Anton',sans-serif;font-weight:400;text-transform:uppercase;letter-spacing:.01em;
+.money-benefit-title{font-family:'Anton','Anton Fallback',sans-serif;font-weight:400;text-transform:uppercase;letter-spacing:.01em;
   font-size:19px;line-height:1.05;color:var(--tx);margin:0 0 10px}
 .money-benefit-desc{font-size:14.5px;line-height:1.6;color:var(--muted);margin:0}
 
@@ -326,9 +326,9 @@ export const MONEY_CSS = `
 .money-faq-item{border-bottom:1px solid var(--hair)}
 .money-faq-q{width:100%;display:flex;align-items:center;justify-content:space-between;gap:18px;
   background:none;border:none;cursor:pointer;text-align:left;padding:20px 4px;
-  font-family:'Inter',sans-serif;font-size:16.5px;font-weight:600;color:var(--tx)}
+  font-family:'Inter','Inter Fallback',sans-serif;font-size:16.5px;font-weight:600;color:var(--tx)}
 .money-faq-q:hover{color:var(--go-text)}
-.money-faq-sign{font-family:'Space Mono',monospace;font-size:22px;line-height:1;color:var(--go-text);flex:0 0 auto}
+.money-faq-sign{font-family:'Space Mono','Space Mono Fallback',monospace;font-size:22px;line-height:1;color:var(--go-text);flex:0 0 auto}
 .money-faq-a{margin:0 4px 22px;font-size:15px;line-height:1.65;color:var(--lede);max-width:60ch;animation:os-in .2s ease both}
 
 /* closing cta */
@@ -347,7 +347,7 @@ export const MONEY_CSS = `
     linear-gradient(90deg,var(--hair2) 1px,transparent 1px),
     linear-gradient(180deg,rgba(22,217,146,.10),transparent);
   background-size:40px 40px,40px 40px,auto;border-right:1px solid var(--hair)}
-.money-calc-left-title{font-family:'Anton',sans-serif;font-weight:400;text-transform:uppercase;font-size:26px;line-height:1.02;color:var(--tx);margin:0 0 22px}
+.money-calc-left-title{font-family:'Anton','Anton Fallback',sans-serif;font-weight:400;text-transform:uppercase;font-size:26px;line-height:1.02;color:var(--tx);margin:0 0 22px}
 .money-calc-hi{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:14px}
 .money-calc-hi li{display:flex;gap:11px;font-size:14px;line-height:1.45;color:var(--lede)}
 .money-calc-hi .money-doc-check{margin-top:1px}
@@ -356,11 +356,11 @@ export const MONEY_CSS = `
 .money-calc-field{margin-bottom:22px}
 .money-calc-row{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:11px}
 .money-calc-label{font-size:14px;font-weight:600;color:var(--tx)}
-.money-calc-input{font-family:'Space Mono',monospace;font-weight:700;font-size:14px;color:var(--go-text);
+.money-calc-input{font-family:'Space Mono','Space Mono Fallback',monospace;font-weight:700;font-size:14px;color:var(--go-text);
   background:var(--ink2);border:1px solid var(--hair);border-radius:8px;padding:7px 11px;text-align:right;width:130px;outline:none}
 .money-calc-input:focus{border-color:var(--go)}
 .money-calc-seg{display:inline-flex;border:1px solid var(--hair);border-radius:9px;overflow:hidden}
-.money-calc-seg button{font-family:'Space Mono',monospace;font-size:12px;letter-spacing:.04em;text-transform:capitalize;
+.money-calc-seg button{font-family:'Space Mono','Space Mono Fallback',monospace;font-size:12px;letter-spacing:.04em;text-transform:capitalize;
   padding:8px 15px;background:var(--ink2);color:var(--muted);border:none;cursor:pointer;transition:background .15s,color .15s}
 .money-calc-seg button.on{background:var(--go);color:var(--on-green);font-weight:700}
 .money-calc-select{position:relative;margin-bottom:26px}
@@ -379,13 +379,13 @@ export const MONEY_CSS = `
 .money-calc-menu button svg,.money-calc-selbtn svg.money-calc-pico{width:18px;height:18px;flex:0 0 auto}
 .money-calc-result{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;
   padding-top:22px;margin-top:4px;border-top:1px solid var(--hair)}
-.money-calc-pay{font-family:'Anton',sans-serif;font-weight:400;font-size:40px;line-height:1;color:var(--go-text);text-shadow:0 0 34px rgba(22,217,146,.24)}
-.money-calc-pay small{font-family:'Space Mono',monospace;font-size:16px;color:var(--muted);margin-left:4px}
-.money-calc-total{font-family:'Space Mono',monospace;font-size:12px;color:var(--faint);margin-top:6px}
+.money-calc-pay{font-family:'Anton','Anton Fallback',sans-serif;font-weight:400;font-size:40px;line-height:1;color:var(--go-text);text-shadow:0 0 34px rgba(22,217,146,.24)}
+.money-calc-pay small{font-family:'Space Mono','Space Mono Fallback',monospace;font-size:16px;color:var(--muted);margin-left:4px}
+.money-calc-total{font-family:'Space Mono','Space Mono Fallback',monospace;font-size:12px;color:var(--faint);margin-top:6px}
 .money-calc-cells{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:4px}
 .money-calc-cell{background:var(--ink2);border:1px solid var(--hair2);border-radius:10px;padding:13px 15px;text-align:center}
 .money-calc-cell-k{font-size:10px;letter-spacing:.1em;color:var(--faint);text-transform:uppercase;display:block;margin-bottom:5px}
-.money-calc-cell-v{font-family:'Space Mono',monospace;font-weight:700;font-size:16px;color:var(--tx)}
+.money-calc-cell-v{font-family:'Space Mono','Space Mono Fallback',monospace;font-weight:700;font-size:16px;color:var(--tx)}
 .money-calc-cell-v.hero{color:var(--go-text);font-size:19px}
 
 @media (max-width:820px){

@@ -106,7 +106,7 @@ const CSS = `
 
 .glo-boardtop{
   display:flex;align-items:center;justify-content:space-between;gap:16px;
-  font-family:'Space Mono',monospace;font-size:12px;letter-spacing:.14em;color:var(--muted);
+  font-family:'Space Mono','Space Mono Fallback',monospace;font-size:12px;letter-spacing:.14em;color:var(--muted);
   padding:0 2px 12px;border-bottom:1px solid var(--hair);
 }
 .glo-boardnote{color:var(--faint)}
@@ -124,7 +124,7 @@ const CSS = `
 .glo-row:hover::before{opacity:1}
 .glo-code{
   grid-row:1 / span 2;align-self:start;margin-top:2px;
-  font-family:'Space Mono',monospace;font-size:12px;color:var(--faint);letter-spacing:.06em;
+  font-family:'Space Mono','Space Mono Fallback',monospace;font-size:12px;color:var(--faint);letter-spacing:.06em;
 }
 .glo-term{grid-column:2;font-size:16px;font-weight:600;color:var(--tx);letter-spacing:.005em;margin:0}
 .glo-def{grid-column:2;font-size:14.5px;line-height:1.55;color:var(--muted);margin:5px 0 0}

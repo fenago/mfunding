@@ -39,8 +39,8 @@ const CSS = `
 .osnf{background:var(--ink);border-top:1px solid var(--hair);padding:44px 0 40px}
 .osnf-row{display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap;margin-bottom:24px}
 .osnf-brand{display:flex;align-items:center;gap:12px}
-.osnf-mark{font-family:'Anton',sans-serif;font-size:18px;width:34px;height:34px;display:grid;place-items:center;color:var(--on-green);background:var(--go);border-radius:8px}
-.osnf-name{font-family:'Anton',sans-serif;font-size:18px;letter-spacing:.02em}
+.osnf-mark{font-family:'Anton','Anton Fallback',sans-serif;font-size:18px;width:34px;height:34px;display:grid;place-items:center;color:var(--on-green);background:var(--go);border-radius:8px}
+.osnf-name{font-family:'Anton','Anton Fallback',sans-serif;font-size:18px;letter-spacing:.02em}
 .osnf-sub{font-size:11px;color:var(--faint);margin-top:2px}
 .osnf-links{display:flex;gap:22px;flex-wrap:wrap}
 .osnf-links a{color:var(--muted);text-decoration:none;font-size:14px}
