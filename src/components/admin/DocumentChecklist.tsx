@@ -21,20 +21,16 @@ import { mustWrite } from "@/supabase/writes";
 import { readDocsStatus, type GhlDocsStatus } from "@/lib/ghlDocs";
 import { useDealPlaidItem } from "../../hooks/useDealPlaidItem";
 import type { DealWithCustomer } from "../../types/deals";
+import { useApplicationSendMode } from "@/hooks/useApplicationSendMode";
+import { looksLikeApplication } from "@/lib/applicationDocName";
+import { checklistRowsFor, LEGACY_DOC_ROWS, uProductFor, type ChecklistGroup, type ChecklistRow } from "@/lib/documentChecklistRows";
+import { PRODUCT_LABELS } from "@/lib/universalApp";
 
-// customer_document_type slugs shown as checklist rows, with friendly labels.
-// Order = the order a closer collects them.
-const DOC_ROWS: { slug: string; label: string }[] = [
-  { slug: "application", label: "Signed application" },
-  { slug: "bank_statement", label: "Bank statements" },
-  { slug: "id", label: "Photo ID / driver's license" },
-  { slug: "voided_check", label: "Voided check" },
-  { slug: "credit_authorization", label: "Credit authorization" },
-  { slug: "business_license", label: "Business license / proof of ownership" },
-  { slug: "personal_guarantee", label: "Personal guarantee" },
-  { slug: "tax_return", label: "Tax return / financials" },
-  { slug: "other", label: "Other / MTD / processing stmts" },
-];
+const GROUP_TITLES: Record<ChecklistGroup, string> = {
+  submit: "Needed before it goes to a funder",
+  fund: "Needed before funding — does not hold up submission",
+  other: "Also on file",
+};
 
 type GhlDoc = { name?: string; signed?: boolean };
 type GhlUpload = { field: string; files: { name: string }[] };
@@ -49,6 +45,34 @@ export default function DocumentChecklist({
   // Optimistic local copy of the checklist; reverts on a failed write.
   const [checklist, setChecklist] = useState<Record<string, boolean>>(deal.doc_checklist ?? {});
   const [saving, setSaving] = useState<string | null>(null);
+  // Shown inline under the list — never a browser popup.
+  const [saveError, setSaveError] = useState<string | null>(null);
+  // Legacy → the nine fixed rows. New application → the rows the rules library
+  // asks for, for the application's product. Until that product is known — or
+  // when it cannot be read — the nine rows stay, and `rowsNote` says why.
+  const sendMode = useApplicationSendMode();
+  const [rows, setRows] = useState<ChecklistRow[]>(LEGACY_DOC_ROWS);
+  const [grouped, setGrouped] = useState(false);
+  const [rowsNote, setRowsNote] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const legacy = (note: string | null) => { if (alive) { setRows(LEGACY_DOC_ROWS); setGrouped(false); setRowsNote(note); } };
+    if (sendMode === "legacy") { legacy(null); return; }
+    (async () => {
+      const { data, error } = await supabase
+        .from("mca_applications").select("product_requested").eq("deal_id", deal.id)
+        .order("updated_at", { ascending: false }).limit(1).maybeSingle();
+      if (error) return legacy(`We could not read which product this deal's application asks for (${error.message}), so this is the standard list — not the list for the product.`);
+      const asked = (data as { product_requested: string | null } | null)?.product_requested ?? null;
+      const product = uProductFor(asked);
+      if (!product) return legacy(!data ? "There is no application on this deal yet, so this is the standard list." : "The application does not name a product we have a document list for, so this is the standard list.");
+      if (!alive) return;
+      setRows(checklistRowsFor(product));
+      setGrouped(true);
+      setRowsNote(`Documents for: ${PRODUCT_LABELS[product]} — the product on this deal's application.`);
+    })();
+    return () => { alive = false; };
+  }, [deal.id, sendMode]);
   // slug → human hints of what detection found on record ("signed in GHL", etc.).
   const [hints, setHints] = useState<Record<string, string[]>>({});
   // ⚠ WHY THIS IS NOT JUST A HINT PANEL.
@@ -126,7 +150,9 @@ export default function DocumentChecklist({
           // bank_statement row read "not collected" for a merchant who sent one.
           if (ghl?.uploads_error) failures.push(`the merchant's uploaded files (${ghl.uploads_error})`);
           for (const doc of (ghl?.documents ?? []) as GhlDoc[]) {
-            if (doc.signed && /application/i.test(doc.name ?? "")) add("application", "signed in GHL");
+            // Not /application/i alone — that misses "MCA V2", "Loan V1", "MCA V3",
+            // "Loan V2", so a signed application read as not signed.
+            if (doc.signed && looksLikeApplication(doc.name)) add("application", "signed in GHL");
           }
           for (const u of (ghl?.uploads ?? []) as GhlUpload[]) {
             if (!u.files?.length) continue;
@@ -188,6 +214,7 @@ export default function DocumentChecklist({
     setChecklist(next); // optimistic
     onChange?.(next);
     setSaving(slug);
+    setSaveError(null);
     try {
       await mustWrite(
         "update doc checklist",
@@ -196,13 +223,16 @@ export default function DocumentChecklist({
     } catch (e) {
       setChecklist(prev); // revert
       onChange?.(prev);
-      alert(e instanceof Error ? e.message : "Couldn't save the checklist. Please try again.");
+      setSaveError(e instanceof Error ? e.message : "Couldn't save the checklist. Please try again.");
     } finally {
       setSaving(null);
     }
   }
 
-  const collected = DOC_ROWS.filter((r) => checklist[r.slug] === true).length;
+  const collected = rows.filter((r) => checklist[r.slug] === true).length;
+  const groups: { id: ChecklistGroup | "all"; title: string | null; rows: ChecklistRow[] }[] = grouped
+    ? (["submit", "fund", "other"] as ChecklistGroup[]).map((g) => ({ id: g, title: GROUP_TITLES[g], rows: rows.filter((r) => r.group === g) })).filter((g) => g.rows.length > 0)
+    : [{ id: "all", title: null, rows }];
 
   return (
     <details className="mt-4 rounded-lg border border-ocean-blue/40 dark:border-ocean-blue/40 bg-white dark:bg-gray-800" open>
@@ -231,8 +261,13 @@ export default function DocumentChecklist({
             </p>
           </div>
         )}
+        {rowsNote && <p className="text-[11px] text-gray-600 dark:text-gray-300">{rowsNote}</p>}
+        {saveError && <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">Not saved — {saveError}</p>}
+        {groups.map((group) => (
+        <div key={group.id} className="space-y-1">
+        {group.title && <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 pt-1">{group.title}</p>}
         <ul className="space-y-1">
-          {DOC_ROWS.map((row) => {
+          {group.rows.map((row) => {
             const on = checklist[row.slug] === true;
             const rowHints = hints[row.slug] ?? [];
             return (
@@ -254,6 +289,7 @@ export default function DocumentChecklist({
                       className="checkbox checkbox-sm checkbox-success"
                     />
                     <span className="text-sm font-medium text-gray-900 dark:text-white">{row.label}</span>
+                    {row.note && <span className="text-[11px] text-gray-500 dark:text-gray-400">· {row.note}</span>}
                     {rowHints.length > 0 && (
                       <span className="text-[11px] text-gray-400 truncate">
                         · detected: {rowHints.join("; ")}
@@ -279,6 +315,8 @@ export default function DocumentChecklist({
             );
           })}
         </ul>
+        </div>
+        ))}
       </div>
     </details>
   );

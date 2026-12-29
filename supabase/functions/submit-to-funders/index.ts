@@ -25,6 +25,9 @@ import {
   listContactFileUploads, sendMarker, ghlFetch,
 } from "../_shared/ghl.ts";
 import { repairMojibake, safeAttachmentName, sha256Hex } from "../_shared/filenames.ts";
+import {
+  evaluateSubmitGates, type OverrideRow, type Read, type SubmitGateMode, type SubmitGateResult, type UwAttemptRow, type UwRunRow,
+} from "../_shared/submitGates.ts";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -311,6 +314,11 @@ Deno.serve(async (req) => {
      * still blocks. Recorded verbatim in sent_payload for audit, and the funder
      * email gains an honest "to follow" line naming the waived docs. */
     stipOverrides?: Record<string, string[]>;
+    /** A browser that is trying the new application before the team switch
+     * ("this browser only") asks for the submit gates even while the team
+     * setting is still "legacy". It can only ever turn the gates ON for its own
+     * request — there is no value that turns them off. */
+    enforceSubmitGates?: boolean;
   };
   try { payload = await req.json(); } catch { return json({ error: "invalid JSON" }, 400); }
   const lenderIds = (payload.lenderIds ?? []).filter(Boolean);
@@ -825,6 +833,59 @@ Deno.serve(async (req) => {
     }
   }
 
+  // ── SUBMIT GATES (owner rulings, 2026-12-29) ──────────────────────────────
+  //
+  //   1. No statements, no submission — 4 months, from the newest underwriting
+  //      run's month count. Cannot be overridden.
+  //   2. No Product Fit result, no submission — the FULL run only
+  //      (deal_underwriting.product_fit). Cannot be overridden.
+  //   3. Product Fit says nothing fits → a named admin's override with a reason.
+  //   4. Bank numbers, voided check and photo ID belong to the Fund step and
+  //      never hold up a submission (see the stips guard below).
+  //
+  // ALL OF IT IS OFF IN LEGACY MODE. `application_send_mode` is read here, and a
+  // read that fails, a missing row or an unexpected value is "legacy" — the same
+  // rule the screens use (src/lib/applicationSendMode.ts): the old process is
+  // the one known to work, so nothing changes on a guess. In legacy NOT ONE of
+  // the reads below runs and no branch below behaves differently.
+  //
+  // The rules themselves are _shared/submitGates.ts — the same file, byte for
+  // byte, that the Submit panel renders from, so the screen and this refusal
+  // cannot disagree.
+  const { data: modeRow, error: modeErr } = await db
+    .from("platform_settings").select("value").eq("key", "application_send_mode").maybeSingle();
+  const teamMode = !modeErr && (modeRow?.value === "both" || modeRow?.value === "universal") ? (modeRow.value as SubmitGateMode) : "legacy";
+  const gateMode: SubmitGateMode = teamMode !== "legacy" ? teamMode : payload.enforceSubmitGates === true ? "both" : "legacy";
+  const gated = gateMode !== "legacy";
+  let submitGates: SubmitGateResult = evaluateSubmitGates({
+    mode: "legacy", run: { ok: true, value: null }, attempt: { ok: true, value: null }, overrides: { ok: true, value: [] },
+  });
+  if (gated) {
+    // Three reads, and each failure is carried as "could not read" — never as
+    // an empty answer. An empty underwriting read here would otherwise print
+    // "never underwritten" over a deal that has four clean runs.
+    const [runRes, attRes, ovrRes] = await Promise.all([
+      db.from("deal_underwriting").select("version, created_at, metrics, per_statement, product_fit")
+        .eq("deal_id", dealId).order("version", { ascending: false }).limit(1).maybeSingle(),
+      db.from("deal_underwriting_attempts").select("started_at, finished_at, outcome, detail, underwriting_id")
+        .eq("deal_id", dealId).order("started_at", { ascending: false }).limit(1).maybeSingle(),
+      db.from("deal_submit_overrides").select("kind, lender_id, by_name, reason, confirmed_months, created_at")
+        .eq("deal_id", dealId).order("created_at", { ascending: false }),
+    ]);
+    const asRead = <T>(res: { data: unknown; error: { message: string } | null }, fallback: T): Read<T> =>
+      res.error ? { ok: false, why: res.error.message } : { ok: true, value: (res.data ?? fallback) as T };
+    submitGates = evaluateSubmitGates({
+      mode: gateMode,
+      run: asRead<UwRunRow | null>(runRes, null),
+      attempt: asRead<UwAttemptRow | null>(attRes, null),
+      overrides: ovrRes.error || ovrRes.data == null
+        ? { ok: false, why: ovrRes.error?.message ?? "the read came back empty" }
+        : { ok: true, value: ovrRes.data as OverrideRow[] },
+      lenderIds,
+      lenderNames: Object.fromEntries(lenderIds.map((id) => [id, (lenderById.get(id)?.company_name as string | undefined) ?? "a selected funder"])),
+    });
+  }
+
   const { data: customer } = await db.from("customers").select("*").eq("id", deal.customer_id).maybeSingle();
   const c = (customer ?? {}) as Record<string, unknown>;
 
@@ -1037,7 +1098,9 @@ Deno.serve(async (req) => {
     // the FunderPicker's client-side rule. Owner overrides (stipOverrides[lenderId])
     // waive specific slugs for THIS funder only — those skip the gate and get named
     // in an honest "to follow" line below; everything else still hard-blocks. ---
-    const requiredStips = (recipe?.required_stips ?? []).filter((s) => s !== "voided_check");
+    // Ruling 4 (gated modes only): photo ID is a Fund-step document too, so a
+    // recipe that lists it no longer holds the submission. Legacy is unchanged.
+    const requiredStips = (recipe?.required_stips ?? []).filter((s) => s !== "voided_check" && !(gated && s === "id"));
     const waived = new Set(stipOverrides[lenderId] ?? []);
     const allMissing = requiredStips.filter((slug) => !(docsByType.get(slug)?.length) && !ghlPresentTypes.has(slug));
     const waivedMissing = allMissing.filter((slug) => waived.has(slug));
@@ -1529,7 +1592,9 @@ Deno.serve(async (req) => {
     }
     // Both "the check did not run" signals ride at the top level too, so a
     // caller that only reads the envelope still learns a guard was blind.
-    return json({ ok: true, preview: true, dealId, previews, directivesUnreadable, industryUnreadable });
+    // The submit gates ride the preview too (never blocking it — same reasoning
+    // as the signed-application gate below): `enforced: false` in legacy.
+    return json({ ok: true, preview: true, dealId, previews, directivesUnreadable, industryUnreadable, submitGates });
   }
 
   // HARD GATE (send only): the signed application must be ON FILE (app-side) so
@@ -1540,6 +1605,13 @@ Deno.serve(async (req) => {
     return json({
       error: "Signed application is not on file. Download it from GHL (Documents & Contracts → Completed) and upload it in the 'Signed application' slot on Step 6 — it will then attach to every submission.",
     }, 422);
+  }
+
+  // HARD GATE (send only, gated modes only): statements and Product Fit. One
+  // refusal for the whole send, every missing thing named in plain English, and
+  // the structured result alongside so a caller can render each gate.
+  if (submitGates.enforced && !submitGates.ok) {
+    return json({ error: submitGates.refusals.join(" "), submitGates }, 422);
   }
 
   const results: Array<Record<string, unknown>> = [];

@@ -30,12 +30,17 @@ import supabase from "../../supabase";
 import { mustWrite, tryWrite } from "@/supabase/writes";
 import { useSession } from "../../context/SessionContext";
 import { getMatchingLendersRead } from "../../services/lenderMatchingService";
-import { getFunderAvailability } from "../../services/funderAvailability";
+import { availabilityOptionsFor, getFunderAvailability } from "../../services/funderAvailability";
+import { useApplicationSendMode } from "@/hooks/useApplicationSendMode";
+import { evaluateSubmitGates } from "@/lib/submitGates";
+import { looksLikeApplication } from "@/lib/applicationDocName";
+import SubmitGatesPanel from "./funder/SubmitGates";
+import { useSubmitGateReads } from "@/hooks/useSubmitGateReads";
 import { updateSubmission } from "../../services/dealService";
 import { uploadSignedApplication } from "../../services/signedApplication";
 import IndustryMatchGate, { type IndustryClassification } from "./funder/IndustryMatchGate";
 import { readDocsStatus, type GhlDocsStatus } from "@/lib/ghlDocs";
-import { dealFieldOf } from "@/lib/maskedDeal";
+import { dealFieldOf, withheldFields } from "@/lib/maskedDeal";
 import { invokeThrow } from "@/utils/invokeError";
 import type { DealWithCustomer } from "../../types/deals";
 import { CREDIT_DOC_LABELS } from "@/lib/documentTypes";
@@ -372,6 +377,14 @@ function methodBadge(m: Method) {
 
 export default function FunderPicker({ deal }: { deal: DealWithCustomer }) {
   const { session } = useSession();
+  // ── The new application's submit rules. "legacy" (the default, and what an
+  // unreadable setting means) changes nothing in this panel: no extra read, no
+  // gate, the advance-only funder list, photo ID still a required stip. ──
+  const sendMode = useApplicationSendMode();
+  const gated = sendMode !== "legacy";
+  const { reads: gateReads, reload: reloadGates } = useSubmitGateReads(deal.id, gated, withheldFields(deal).length > 0);
+  // Which product's programs the fallback list was checked against (gated only).
+  const [productNote, setProductNote] = useState<string | null>(null);
   const [matches, setMatches] = useState<Match[]>([]);
   // "We couldn't read the funder network" and "the network has nothing for this
   // deal" are different sentences and must never share a rendering. The old code
@@ -546,7 +559,10 @@ export default function FunderPicker({ deal }: { deal: DealWithCustomer }) {
         // one who should pay for it.
         if (m.length === 0 && read.kind === "ok") {
           try {
-            const { rows } = await getFunderAvailability(deal);
+            // Legacy: no options and no extra read — the advance programs, as today.
+            const product = await availabilityOptionsFor(deal.id, sendMode);
+            if (!cancelled) setProductNote(product.note);
+            const { rows } = await getFunderAvailability(deal, product.opts);
             if (rows.length > 0) {
               viaAvailability = true;
               m = rows.map((r) => ({
@@ -629,7 +645,9 @@ export default function FunderPicker({ deal }: { deal: DealWithCustomer }) {
             const upErr = (ghl as GhlDocsStatus)?.uploads_error ?? null;
             if (upErr) ghlErr = ghlErr ? `${ghlErr}; ${upErr}` : upErr;
             for (const doc of (ghl?.documents ?? []) as { name?: string; signed?: boolean }[]) {
-              if (doc.signed && /application/i.test(doc.name ?? "")) ghlPresent.add("application");
+              // Not /application/i alone: the templates are named "MCA V3",
+              // "Loan V2", … and carry no such word.
+              if (doc.signed && looksLikeApplication(doc.name)) ghlPresent.add("application");
             }
             for (const u of (ghl?.uploads ?? []) as { field: string; files: unknown[] }[]) {
               if (!u.files?.length) continue;
@@ -713,14 +731,15 @@ export default function FunderPicker({ deal }: { deal: DealWithCustomer }) {
       }
     })();
     return () => { cancelled = true; };
-  }, [deal.id, deal.customer_id, reloadKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [deal.id, deal.customer_id, reloadKey, sendMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Load box-fit reasons once per deal (advisory only — never gates Submit).
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const { rows } = await getFunderAvailability(deal);
+        const product = await availabilityOptionsFor(deal.id, sendMode);
+        const { rows } = await getFunderAvailability(deal, product.opts);
         if (cancelled) return;
         const map: Record<string, string[]> = {};
         for (const r of rows) if (r.tier === "out_of_box" && r.boxReasons.length) map[r.lenderId] = r.boxReasons;
@@ -728,7 +747,7 @@ export default function FunderPicker({ deal }: { deal: DealWithCustomer }) {
       } catch { /* advisory; ignore */ }
     })();
     return () => { cancelled = true; };
-  }, [deal.id, deal.customer_id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [deal.id, deal.customer_id, sendMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A funder that becomes industry-blocked must leave the selection, not just
   // grey out. The checkbox loads AFTER the rows on a slow read, and the AI
@@ -814,7 +833,9 @@ export default function FunderPicker({ deal }: { deal: DealWithCustomer }) {
     // voided_check is NEVER a blocker — a bank-portal screenshot satisfies it,
     // so it can't gate Submit even if a recipe lists it as required.
     (profiles[lenderId]?.required_stips ?? [])
-      .filter((s) => s !== "voided_check" && !docsPresent.has(s));
+      // New application only: photo ID is a Fund-step document too (owner
+      // ruling 2026-12-29) — the server drops it from the same guard.
+      .filter((s) => s !== "voided_check" && !(gated && s === "id") && !docsPresent.has(s));
   // Slugs the owner has knowingly waived for this funder, and what's STILL missing
   // after the waiver (the effective gate the checkbox/selectability reads).
   const overriddenStipsOf = (lenderId: string): string[] => stipOverrides[lenderId] ?? [];
@@ -902,6 +923,18 @@ export default function FunderPicker({ deal }: { deal: DealWithCustomer }) {
   }
   // The doc-slug overrides for exactly the funders being sent to (empty dropped) —
   // mirrors the server's stipOverrides shape.
+  // null = the reads have not landed. Never treated as a pass.
+  function gatesFor(ids: string[]) {
+    if (!gated) return evaluateSubmitGates({ mode: "legacy", run: { ok: true, value: null }, attempt: { ok: true, value: null }, overrides: { ok: true, value: [] } });
+    if (!gateReads) return null;
+    return evaluateSubmitGates({
+      mode: sendMode, ...gateReads, lenderIds: ids,
+      lenderNames: Object.fromEntries(matches.map((m) => [m.id, m.company_name])),
+    });
+  }
+  const gateResult = gatesFor([...selected]);
+  const gatesHold = gated && (!gateResult || !gateResult.ok);
+
   function buildStipOverrides(ids: string[]): Record<string, string[]> {
     const out: Record<string, string[]> = {};
     for (const id of ids) {
@@ -917,6 +950,14 @@ export default function FunderPicker({ deal }: { deal: DealWithCustomer }) {
     // "Submit to N selected", the preview's armed Send, ↻ resend and retry all
     // land here. A greyed-out checkbox is a rendering, not a guard: this is
     // what makes an industry-blocked funder genuinely unsendable.
+    // The submit gates, judged for exactly the funders being sent to. The
+    // server refuses the same send with the same sentences; this is here so a
+    // disabled button is not the only thing standing in front of it.
+    if (gated) {
+      const g = gatesFor(requestedIds);
+      if (!g) { setError("Still checking the statements and the Product Fit result — try again in a moment."); return; }
+      if (!g.ok) { setError(g.refusals.join(" ")); return; }
+    }
     const refused = requestedIds.filter((id) => industryBlocks(id));
     const ids = requestedIds.filter((id) => !industryBlocks(id));
     setSubmitting(true);
@@ -938,6 +979,9 @@ export default function FunderPicker({ deal }: { deal: DealWithCustomer }) {
           dealId: deal.id, lenderIds: ids, resubmit, documentIds: [...selectedDocIds],
           ...(overridesArg && Object.keys(overridesArg).length ? { overrides: overridesArg } : {}),
           ...(Object.keys(buildStipOverrides(ids)).length ? { stipOverrides: buildStipOverrides(ids) } : {}),
+          // Sent only when this screen is showing the gates, so a browser that
+          // is trying the new application ahead of the team gets them enforced.
+          ...(gated ? { enforceSubmitGates: true } : {}),
         },
       });
       // Not `throw fnErr` — invoke() collapses every non-2xx into "Edge Function
@@ -994,7 +1038,7 @@ export default function FunderPicker({ deal }: { deal: DealWithCustomer }) {
     setArmedSend(false);
     try {
       const { data, error: fnErr } = await supabase.functions.invoke("submit-to-funders", {
-        body: { dealId: deal.id, lenderIds: ids, action: "preview", documentIds: [...selectedDocIds], ...(Object.keys(buildStipOverrides(ids)).length ? { stipOverrides: buildStipOverrides(ids) } : {}) },
+        body: { dealId: deal.id, lenderIds: ids, action: "preview", documentIds: [...selectedDocIds], ...(Object.keys(buildStipOverrides(ids)).length ? { stipOverrides: buildStipOverrides(ids) } : {}), ...(gated ? { enforceSubmitGates: true } : {}) },
       });
       // Not `throw fnErr` — invoke() collapses every non-2xx into "Edge Function
       // returned a non-2xx status code" and hides the server's actual sentence in
@@ -1668,6 +1712,7 @@ export default function FunderPicker({ deal }: { deal: DealWithCustomer }) {
           <p className="text-sm text-gray-500">
             We read the funder network and none of it fits this deal. Check the availability panel above for which
             funders are live and what they&apos;re waiting on.
+            {productNote && <span className="block mt-1 text-[12px]">{productNote}</span>}
           </p>
         )
       ) : (
@@ -1680,6 +1725,7 @@ export default function FunderPicker({ deal }: { deal: DealWithCustomer }) {
               <span className="font-bold">Funder scoring returned nothing for this deal, so these are the funders
               the availability check says are live for it</span> — unranked, and in name order. You can still submit;
               check the availability panel above for what each one is waiting on.
+              {productNote && <div className="mt-1">{productNote}</div>}
             </div>
           )}
           {/* The ranking below was computed WITHOUT the ask, so nothing here has
@@ -2012,6 +2058,8 @@ export default function FunderPicker({ deal }: { deal: DealWithCustomer }) {
             </div>
           )}
 
+          {gated && <SubmitGatesPanel dealId={deal.id} result={gateResult} onRecorded={reloadGates} />}
+
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2 flex-wrap">
               <button
@@ -2026,8 +2074,8 @@ export default function FunderPicker({ deal }: { deal: DealWithCustomer }) {
               </button>
               <button
                 type="button"
-                disabled={submitting || selected.size === 0 || !signedAppInApp || !!existingErr}
-                title={existingErr ? "Blocked — we can't read what's already been submitted to these funders" : !signedAppInApp ? "Upload the signed application first — it must attach to every submission" : undefined}
+                disabled={submitting || selected.size === 0 || !signedAppInApp || !!existingErr || gatesHold}
+                title={existingErr ? "Blocked — we can't read what's already been submitted to these funders" : !signedAppInApp ? "Upload the signed application first — it must attach to every submission" : gatesHold ? "See “Before this goes to a funder” above" : undefined}
                 onClick={() => submit([...selected])}
                 className="text-sm font-semibold px-4 py-2 rounded-lg bg-ocean-blue text-white hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2"
               >
@@ -2329,6 +2377,7 @@ export default function FunderPicker({ deal }: { deal: DealWithCustomer }) {
                 {previewSendable.length} email{previewSendable.length === 1 ? "" : "s"}
                 {previewPortalOnly.length > 0 ? ` · ${previewPortalOnly.length} portal` : ""}
                 {!signedAppInApp && <span className="text-rose-500"> · upload the signed application first</span>}
+                {gatesHold && <span className="text-rose-500"> · {gateResult ? gateResult.refusals.join(" ") : "still checking the statements and the Product Fit result"}</span>}
               </span>
               <div className="flex items-center gap-2">
                 <button type="button" onClick={() => { setPreviewOpen(false); setArmedSend(false); }} className="text-[12px] text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 inline-flex items-center gap-1">
@@ -2336,7 +2385,8 @@ export default function FunderPicker({ deal }: { deal: DealWithCustomer }) {
                 </button>
                 <button
                   type="button"
-                  disabled={submitting || previewSendCount === 0 || !signedAppInApp || !!existingErr}
+                  disabled={submitting || previewSendCount === 0 || !signedAppInApp || !!existingErr || gatesHold}
+                  title={gatesHold ? "Not ready to send — see “Before this goes to a funder” on the Submit panel" : undefined}
                   onClick={() => { if (armedSend) void sendFromPreview(); else setArmedSend(true); }}
                   className={`text-sm font-semibold px-4 py-2 rounded-lg text-white hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2 ${armedSend ? "bg-amber-600" : "bg-ocean-blue"}`}
                 >

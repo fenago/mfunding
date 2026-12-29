@@ -25,6 +25,8 @@
 // submit-to-funders. voided-check and conditional docs never flip readiness.
 import supabase from "../supabase";
 import type { DealWithCustomer } from "../types/deals";
+import type { ApplicationSendMode } from "@/lib/applicationSendMode";
+import { programProductTypeFor } from "@/lib/submitGates";
 
 export type FunderTier = "fits_ready" | "out_of_box" | "waiting_docs";
 
@@ -120,8 +122,10 @@ function getDocsPresent(deal: DealWithCustomer): Set<string> {
   return present;
 }
 
+const FUND_STEP_SLUGS = new Set(["id", "business_license"]);
+
 // HARD docs / advisories, unchanged from the doc-only era.
-function evaluateDocs(p: ProgramRow, docs: Set<string>): { missing: string[]; advisories: string[] } {
+function evaluateDocs(p: ProgramRow, docs: Set<string>, fundStepNeverBlocks = false): { missing: string[]; advisories: string[] } {
   const missing: string[] = [];
   const advisories: string[] = [];
 
@@ -134,6 +138,12 @@ function evaluateDocs(p: ProgramRow, docs: Set<string>): { missing: string[]; ad
   ];
   for (const [required, slug] of hard) {
     if (!required || docs.has(slug)) continue;
+    // Owner ruling 2026-12-29 (new application only): photo ID and proof of
+    // ownership belong to the Fund step, so they are named, never a blocker.
+    if (fundStepNeverBlocks && FUND_STEP_SLUGS.has(slug)) {
+      advisories.push(`${DOC_LABELS[slug]} (needed before funding — does not hold up submission)`);
+      continue;
+    }
     if (slug === "bank_statement" && (p.doc_bank_statement_months ?? 0) > 0) {
       missing.push(`${DOC_LABELS.bank_statement} (${p.doc_bank_statement_months}mo)`);
     } else {
@@ -369,23 +379,81 @@ async function loadDealFit(deal: DealWithCustomer): Promise<DealFit> {
 const PROGRAM_COLUMNS =
   "lender_id, doc_bank_statement_months, doc_application, doc_photo_id, doc_voided_check, doc_cc_processing, doc_mtd_statement, doc_proof_of_ownership, doc_ar_aging, doc_tax_financials, doc_conditions, monthly_revenue_required, min_credit_score, time_in_business_months, max_position, max_open_positions, max_negative_days_month, max_nsfs_month, min_monthly_deposit_count, excluded_states, excluded_industries, min_daily_balance, lenders!inner(id, company_name, status)";
 
-// Main entry: three-tier availability for every LIVE MCA funder against this
-// deal. Ordered fits → out-of-box → waiting, then by name inside each tier.
-export async function getFunderAvailability(deal: DealWithCustomer): Promise<FunderAvailability> {
-  const [{ data: programs }, fit] = await Promise.all([
+/**
+ * Which funder programs a deal is checked against.
+ *
+ * Omitted (legacy) → today's behaviour exactly: the advance programs, photo ID
+ * and proof of ownership as hard documents, a failed read as an empty list.
+ * Given → the application's product, Fund-step documents as advisories, and a
+ * failed read THROWN so the caller can say "could not look" instead of "none".
+ */
+export type AvailabilityOptions = { productType: string; fundStepNeverBlocks: boolean };
+
+export const PROGRAM_PRODUCT_LABELS: Record<string, string> = {
+  mca: "advance",
+  term_loan: "term loan",
+  line_of_credit: "line of credit",
+  equipment_financing: "equipment financing",
+  sba_loan: "SBA loan",
+};
+
+/**
+ * The options for a deal under the new application, plus the sentence to show
+ * beside the list. In legacy it returns no options and no sentence, and reads
+ * nothing. The product is `mca_applications.product_requested` on the deal's
+ * newest application; when that cannot be read, or names no product we know,
+ * the advance programs are used AND THE SENTENCE SAYS SO — it is never passed
+ * off as the application having asked for an advance.
+ */
+export async function availabilityOptionsFor(
+  dealId: string, mode: ApplicationSendMode,
+): Promise<{ opts: AvailabilityOptions | undefined; note: string | null; unreadable: boolean }> {
+  if (mode === "legacy") return { opts: undefined, note: null, unreadable: false };
+  const { data, error } = await supabase
+    .from("mca_applications").select("product_requested").eq("deal_id", dealId)
+    .order("updated_at", { ascending: false }).limit(1).maybeSingle();
+  if (error) {
+    return {
+      opts: { productType: "mca", fundStepNeverBlocks: true }, unreadable: true,
+      note: `We could not read which product this deal's application asks for (${error.message}), so these are the advance funders. That is not a finding that the application asks for an advance.`,
+    };
+  }
+  const asked = (data as { product_requested: string | null } | null)?.product_requested ?? null;
+  const p = programProductTypeFor(asked);
+  if (!p.known) {
+    return {
+      opts: { productType: "mca", fundStepNeverBlocks: true }, unreadable: false,
+      note: !data
+        ? "There is no application on this deal yet, so these are the advance funders."
+        : asked ? `The application asks for “${asked}”, which is not a product we hold funder programs under, so these are the advance funders.`
+        : "The application does not say which product it asks for, so these are the advance funders.",
+    };
+  }
+  return {
+    opts: { productType: p.productType, fundStepNeverBlocks: true }, unreadable: false,
+    note: `Checked against the ${PROGRAM_PRODUCT_LABELS[p.productType] ?? p.productType} programs — the product on this deal's application.`,
+  };
+}
+
+// Main entry: three-tier availability for every LIVE funder with a program for
+// the product, against this deal. Ordered fits → out-of-box → waiting, then by
+// name inside each tier.
+export async function getFunderAvailability(deal: DealWithCustomer, opts?: AvailabilityOptions): Promise<FunderAvailability> {
+  const [{ data: programs, error: programsErr }, fit] = await Promise.all([
     supabase
       .from("lender_programs")
       .select(PROGRAM_COLUMNS)
-      .eq("product_type", "mca")
+      .eq("product_type", opts?.productType ?? "mca")
       .eq("is_active", true),
     loadDealFit(deal),
   ]);
+  if (opts && programsErr) throw new Error(`the funder programs could not be read (${programsErr.message})`);
 
   const docs = getDocsPresent(deal);
   const rows = ((programs ?? []) as unknown as ProgramRow[])
     .filter((p) => p.lenders?.status === "live_vendor")
     .map<FunderReadiness>((p) => {
-      const { missing, advisories } = evaluateDocs(p, docs);
+      const { missing, advisories } = evaluateDocs(p, docs, opts?.fundStepNeverBlocks === true);
       const name = p.lenders?.company_name ?? "Funder";
       const bankMonths = p.doc_bank_statement_months ?? null;
       const conditions = p.doc_conditions?.trim() ? p.doc_conditions.trim() : null;

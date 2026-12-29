@@ -22,7 +22,8 @@ import {
   InformationCircleIcon,
   SparklesIcon,
 } from "@heroicons/react/24/outline";
-import { getFunderAvailability, type FunderReadiness } from "../../services/funderAvailability";
+import { availabilityOptionsFor, getFunderAvailability, type FunderReadiness } from "../../services/funderAvailability";
+import { useApplicationSendMode } from "@/hooks/useApplicationSendMode";
 import type { DealWithCustomer } from "../../types/deals";
 
 // "Bank statements (3mo)" is long for a chip — trim the noun to "Bank stmts".
@@ -39,6 +40,9 @@ export default function FunderAvailabilityChecklist({ deal }: { deal: DealWithCu
   const [factsUnreadable, setFactsUnreadable] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const sendMode = useApplicationSendMode();
+  // Which product's programs the list was checked against (new application only).
+  const [productNote, setProductNote] = useState<string | null>(null);
   const [showOutOfBox, setShowOutOfBox] = useState(false);
   const [showWaiting, setShowWaiting] = useState(false);
   // Which rows have their "unchecked / conditions / advisories" detail open.
@@ -50,8 +54,11 @@ export default function FunderAvailabilityChecklist({ deal }: { deal: DealWithCu
       setLoading(true);
       setError(null);
       try {
-        const r = await getFunderAvailability(deal);
+        // Legacy: no options, no extra read — today's advance-only check.
+        const product = await availabilityOptionsFor(deal.id, sendMode);
+        const r = await getFunderAvailability(deal, product.opts);
         if (!cancelled) {
+          setProductNote(product.note);
           setRows(r.rows);
           setHasUnderwriting(r.hasUnderwriting);
           setFactsUnreadable(r.factsUnreadable ?? null);
@@ -66,7 +73,7 @@ export default function FunderAvailabilityChecklist({ deal }: { deal: DealWithCu
       cancelled = true;
     };
     // doc_checklist drives doc readiness; recompute when the closer ticks a box.
-  }, [deal.id, deal.customer_id, JSON.stringify(deal.doc_checklist)]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [deal.id, deal.customer_id, JSON.stringify(deal.doc_checklist), sendMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const fits = rows.filter((r) => r.tier === "fits_ready");
   const outOfBox = rows.filter((r) => r.tier === "out_of_box");
@@ -129,6 +136,9 @@ export default function FunderAvailabilityChecklist({ deal }: { deal: DealWithCu
       </summary>
 
       <div className="px-3 pb-3 space-y-2">
+        {!loading && productNote && (
+          <p className="text-[11px] text-gray-600 dark:text-gray-300 rounded-md bg-gray-50 dark:bg-gray-900 px-2 py-1.5">{productNote}</p>
+        )}
         {loading ? (
           <p className="text-sm text-gray-400">Checking each live funder's box + doc requirements…</p>
         ) : error ? (
@@ -137,7 +147,9 @@ export default function FunderAvailabilityChecklist({ deal }: { deal: DealWithCu
           </p>
         ) : rows.length === 0 ? (
           <p className="text-sm text-gray-500">
-            No live MCA funders with structured requirements yet. Set them in Admin → Funder Matrix.
+            {productNote
+              ? "No live funder has structured requirements for this product yet. Set them in Admin → Funder Matrix."
+              : "No live MCA funders with structured requirements yet. Set them in Admin → Funder Matrix."}
           </p>
         ) : (
           <>
