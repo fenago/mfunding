@@ -832,7 +832,16 @@ async function uptime(s: Secrets): Promise<ToolResult<UptimeData>> {
       return x !== undefined && x !== "" && Number.isFinite(Number(x)) ? Number(x) : null;
     };
     const data: UptimeData = {
-      monitors: (out.monitors as M[]).map((m) => ({
+      // The owner's UptimeRobot account also watches unrelated sites; this page is
+      // about mfunding.net only (owner, 2026-12-29). Host match, subdomains included.
+      monitors: (out.monitors as M[]).filter((m) => {
+        try {
+          const h = new URL(/^https?:/i.test(m.url ?? "") ? m.url! : `https://${m.url ?? ""}`).hostname.toLowerCase();
+          return h === "mfunding.net" || h.endsWith(".mfunding.net");
+        } catch {
+          return false;
+        }
+      }).map((m) => ({
         id: String(m.id),
         name: m.friendly_name ?? "",
         url: m.url ?? null,
