@@ -4,6 +4,35 @@ import { useEffect, useState } from "react";
 import supabase from "@/supabase";
 import { APPLICATION_SEND_MODE_KEY, parseApplicationSendMode, type ApplicationSendMode, type SendModeRead } from "@/lib/applicationSendMode";
 
+/**
+ * "Try it on this browser only" — set from the Application preview page. It lets one
+ * person use the new application on real deals before the setting changes for the
+ * whole team. It can only turn the new application ON for this browser; it never
+ * hides it once the team setting has moved on.
+ */
+export const THIS_BROWSER_KEY = "mf.applicationSendMode.thisBrowser";
+export function thisBrowserMode(): ApplicationSendMode | null {
+  try {
+    const v = typeof window === "undefined" ? null : window.localStorage.getItem(THIS_BROWSER_KEY);
+    return v === "both" || v === "universal" ? v : null;
+  } catch {
+    return null;
+  }
+}
+export function setThisBrowserMode(mode: ApplicationSendMode | null): void {
+  try {
+    if (mode === "both" || mode === "universal") window.localStorage.setItem(THIS_BROWSER_KEY, mode);
+    else window.localStorage.removeItem(THIS_BROWSER_KEY);
+  } catch {
+    /* private browsing: nothing to remember */
+  }
+}
+const RANK: Record<ApplicationSendMode, number> = { legacy: 0, both: 1, universal: 2 };
+const withThisBrowser = (team: ApplicationSendMode): ApplicationSendMode => {
+  const mine = thisBrowserMode();
+  return mine && RANK[mine] > RANK[team] ? mine : team;
+};
+
 let cached: Promise<SendModeRead> | null = null;
 let settled: SendModeRead | null = null;
 
@@ -28,12 +57,12 @@ export function loadApplicationSendMode(): Promise<SendModeRead> {
 
 /** `override` is for tests and static renders: when given, nothing is read. */
 export function useApplicationSendMode(override?: ApplicationSendMode): ApplicationSendMode {
-  const [mode, setMode] = useState<ApplicationSendMode>(override ?? settled?.mode ?? "legacy");
+  const [mode, setMode] = useState<ApplicationSendMode>(override ?? withThisBrowser(settled?.mode ?? "legacy"));
   useEffect(() => {
     if (override) return;
     let alive = true;
     void loadApplicationSendMode().then((r) => {
-      if (alive) setMode(r.mode);
+      if (alive) setMode(withThisBrowser(r.mode));
     });
     return () => {
       alive = false;
