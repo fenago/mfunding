@@ -193,7 +193,7 @@ export default function StartApplicationForm({ product: asked = "advance", campa
           <input id="sa-email" className={cls("owner_email")} type="email" inputMode="email" value={a.email} onChange={(e) => set("email", e.target.value, "owner_email")} autoComplete="email" maxLength={200} />)}
         {q("amount", "How much do you need?", ["amount_requested"],
           <div className="sa-money"><span aria-hidden>$</span>
-            <input id="sa-amount" className={cls("amount_requested")} inputMode="numeric" value={a.amount} onChange={(e) => set("amount", formatMoneyTyped(e.target.value), "amount_requested")} placeholder="50,000" autoComplete="off" />
+            <input id="sa-amount" className={cls("amount_requested")} inputMode="numeric" value={a.amount} onChange={(e) => set("amount", formatMoneyTyped(e.target.value), "amount_requested")} placeholder={next === "giggle" ? "5,000" : "50,000"} autoComplete="off" />
           </div>)}
         {q("revenue", words?.revenue ?? "Monthly revenue", ["monthly_revenue"],
           <div className="sa-money"><span aria-hidden>$</span>
