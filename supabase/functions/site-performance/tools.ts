@@ -470,7 +470,23 @@ async function gsc(s: Secrets, p: Record<string, unknown>): Promise<ToolResult<G
     const toRow = (r: Row): GscRow => ({ key: r.keys?.[0] ?? "", clicks: num(r.clicks), impressions: num(r.impressions), ctr: num(r.ctr), position: num(r.position) });
 
     // Primary part: the daily series. If this is refused the tool is in error.
-    const dailyRows = await ask(["date"], days + 5);
+    let dailyRows: Row[];
+    try {
+      dailyRows = await ask(["date"], days + 5);
+    } catch (first) {
+      // A service account that was made an owner still gets 403 until it adds the
+      // property to its OWN Search Console list (sites.add, as itself). That is the
+      // only write this reader makes, it runs only after a 403, and if it does not
+      // help the ORIGINAL refusal is what gets reported.
+      if (!(first instanceof ProviderFailure) || first.detail.http_status !== 403) throw first;
+      try {
+        const writeToken = await googleToken(n.v.GOOGLE_SERVICE_ACCOUNT, "https://www.googleapis.com/auth/webmasters", s);
+        await call(base, { provider, step: "sites.add (register the property for the service account)", secrets: s, init: { method: "PUT", headers: { Authorization: `Bearer ${writeToken}` } } });
+        dailyRows = await ask(["date"], days + 5);
+      } catch {
+        throw first;
+      }
+    }
     const [queries, pages, sitemaps] = await Promise.all([
       part(provider, "searchAnalytics.query by query", async () => (await ask(["query"], 25)).map(toRow)),
       part(provider, "searchAnalytics.query by page", async () => (await ask(["page"], 25)).map(toRow)),
