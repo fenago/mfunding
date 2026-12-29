@@ -34,6 +34,7 @@ import type { GhlConfig } from "./ghl.ts";
 import { renderMerchantEmail } from "./merchantEmail.ts";
 import { recordMerchantContacts } from "./merchantIdentity.ts";
 import { dndRefusal } from "./merchantDnd.ts";
+import { statementsRequestStatus } from "./applicationAutoEmails.ts";
 import { PORTAL_BASE } from "./bankLink.ts";
 import { laneForProduct, type DocLane } from "./application-fields.ts";
 import { applicationAnswers, publicApplicationView } from "./universalAppPublic.ts";
@@ -425,6 +426,10 @@ export async function handleApplicationLink(
         deliveryDetail = `Could not reach GoHighLevel to read the email back (${e instanceof Error ? e.message : String(e)}).`;
       }
     }
+    // After the signature: was the merchant asked for bank statements, by whom,
+    // and did GoHighLevel deliver it. Its own read — a failure here is reported
+    // in its own line and does not take the rest of this answer down.
+    const statementsRequest = await statementsRequestStatus(db, deps.getCfg ?? getGhlConfig, dealId, readDelivery);
     return reply({
       ok: true,
       link: {
@@ -438,6 +443,7 @@ export async function handleApplicationLink(
       // qualify / send / sign only — see gatesFor.
       steps: gates ? gates.filter((g) => ["qualify", "send", "sign"].includes(g.stage)).map(stepSummary) : [],
       delivery, deliveryDetail,
+      statementsRequest,
       // What is on file for each sensitive line — { status, masked } only, never the value.
       sensitive: app ? publicApplicationView(app as Row).sensitive : {},
       ...(app ? {} : { note: "No application has been started for this deal." }),

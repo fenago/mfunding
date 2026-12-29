@@ -130,6 +130,8 @@ export interface StubOptions {
   /** "table:select" | "table:insert" | "table:update" → the error message to return. */
   fail?: Record<string, string>;
   rpc?: Record<string, (args: Row) => { data: unknown; error: { message: string } | null } | Promise<never>>;
+  /** table → the column that is its primary key. A second insert of the same value is refused the way Postgres refuses it (23505). */
+  unique?: Record<string, string>;
 }
 export interface Write { table: string; op: "insert" | "update" | "upsert"; values: Row; matched: number }
 export interface StubDb {
@@ -170,6 +172,10 @@ export function stubDb(tablesIn: Record<string, Row[]>, opts: StubOptions = {}):
         return { data: structuredClone(out), error: null };
       }
       if (st.op === "insert" || st.op === "upsert") {
+        const key = opts.unique?.[table];
+        if (st.op === "insert" && key && rows.some((r) => r[key] === (st.values ?? {})[key])) {
+          return { data: null, error: { message: `duplicate key value violates unique constraint "${table}_pkey"`, code: "23505" } as { message: string } };
+        }
         const row: Row = { id: crypto.randomUUID(), created_at: NOW.toISOString(), ...(st.values ?? {}) };
         rows.push(row);
         writes.push({ table, op: st.op, values: structuredClone(st.values ?? {}), matched: 1 });
@@ -188,6 +194,9 @@ export function stubDb(tablesIn: Record<string, Row[]>, opts: StubOptions = {}):
       update: (v: Row) => { st.op = "update"; st.values = v; return b; },
       eq: (c: string, v: unknown) => { st.filters.push((r) => r[c] === v); return b; },
       neq: (c: string, v: unknown) => { st.filters.push((r) => r[c] !== v); return b; },
+      gt: (c: string, v: unknown) => { st.filters.push((r) => String(r[c] ?? "") > String(v)); return b; },
+      gte: (c: string, v: unknown) => { st.filters.push((r) => String(r[c] ?? "") >= String(v)); return b; },
+      in: (c: string, v: unknown[]) => { st.filters.push((r) => v.includes(r[c])); return b; },
       is: (c: string, v: unknown) => { st.filters.push((r) => (r[c] ?? null) === v); return b; },
       not: (c: string, op: string, v: string) => {
         if (op === "in") {

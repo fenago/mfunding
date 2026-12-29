@@ -4,7 +4,11 @@
 //   load    what the page may show, and the questions still open. Sends nothing.
 //   save    the merchant's answers to those questions.
 //   finish  hand off to signing: push the fields to GoHighLevel, send the document.
-//   start   no token — a new merchant starting from the website.
+//   start   no token — a new merchant starting from the website. Makes the
+//           GoHighLevel record (contact through the merchant's contact set, a New
+//           Lead opportunity, provenance + campaign tags) and emails them the link
+//           once (applicationAutoEmails.ts). A partner hand-off makes the record
+//           and emails nothing.
 //
 // THE ORDER OF EVERY TOKEN ACTION
 //   1. verify the signature (constant time, no database)   → a bad token learns nothing
@@ -27,7 +31,8 @@ import {
   updateContactCustomFields, upsertContact,
 } from "./ghl.ts";
 import type { GhlConfig } from "./ghl.ts";
-import { recordMerchantContacts } from "./merchantIdentity.ts";
+import { loadMerchantIdentity, recordMerchantContacts } from "./merchantIdentity.ts";
+import { parseHandoff, sendStartLinkEmail, startTags } from "./applicationAutoEmails.ts";
 import { dndRefusal } from "./merchantDnd.ts";
 import { requireBankLinkOnContact } from "./bankLink.ts";
 import {
@@ -713,6 +718,10 @@ async function start(deps: PageDeps, body: Row, ip: string, now: Date): Promise<
   if (!isEmail(email) || email.length > 200) invalid.push("owner_email");
   if (body.consent !== true) invalid.push("consent");
   const campaign = str(body.campaign).slice(0, 120) || null;
+  // A partner page (1 West, Giggle): the visitor continues on the partner's site.
+  const ho = parseHandoff(body.handoff);
+  if (!ho.ok) invalid.push("handoff");
+  const handoff = ho.ok ? ho.handoff : null;
   if (invalid.length) return refuse("invalid", "Please check the highlighted answers and try again.", { invalid });
 
   // Hard limit, checked before any write: 5 per address / 10 min, 3 per email or phone / hour. Fail closed.
@@ -786,42 +795,85 @@ async function start(deps: PageDeps, body: Row, ip: string, now: Date): Promise<
   const { data: link, error: linkErr } = await db.from("application_links").insert({
     application_id: app.id, deal_id: dealId, customer_id: customerId, created_by: null,
     expires_at: new Date(now.getTime() + LINK_TTL_DAYS * 86_400_000).toISOString(),
+    ...(handoff ? { handoff } : {}),
   }).select("id").single();
   if (linkErr || !link) return refuse("unavailable", "We couldn't start your application just now. Please try again in a few minutes.", {}, 503);
 
-  // GoHighLevel contact + New Lead opportunity — mca-intake's step, best-effort the
-  // same way: a failure is logged and the deal keeps ghl_contact_id NULL for the
-  // reconcile job. The merchant still goes straight into the application.
-  if (!dealGhlContactId) {
-    try {
-      const cfg = await (deps.getCfg ?? getGhlConfig)(db);
-      const cr = await upsertContact(cfg, { firstName: first, lastName: last, email, phone: str(body.owner_phone), companyName: business, source: "MCA Web" });
-      const contactId = cr.data?.contact?.id;
-      if (!contactId) {
-        console.error("[application-page] start: GoHighLevel contact not created", cr.error);
-      } else {
-        const c1 = await db.from("customers").update({ ghl_contact_id: contactId }).eq("id", customerId);
-        if (c1.error) console.error("[application-page] start: customer contact id not saved:", c1.error.message);
-        const d1 = await db.from("deals").update({ ghl_contact_id: contactId }).eq("id", dealId);
-        if (d1.error) console.error("[application-page] start: deal contact id not saved:", d1.error.message);
-        if (!openDeal) {
-          const pl = await listPipelines(cfg);
-          const mca = pl.data?.pipelines?.find((p) => p.id === MCA_PIPELINE_ID);
-          const stage = mca?.stages.find((s) => s.name.toLowerCase() === "new lead") ?? mca?.stages[0];
-          if (mca && stage) {
-            const opp = await createOpportunity(cfg, { pipelineId: mca.id, pipelineStageId: stage.id, contactId, name: business! });
-            const oppId = opp.data?.opportunity?.id;
-            if (oppId) {
-              const o1 = await db.from("deals").update({ ghl_opportunity_id: oppId }).eq("id", dealId);
-              if (o1.error) console.error("[application-page] start: opportunity id not saved:", o1.error.message);
-            }
-          }
-        }
+  const url = await linkUrl(deps.secret!, String(link.id));
+
+  // ── The GoHighLevel record, then the link email. ──
+  // Best-effort the way mca-intake is: the visitor is already holding their link,
+  // so nothing below can turn this into an error page. What does NOT happen is
+  // written on the deal's timeline, not just to a log nobody reads.
+  //
+  // The contact is found through the merchant's CONTACT SET, never made blind: a
+  // merchant we already know is addressed at the contact they are known by, and
+  // if that set cannot be read no contact is created at all (a second contact for
+  // one merchant is how sends and reads came to disagree — merchantIdentity.ts).
+  let emailed = false;
+  try {
+    const cfg = await (deps.getCfg ?? getGhlConfig)(db);
+    const profile = { firstName: first, lastName: last, phone: str(body.owner_phone), companyName: business, source: "MCA Web" };
+    let contactId = dealGhlContactId;
+    if (!contactId) {
+      let known: string | null = null;
+      if (existing) {
+        const identity = await loadMerchantIdentity(db, { customerId });
+        if (!identity.readable) throw new Error(`this merchant's GoHighLevel contacts could not be read (${identity.unreadableReason ?? "unknown reason"}), so no contact was looked up or created`);
+        known = identity.primaryContactId ?? identity.contactIds[0] ?? null;
       }
-    } catch (e) {
-      console.error("[application-page] start: GoHighLevel sync failed", e instanceof Error ? e.message : String(e));
+      if (known) {
+        const pre = await ensureContactEmail(cfg, known, email, profile);
+        if (!pre.contactId) throw new Error(`GoHighLevel has no contact that can receive ${email}. GoHighLevel said: “${pre.error ?? "no reason given"}”`);
+        contactId = pre.contactId;
+      } else {
+        // GoHighLevel matches on the email address, so this finds the contact when one exists.
+        // NO tags here: /contacts/upsert replaces the whole tag array.
+        const cr = await upsertContact(cfg, { ...profile, email });
+        contactId = cr.data?.contact?.id ?? null;
+        if (!contactId) throw new Error(`GoHighLevel did not return a contact (HTTP ${cr.status}). GoHighLevel said: “${cr.error ?? "nothing"}”`);
+      }
+      const rec = await recordMerchantContacts(db, customerId, [known, contactId]);
+      if (rec.error) console.error("[application-page] start: contact not added to the merchant's set:", rec.error);
+      // The merchant's main contact is set only when they have none — never replaced.
+      const c1 = await db.from("customers").update({ ghl_contact_id: contactId }).eq("id", customerId).is("ghl_contact_id", null);
+      if (c1.error) console.error("[application-page] start: customer contact id not saved:", c1.error.message);
+      const d1 = await db.from("deals").update({ ghl_contact_id: contactId }).eq("id", dealId);
+      if (d1.error) console.error("[application-page] start: deal contact id not saved:", d1.error.message);
+      if (!openDeal) {
+        const pl = await listPipelines(cfg);
+        const mca = pl.data?.pipelines?.find((p) => p.id === MCA_PIPELINE_ID);
+        const stage = mca?.stages.find((s) => s.name.toLowerCase() === "new lead") ?? mca?.stages[0];
+        if (!mca || !stage) throw new Error(`the contact was made, but the MCA pipeline's New Lead stage could not be read (HTTP ${pl.status}), so no opportunity was created`);
+        const opp = await createOpportunity(cfg, { pipelineId: mca.id, pipelineStageId: stage.id, contactId, name: business! });
+        const oppId = opp.data?.opportunity?.id;
+        if (!oppId) throw new Error(`the contact was made, but GoHighLevel did not create the opportunity (HTTP ${opp.status}). GoHighLevel said: “${opp.error ?? "nothing"}”`);
+        const o1 = await db.from("deals").update({ ghl_opportunity_id: oppId }).eq("id", dealId);
+        if (o1.error) console.error("[application-page] start: opportunity id not saved:", o1.error.message);
+      }
     }
+    // Where it came from. Added (never through upsert), and both tags are new to
+    // the location — nothing is triggered by either (see applicationAutoEmails.ts).
+    const tg = await addContactTags(cfg, contactId, startTags(campaign));
+    if (!tg.ok) console.error("[application-page] start: tags not added:", tg.status, tg.error);
+
+    const mail = await sendStartLinkEmail({ db, cfg, now }, {
+      customerId, dealId, linkId: String(link.id), url, contactId, email,
+      firstName: first, lastName: last, businessName: business, phone: str(body.owner_phone), handoff,
+    });
+    emailed = mail.emailed;
+    if (!mail.emailed) console.log("[application-page] start: link email not sent:", mail.why);
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e);
+    console.error("[application-page] start: GoHighLevel step failed:", why);
+    const { error } = await db.from("activity_log").insert({
+      entity_type: "deal", entity_id: dealId, interaction_type: "note",
+      subject: "Website application started — GoHighLevel record NOT made",
+      content: `The merchant started an application on the website and has their link, but the GoHighLevel step did not finish: ${why}. ` +
+        `No application-link email was sent by this step.`,
+    });
+    if (error) console.error("[application-page] start: failure note not written:", error.message);
   }
 
-  return reply({ ok: true, url: await linkUrl(deps.secret!, String(link.id)) });
+  return reply({ ok: true, url, emailed });
 }

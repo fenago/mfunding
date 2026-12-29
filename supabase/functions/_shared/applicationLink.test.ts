@@ -523,6 +523,48 @@ Deno.test("status: a send with no stored message id is 'unconfirmed', and the me
   void CFG;
 });
 
+Deno.test("status: the statements request — when, who sent it, and delivery read back from GoHighLevel (never from our row)", async () => {
+  const request = (patch: Row = {}) => ({
+    request_key: `deal:${IDS.deal}`, deal_id: IDS.deal, customer_id: IDS.customer, state: "sent", source: "edge",
+    sent_at: "2026-12-29T14:05:00Z", sent_to_email: "avery@example.com", ghl_message_id: "emsg:e_stmt", detail: "Sent to avery@example.com.", created_at: "2026-12-29T14:05:00Z", ...patch,
+  });
+  const record = (status: string) => stubFetch([[/^GET \/conversations\/messages\/email\/e_stmt$/, () => ({ body: { emailMessage: { id: "e_stmt", status } } })]]);
+  for (const [status, delivery] of [["delivered", "confirmed"], ["bounced", "failed"], ["accepted", "unconfirmed"]] as const) {
+    const db = stubDb(seed({ application_statement_requests: [request()] }));
+    const net = record(status);
+    try {
+      const r = await call(db, { dealId: IDS.deal, action: "status" });
+      const sr = r.body.statementsRequest as Row;
+      assertEquals([sr.state, sr.at, sr.source, sr.sentTo, sr.delivery], ["sent", "2026-12-29T14:05:00Z", "edge", "avery@example.com", delivery], status);
+    } finally { net.restore(); }
+  }
+  { // GoHighLevel's own workflow sent it: said so, and its record is the one read back
+    const db = stubDb(seed({ application_statement_requests: [request({ state: "found_existing", source: "ghl_existing", sent_to_email: null })] }));
+    const net = record("opened");
+    try {
+      const sr = (await call(db, { dealId: IDS.deal, action: "status" })).body.statementsRequest as Row;
+      assertEquals([sr.state, sr.source, sr.delivery], ["found_existing", "ghl_existing", "confirmed"]);
+    } finally { net.restore(); }
+  }
+  { // failed: no delivery is claimed, and the reason is passed through
+    const db = stubDb(seed({ application_statement_requests: [request({ state: "failed", source: null, ghl_message_id: null, sent_at: null, detail: "GoHighLevel said: “Contact's email is invalid”." })] }));
+    const net = stubFetch();
+    try {
+      const sr = (await call(db, { dealId: IDS.deal, action: "status" })).body.statementsRequest as Row;
+      assertEquals([sr.state, sr.delivery], ["failed", null]);
+      assertMatch(String(sr.detail), /Contact's email is invalid/);
+      assertEquals(net.calls.length, 0);
+    } finally { net.restore(); }
+  }
+  { // nothing recorded is "none", and a table that cannot be read is "unreadable" — the rest of status still answers
+    const none = await call(stubDb(seed()), { dealId: IDS.deal, action: "status" });
+    assertEquals((none.body.statementsRequest as Row).state, "none");
+    const broken = await call(stubDb(seed(), { fail: { "application_statement_requests:select": "timeout" } }), { dealId: IDS.deal, action: "status" });
+    assertEquals(broken.body.ok, true);
+    assertEquals((broken.body.statementsRequest as Row).state, "unreadable");
+  }
+});
+
 Deno.test("status: an expired, completed or revoked link reports its state and hands out no URL", async () => {
   for (const [patch, state] of [
     [{ expires_at: "2026-12-01T00:00:00Z" }, "expired"],

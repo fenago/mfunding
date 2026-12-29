@@ -94,7 +94,7 @@ export default function StartApplicationForm({ product: asked = "advance", campa
         consentRecorded.current = true;
         await recordConsent({ name: `${a.first} ${a.last}`.trim(), email: a.email.trim(), phone: a.phone, source: "start-application", page });
       }
-      const r = await start(startBody(a, product, composeCampaign(campaign, search, next ? START_NEXT_CAMPAIGN[next] : undefined), trap));
+      const r = await start(startBody(a, product, composeCampaign(campaign, search, next ? START_NEXT_CAMPAIGN[next] : undefined), trap, next));
       setOutcome(r);
       if (r.kind === "invalid") setBad(new Set(r.fields));
       if (r.kind === "link") tellHost();

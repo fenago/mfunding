@@ -21,6 +21,11 @@
 //        the moment an application signature lands, pull the upload fields AND
 //        the signed application PDF into the 'application' slot that
 //        submit-to-funders' hard gate checks.
+//        THEN, once the files are in: the bank-statements request
+//        (_shared/applicationAutoEmails.ts ensureStatementsRequest) — ONE per
+//        signed application, however many detectors report the signature. It
+//        does nothing while application_send_mode is "legacy" or its switch in
+//        platform_settings.application_auto_emails is off or unreadable.
 //   POST ?sweep=1                                          nightly SAFETY NET only
 //        (cron). Narrow on purpose — see runSafetyNet().
 //
@@ -33,6 +38,39 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { corsHeaders, serviceClient, getGhlConfig, type GhlConfig } from "../_shared/ghl.ts";
 import { ingestGhlUploadsForCustomer, pullSignedApplicationPdf, type SignedPdfResult } from "../_shared/ghlDocs.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { ensureStatementsRequest, type StatementsOutcome } from "../_shared/applicationAutoEmails.ts";
+import { runInBackground } from "../_shared/stageShield.ts";
+
+// The signature also moves the card to Docs Collected, and a GoHighLevel workflow
+// emails its own statements request when that happens. Ours looks for that email
+// before sending (find-before-send), so it waits long enough for it to exist.
+const STATEMENTS_GRACE_MS = 45_000;
+
+/** The statements request for one signed application. Never throws. */
+async function statementsRequestFor(
+  db: SupabaseClient, customerId: string,
+  signed: { documentId: string; docName: string; signedAt: string | null }, via: string, graceMs: number,
+): Promise<StatementsOutcome> {
+  try {
+    // Who signed it, when our record of the signature says so. Unreadable here is
+    // not fatal: the merchant's whole contact set is searched either way.
+    const { data: row, error } = await db.from("ghl_doc_completions")
+      .select("ghl_contact_id").eq("document_id", signed.documentId).maybeSingle();
+    if (error) console.warn(`[ingest-ghl-documents] signer contact not read for ${signed.documentId}: ${error.message}`);
+    const out = await ensureStatementsRequest({ db }, {
+      customerId, documentId: signed.documentId, docName: signed.docName, signedAt: signed.signedAt,
+      contactId: (row?.ghl_contact_id as string | null) ?? null, via, graceMs,
+    });
+    console.log("[ingest-ghl-documents] statements request", JSON.stringify({
+      customer_id: customerId, document_id: signed.documentId, state: out.state, already: out.already ?? false, detail: out.detail,
+    }));
+    return out;
+  } catch (e) {
+    const detail = e instanceof Error ? e.message : String(e);
+    console.error("[ingest-ghl-documents] statements request threw:", detail);
+    return { state: "failed", detail };
+  }
+}
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -257,6 +295,22 @@ Deno.serve(async (req) => {
     }
     if (!customerId) return json({ error: "could not resolve a customer" }, 404);
 
+    // The signed application is back: ask for the bank statements, once.
+    //   trigger path (the signature just landed) → scheduled here, BEFORE the ingest,
+    //     so an ingest that throws cannot lose it; it runs after the grace wait, by
+    //     which time the files below are normally in (statements already on file =
+    //     no request).
+    //   staff / service call naming the signed document → after the ingest, now,
+    //     and the outcome is returned.
+    const signedDoc = body.signedDocumentId && body.signedDocName
+      ? { documentId: body.signedDocumentId, docName: body.signedDocName, signedAt: body.signedAt ?? null }
+      : null;
+    let statementsRequest: StatementsOutcome | { state: "scheduled"; detail: string } | null = null;
+    if (signedDoc && isCron) {
+      runInBackground(statementsRequestFor(db, customerId, signedDoc, body.reason ?? "push", STATEMENTS_GRACE_MS));
+      statementsRequest = { state: "scheduled", detail: `Runs ${STATEMENTS_GRACE_MS / 1000}s after the signature was reported; the outcome is the application_statement_requests row.` };
+    }
+
     const result = await runForCustomer(db, customerId, {
       reason: body.reason ?? (isCron ? "push" : "manual import"),
       signed: body.signedDocumentId
@@ -266,13 +320,15 @@ Deno.serve(async (req) => {
       // did not (underwrite-deal ingests inline), so it stays opt-in there.
       triggerUnderwrite: body.triggerUnderwrite ?? isCron,
     });
+    if (signedDoc && !isCron) statementsRequest = await statementsRequestFor(db, customerId, signedDoc, body.reason ?? "manual", 0);
+    const withRequest = statementsRequest ? { statements_request: statementsRequest } : {};
     if (result.unreadable) {
-      return json({ error: `This merchant's GoHighLevel identity could not be read: ${result.unreadable}`, ...result }, 422);
+      return json({ error: `This merchant's GoHighLevel identity could not be read: ${result.unreadable}`, ...result, ...withRequest }, 422);
     }
     if (!result.contactsRead.length && !result.contactsSkippedShared.length && !result.contactErrors.length) {
-      return json({ error: "This merchant has no linked GoHighLevel contact, so there are no uploads to import.", ...result }, 422);
+      return json({ error: "This merchant has no linked GoHighLevel contact, so there are no uploads to import.", ...result, ...withRequest }, 422);
     }
-    return json({ ok: true, ...result });
+    return json({ ok: true, ...result, ...withRequest });
   } catch (e) {
     return json({ error: e instanceof Error ? e.message : "unknown error" }, 500);
   }

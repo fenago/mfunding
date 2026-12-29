@@ -422,6 +422,8 @@ export const checks: Check[] = [
       expect(body.amount_requested === 50000 && body.monthly_revenue === 40000 && body.consent === true && body.product === "advance", "numbers go as numbers");
       expect(body.company_url === "bot" && body.campaign === "TEST-1", "the trap box goes in the field the server checks");
       expect(!("time_in_business_months" in body), "months in business is not asked, so nothing is sent for it — never a made-up count");
+      expect(!("handoff" in body), "our own application sends no hand-off, so the link email goes out");
+      expect(startBody(good, "advance", "lp-gig", "", "giggle").handoff === "giggle" && startBody(good, "advance", "lp-1west-partner", "", "1west").handoff === "1west", "a partner page says which partner, so the server makes the record and emails no link");
       expect(productFromQuery("?product=sba") === "sba" && productFromQuery("") === "advance", "product from the query string");
       expect(composeCampaign("SYN-RT-2026-001", "?utm_source=google&utm_medium=cpc") === "SYN-RT-2026-001 | utm google/cpc", "campaign first, utm after");
       expect(composeCampaign(null, "?utm_campaign=spring&utm_source=fb") === "spring | utm fb" && composeCampaign(null, "?campaign=A&utm_campaign=B") === "A", "campaign from the query string");

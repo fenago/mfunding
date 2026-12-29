@@ -831,7 +831,7 @@ const GHL_START: Parameters<typeof stubFetch>[0] = [
 ];
 const emptyBook = () => seed({ customers: [], deals: [], mca_applications: [] });
 
-Deno.test("start: creates the merchant, the deal, a confirmed application and a link — and emails nothing", async () => {
+Deno.test("start: creates the merchant, the deal, a confirmed application and a link — and with the email switch missing, emails nothing", async () => {
   const db = stubDb(emptyBook());
   const net = stubFetch(GHL_START);
   try {
@@ -982,8 +982,11 @@ Deno.test("start: an existing merchant with an open deal and no application reus
     assertEquals(db.tables.deals.length, 1);
     assertEquals(db.tables.customers.length, 1);
     assertEquals(db.tables.mca_applications[0].deal_id, IDS.deal);
-    // the deal already has its GoHighLevel contact: no second contact, no second opportunity
-    assertEquals(net.calls.length, 0);
+    // the deal already has its GoHighLevel contact: no second contact, no second opportunity —
+    // the one call is the provenance tag on the contact they already are
+    assertEquals(net.calls.map((c) => `${c.method} ${c.path}`), ["POST /contacts/ct_1/tags"]);
+    assertEquals(net.calls[0].body, { tags: ["src-start-form", "cmp-spring-test"] });
+    assertEquals(r.body.emailed, false);
   } finally { net.restore(); }
 });
 
@@ -995,6 +998,132 @@ Deno.test("start: a GoHighLevel failure does not stop the merchant — the appli
     assertEquals(r.body.ok, true);
     assert(typeof r.body.url === "string");
     assertEquals(db.tables.deals[0].ghl_contact_id ?? null, null);
+  } finally { net.restore(); }
+});
+
+// ── start: the GoHighLevel record, its tags, and the link email ──────────────
+const SWITCH_ON = [{ key: "application_auto_emails", value: { start_link: true, statements_request: true } }];
+const GHL_START_MAIL: Parameters<typeof stubFetch>[0] = [
+  [/^GET \/contacts\/ct_new$/, () => ({ body: { contact: { id: "ct_new", email: "jordan@example.com" } } })],
+  [/^POST \/conversations\/messages$/, () => ({ body: { messageId: "msg_start", conversationId: "conv_new", emailMessageId: "e_start" } })],
+  ...GHL_START!,
+];
+const mails = (net: ReturnType<typeof stubFetch>) => net.calls.filter((c) => c.method === "POST" && c.path === "/conversations/messages");
+
+Deno.test("start: the record is made in GoHighLevel, tagged, and the link is emailed once — with GoHighLevel's id kept for the read-back", async () => {
+  const db = stubDb(seed({ customers: [], deals: [], mca_applications: [], platform_settings: SWITCH_ON }));
+  const net = stubFetch(GHL_START_MAIL);
+  try {
+    const r = await page(db, START as Row);
+    assertEquals(r.body.ok, true, JSON.stringify(r.body));
+    assertEquals(r.body.emailed, true);
+    // the record: contact by email, a New Lead opportunity, both ids stored
+    assertEquals(db.tables.customers[0].ghl_contact_id, "ct_new");
+    assertEquals(db.tables.deals[0].ghl_contact_id, "ct_new");
+    assertEquals(db.tables.deals[0].ghl_opportunity_id, "opp_new");
+    const opp = net.calls.find((c) => c.method === "POST" && c.path === "/opportunities/")!;
+    assertEquals([opp.body!.pipelineId, opp.body!.pipelineStageId, opp.body!.contactId], ["bG9ZEh4eP9x60E1CyaMx", "st_new", "ct_new"]);
+    // tags: provenance + campaign, added (never through upsert, which replaces the whole list)
+    const tags = net.calls.find((c) => c.path === "/contacts/ct_new/tags")!;
+    assertEquals(tags.body, { tags: ["src-start-form", "cmp-spring-test"] });
+    assert(!("tags" in (net.calls.find((c) => c.path.startsWith("/contacts/upsert"))!.body ?? {})), "tags went through upsert");
+    // the email: one, to that contact, carrying the very link the page was given
+    assertEquals(mails(net).length, 1);
+    const mail = mails(net)[0].body!;
+    assertEquals(mail.contactId, "ct_new");
+    assert(String(mail.html).includes(String(r.body.url)) && String(mail.message).includes(String(r.body.url)));
+    assert(!/\bloan|lend|approv|guarantee/i.test(String(mail.message).replace(String(r.body.url), "")));
+    const link = db.tables.application_links[0];
+    assertEquals([link.sent_at, link.sent_to_email, link.ghl_message_id], [NOW.toISOString(), "jordan@example.com", "emsg:e_start"]);
+    assertEquals(link.handoff ?? null, null);
+    const note = db.tables.activity_log.find((a) => String(a.subject).startsWith("merchant:email — "))!;
+    assertEquals([note.entity_type, note.entity_id, note.interaction_type], ["deal", db.tables.deals[0].id, "email"]);
+    assert(!net.calls.some((c) => c.path.startsWith("/proposals") || /workflow/.test(c.path)), "start sent a document or enrolled a workflow");
+  } finally { net.restore(); }
+});
+
+Deno.test("start: a partner hand-off makes the record and emails NO link", async () => {
+  for (const handoff of ["1west", "giggle"]) {
+    const db = stubDb(seed({ customers: [], deals: [], mca_applications: [], platform_settings: SWITCH_ON }));
+    const net = stubFetch(GHL_START_MAIL);
+    try {
+      const r = await page(db, { ...START, product: "advance", campaign: "lp-1west-partner", handoff } as Row);
+      assertEquals(r.body.ok, true, JSON.stringify(r.body));
+      assertEquals(r.body.emailed, false);
+      assertEquals(mails(net).length, 0, `${handoff}: a link email went out`);
+      assertEquals(db.tables.application_links[0].handoff, handoff);
+      assertEquals(db.tables.application_links[0].sent_at ?? null, null);
+      assertEquals(db.tables.deals[0].ghl_opportunity_id, "opp_new");
+      assertEquals(net.calls.find((c) => c.path === "/contacts/ct_new/tags")!.body, { tags: ["src-start-form", "cmp-lp-1west-partner"] });
+    } finally { net.restore(); }
+  }
+});
+
+Deno.test("start: a hand-off that is not one of the two partners is refused before anything is created", async () => {
+  const db = stubDb(seed({ customers: [], deals: [], mca_applications: [], platform_settings: SWITCH_ON }));
+  const net = stubFetch(GHL_START_MAIL);
+  try {
+    const r = await page(db, { ...START, handoff: "https://elsewhere.example" } as Row);
+    assertEquals([r.body.ok, r.body.reason, r.body.invalid], [false, "invalid", ["handoff"]]);
+    assertEquals(db.writes.length + db.rpcs.length + net.calls.length, 0);
+  } finally { net.restore(); }
+});
+
+Deno.test("start: switched off, the record is still made and no email goes out; a refused send is put on the deal's timeline", async () => {
+  {
+    const db = stubDb(seed({ customers: [], deals: [], mca_applications: [], platform_settings: [{ key: "application_auto_emails", value: { start_link: false, statements_request: true } }] }));
+    const net = stubFetch(GHL_START_MAIL);
+    try {
+      const r = await page(db, START as Row);
+      assertEquals([r.body.ok, r.body.emailed], [true, false]);
+      assertEquals(mails(net).length, 0);
+      assertEquals(db.tables.deals[0].ghl_opportunity_id, "opp_new");
+    } finally { net.restore(); }
+  }
+  {
+    const db = stubDb(seed({ customers: [], deals: [], mca_applications: [], platform_settings: SWITCH_ON }));
+    const net = stubFetch([[/^POST \/conversations\/messages$/, () => ({ status: 400, body: { message: "Contact's email is invalid" } })], ...GHL_START_MAIL!]);
+    try {
+      const r = await page(db, START as Row);
+      assertEquals([r.body.ok, r.body.emailed, typeof r.body.url], [true, false, "string"]);
+      assertEquals(db.tables.application_links[0].sent_at ?? null, null, "a refused send was stamped as sent");
+      const note = db.tables.activity_log.find((a) => a.subject === "Application link email NOT sent")!;
+      assertEquals(note.interaction_type, "note");
+      assert(String(note.content).includes("GoHighLevel said: “Contact's email is invalid”"));
+    } finally { net.restore(); }
+  }
+});
+
+Deno.test("start: an existing merchant is found through their contact set — the address they are known by is used, and their main contact is not replaced", async () => {
+  const db = stubDb(seed({
+    customers: [customerRow({ email: "jordan@example.com", ghl_contact_id: "ct_main", ghl_contact_ids: ["ct_main", "ct_other"] })],
+    deals: [], mca_applications: [], platform_settings: SWITCH_ON,
+  }), { rpc: { merchant_ghl_identity: () => ({ data: { customer_id: IDS.customer, business_name: "Juniper Test Bakery LLC", primary_contact_id: "ct_main", contact_ids: ["ct_main", "ct_other"], emails: ["jordan@example.com"], phones: [], contacts_synced_at: null }, error: null }) } });
+  const net = stubFetch([
+    [/^GET \/contacts\/ct_main$/, () => ({ body: { contact: { id: "ct_main", email: "jordan@example.com" } } })],
+    ...GHL_START_MAIL!,
+  ]);
+  try {
+    const r = await page(db, START as Row);
+    assertEquals([r.body.ok, r.body.emailed], [true, true], JSON.stringify(r.body));
+    assert(!net.calls.some((c) => c.path.startsWith("/contacts/upsert")), "a contact was created for a merchant who already has one");
+    assertEquals(db.tables.customers[0].ghl_contact_id, "ct_main");
+    assertEquals(db.tables.deals[0].ghl_contact_id, "ct_main");
+    assertEquals(mails(net)[0].body!.contactId, "ct_main");
+  } finally { net.restore(); }
+});
+
+Deno.test("start: an existing merchant whose contacts cannot be read gets no new contact and no email — and the deal says so", async () => {
+  const db = stubDb(seed({ customers: [customerRow({ email: "jordan@example.com", ghl_contact_id: null })], deals: [], mca_applications: [], platform_settings: SWITCH_ON }),
+    { rpc: { merchant_ghl_identity: () => ({ data: null, error: { message: "timeout" } }) } });
+  const net = stubFetch(GHL_START_MAIL);
+  try {
+    const r = await page(db, START as Row);
+    assertEquals([r.body.ok, r.body.emailed, typeof r.body.url], [true, false, "string"]);
+    assertEquals(net.calls.length, 0);
+    const note = db.tables.activity_log.find((a) => a.subject === "Website application started — GoHighLevel record NOT made")!;
+    assertEquals([note.entity_type, note.interaction_type], ["deal", "note"]);
+    assert(String(note.content).includes("timeout"));
   } finally { net.restore(); }
 });
 

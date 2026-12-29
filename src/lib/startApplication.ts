@@ -142,11 +142,15 @@ export function checkStart(a: StartAnswers): StartField[] {
   return bad;
 }
 
-/** The body of the `start` call. Months in business is not asked here, so it is not sent — the full application asks it. `trap` is the hidden box a person never fills in. */
-export function startBody(a: StartAnswers, product: StartProduct, campaign: string | null, trap: string): Record<string, Primitive> {
+/**
+ * The body of the `start` call. Months in business is not asked here, so it is not sent — the full application asks it. `trap` is the hidden box a person never fills in.
+ * `handoff` is sent only from a partner page: the record is still made, but no application-link email goes out, because the visitor continues on the partner's site.
+ */
+export function startBody(a: StartAnswers, product: StartProduct, campaign: string | null, trap: string, handoff: StartNext | null = null): Record<string, Primitive> {
   return {
     product,
     campaign,
+    ...(handoff ? { handoff } : {}),
     owner_first_name: a.first.trim(),
     owner_last_name: a.last.trim(),
     business_legal_name: a.business.trim(),
