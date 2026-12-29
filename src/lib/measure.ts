@@ -57,8 +57,9 @@ export const NO_ANALYTICS_PATHS: readonly string[] = [
 // OWNER-TUNABLE SWITCHES (decided 2026-12-29). Change here, nowhere else.
 // ─────────────────────────────────────────────────────────────────────────────
 /** GA4 Google signals + ad personalisation (remarketing audiences, demographics).
- *  false = off. Flip to true when Google Ads remarketing is wanted. */
-export const GA_ADS_SIGNALS = false;
+ *  true = on (owner asked for remarketing 2026-12-29). Only ever sent after consent
+ *  "yes"; the banner says so. Also needs Google signals ON in the GA4 property. */
+export const GA_ADS_SIGNALS = true;
 /** PostHog session replay. Only ever runs after consent "yes", never on NO_ANALYTICS_PATHS. */
 export const POSTHOG_SESSION_REPLAY = true;
 /** Sentry performance tracing: share of page loads / navigations traced. */

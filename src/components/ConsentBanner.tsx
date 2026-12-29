@@ -9,6 +9,7 @@ import {
   setConsent,
   shouldPrompt,
   subscribe,
+  GA_ADS_SIGNALS,
 } from "../lib/measure";
 
 // Cookie-consent card for GA4 + PostHog (and Sentry's session-sampled replay).
@@ -73,6 +74,7 @@ export default function ConsentBanner({ pathname }: { pathname: string }) {
             {joinNames(CONSENT_TOOL_NAMES)} to see how this site is used so we can improve it.{" "}
             {CONSENT_COVERS_RECORDING &&
               "Some visits are recorded as a replay of the screen; anything you type is hidden and never recorded. "}
+            {GA_ADS_SIGNALS && "Google may also use your visit to show you our ads on other sites. "}
             Saying no changes nothing about what you can do here.{" "}
             <Link to="/privacy" style={{ color: "#FFFFFF", textDecoration: "underline" }}>
               Privacy policy

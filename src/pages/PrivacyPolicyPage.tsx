@@ -3,6 +3,7 @@
 // OSLegalShell; the text below is unchanged from the prior version.
 import SEO from '../components/seo/SEO';
 import { OSLegalShell, LegalSection, LegalP, LegalList } from '../components/landing/os/content/OSLegalShell';
+import { openPrivacyChoices } from '../lib/measure';
 
 export default function PrivacyPolicyPage() {
   return (
@@ -102,6 +103,41 @@ export default function PrivacyPolicyPage() {
             information. All data is encrypted in transit (TLS 1.2 or higher) and at rest (AES-256), access
             is restricted on a least-privilege, role-based basis, and sensitive credentials are held in an
             encrypted secrets vault. We never sell your information to third parties.
+          </LegalP>
+        </LegalSection>
+
+        <LegalSection heading="Website Analytics, Session Replay &amp; Advertising">
+          <LegalP>
+            On our public pages we ask before measuring your visit. If you choose "Yes", these services
+            switch on; if you choose "No", or your browser sends a Global Privacy Control signal, they stay off:
+          </LegalP>
+          <LegalList>
+            <li>
+              <strong>Google Analytics</strong> — pages viewed, how you arrived, approximate location and
+              device type. Google may also use this information to show you Momentum Funding ads on other
+              websites and apps.
+            </li>
+            <li>
+              <strong>PostHog</strong> — how the site is used, including a replay of the screen for some
+              visits. Anything you type into a form is hidden and is never recorded.
+            </li>
+          </LegalList>
+          <LegalP>
+            Two services run without that question because the site needs them to work properly:{" "}
+            <strong>Sentry</strong> receives error and page-speed reports, including your IP address and, when
+            an error occurs, a replay of the screen with typed input and page text hidden; and{" "}
+            <strong>Tawk.to</strong> provides the live chat and handles the messages you send through it.
+          </LegalP>
+          <LegalP>
+            You can change your answer at any time:{" "}
+            <button
+              type="button"
+              onClick={() => openPrivacyChoices()}
+              style={{ textDecoration: "underline", font: "inherit", color: "inherit", background: "none", border: 0, padding: 0, cursor: "pointer" }}
+            >
+              open privacy choices
+            </button>
+            . You can also control the ads Google shows you at myadcenter.google.com.
           </LegalP>
         </LegalSection>
 
