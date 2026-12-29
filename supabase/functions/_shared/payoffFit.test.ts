@@ -1,7 +1,7 @@
-// Payoff sizing (uwFit/v3, owner 2026-12-29). Trigger: MF-2026-0576 — six open advances taking
+// Payoff sizing (uwFit/v3, owner 2026-12-29). Trigger: a file with six open advances taking
 // $17K/mo, asking $100K to pay them off. v2 subtracted those payments from the room for the very
 // loan that would end them and answered "No product fits today" / grade D.
-// Fixtures are real saved runs, trimmed, no business name.
+// Fixtures are INVENTED numbers in the shape of a saved run. This repo is public: never paste a real file here.
 // Run: deno test --allow-read supabase/functions/_shared/payoffFit.test.ts
 import { buildUnderwritingFit } from "./productFit/underwritingFit.ts";
 import { evaluateProductFit, payoffDealAmount, payoffOf } from "./productFit/productFit.ts";
@@ -24,8 +24,8 @@ const fit = (label: string, o: { metrics?: any; notes?: string | null; stated?: 
 function ok(c: unknown, msg: string): void { if (!c) throw new Error(msg); }
 const J = (x: unknown) => JSON.stringify(x);
 
-Deno.test("0576: a payoff that replaces the advances is offered, as POSSIBLE — never a clean fit", () => {
-  const s = fit("MF-2026-0576"), rec = s.recommendation;
+Deno.test("TX file: a payoff that replaces the advances is offered, as POSSIBLE — never a clean fit", () => {
+  const s = fit("PAYOFF-TX"), rec = s.recommendation;
   ok(rec.kind === "line" && rec.line_id === "term" && rec.funder === "1 West", J([rec.kind, rec.headline]));
   ok(/^Possible: payoff required/.test(rec.headline), rec.headline);
   ok(rec.amount === 100_000 && rec.payoff.balance === 77_000 && rec.payoff.cash_left === 23_000, `the full ask, clearing the higher, stated balance: ${J(rec)}`);
@@ -35,8 +35,8 @@ Deno.test("0576: a payoff that replaces the advances is offered, as POSSIBLE —
   ok(!["wc", "micro", "bridge", "gig"].some((id) => s.rows.find((r: { id: string }) => r.id === id).verdict !== "no"), "no new advance opens");
   ok(checkUwFitInvariants(s, FX[0].metrics, { state: "TX" }).length === 0, J(checkUwFitInvariants(s, FX[0].metrics, { state: "TX" })));
 });
-Deno.test("0576 without the merchant's figure: our own estimate is what gets cleared", () => {
-  const rec = fit("MF-2026-0576", { notes: null }).recommendation;
+Deno.test("TX file without the merchant's figure: our own estimate is what gets cleared", () => {
+  const rec = fit("PAYOFF-TX", { notes: null }).recommendation;
   ok(rec.payoff?.balance === FX[0].metrics.est_outstanding_mid && rec.payoff.stated === null, J(rec.payoff));
 });
 Deno.test("deal size: the ask when it is carried, the top when it is not, never less than the balance", () => {
@@ -47,7 +47,7 @@ Deno.test("deal size: the ask when it is carried, the top when it is not, never 
 });
 Deno.test("no payoff when the balance is more than the file carries, positions are zero, or settlement runs", () => {
   for (const metrics of [{ est_outstanding_mid: 400_000 }, { est_open_positions: 0 }, { collection_activity: { types: ["debt_settlement"], detected: true } }]) {
-    const rec = fit("MF-2026-0576", { metrics, notes: null }).recommendation;
+    const rec = fit("PAYOFF-TX", { metrics, notes: null }).recommendation;
     ok(!rec.payoff, `${J(metrics)} → ${rec.headline}`);
   }
 });
@@ -57,8 +57,8 @@ Deno.test("other recurring debt still counts against a payoff; a stated-only fil
   ok(payoffOf({ ...base, otherObligationsMonthly: 14_500 }) === null, "a car note is not paid off by this");
   ok(payoffOf({ ...base, revenueSource: "stated" }) === null, "stated revenue");
 });
-Deno.test("0138 (California): the payoff does not walk through our registration gate", () => {
-  const s = fit("MF-2026-0138");
+Deno.test("California file: the payoff does not walk through our registration gate", () => {
+  const s = fit("PAYOFF-CA");
   ok(!s.recommendation.payoff && s.rows.find((r: { id: string }) => r.id === "term").verdict === "no", s.recommendation.headline);
 });
 Deno.test("a stated score never passes or fails a floor", () => {
