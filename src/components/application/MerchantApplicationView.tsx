@@ -162,6 +162,7 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
   const [finishing, setFinishing] = useState(false);
   const [finishNote, setFinishNote] = useState<string | null>(null);
   const [done, setDone] = useState<"signing" | "emailed" | "preparing" | null>(null);
+  const [alsoEmailed, setAlsoEmailed] = useState(false);
   const finishingRef = useRef(false);
   const typedRef = useRef(typed);
   useEffect(() => {
@@ -253,6 +254,7 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
       const r = await api.finish(token);
       if (r.ok) {
         setDone(r.signingUrl ? "signing" : r.emailed ? "emailed" : "preparing");
+        setAlsoEmailed(!!r.signingUrl && r.emailed);
         setStep("done");
         if (r.signingUrl) (onSign ?? ((url: string) => window.location.assign(url)))(r.signingUrl);
         return;
@@ -520,7 +522,9 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
         {done === "signing" ? (
           <>
             <h2 className="text-lg font-bold text-gray-900 dark:text-white">Taking you to sign…</h2>
-            <p className={`mt-2 ${MUTED}`}>If nothing happens in a few seconds, call us at {SUPPORT_PHONE}.</p>
+            <p className={`mt-2 ${MUTED}`}>
+              {alsoEmailed ? "We've also emailed it to you, so you can sign from there if this page doesn't move on." : `If nothing happens in a few seconds, call us at ${SUPPORT_PHONE}.`}
+            </p>
           </>
         ) : done === "emailed" ? (
           <>

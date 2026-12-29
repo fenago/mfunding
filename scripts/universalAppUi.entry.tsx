@@ -9,7 +9,7 @@ import AppSendButtons from "@/components/admin/AppSendButtons";
 import { ApplicationDoor, OldSendOptions } from "@/components/admin/application/ApplicationDoor";
 import { useApplicationSendMode } from "@/hooks/useApplicationSendMode";
 import { fieldsFor, PRODUCT_LABELS, type FieldDef, type UProduct } from "@/lib/universalApp";
-import { parseDelivery, parsePageLoad, parseSend, parseStatus, type ApplicationPageApi, type Gap, type PageLoad, type Primitive } from "@/lib/applicationLinkClient";
+import { parseDelivery, parsePageLoad, parseSend, parseStart, parseStatus, type ApplicationPageApi, type Gap, type PageLoad, type Primitive } from "@/lib/applicationLinkClient";
 import { liveSteps, AFTER_SIGNING, NOT_CHECKED } from "@/components/admin/application/liveSteps";
 import { stageStatus } from "@/lib/universalApp";
 
@@ -238,6 +238,19 @@ export const checks: Check[] = [
       }
       const blind = liveSteps(local, null, null).find((c) => c.stage === "sign")!;
       expect(blind.blockers[0] === NOT_CHECKED && !blind.ready, "with no server answer, Sign says it could not check");
+    },
+  },
+  {
+    name: "start: an existing application hands out no link; invalid answers are named; a new one opens",
+    run: () => {
+      expect(parseStart({ ok: true, url: null, existing: true })?.kind === "existing", "existing");
+      expect(parseStart({ ok: true, url: null })?.kind === "existing", "no url is never treated as a link");
+      const link = parseStart({ ok: true, url: "https://example.com/application/t" });
+      expect(link?.kind === "link" && link.url.endsWith("/t"), "new application");
+      const bad = parseStart({ ok: false, reason: "invalid", message: "Please check the highlighted answers and try again.", invalid: ["owner_email"] });
+      expect(bad?.kind === "invalid" && bad.fields.join() === "owner_email", "invalid fields are named");
+      const wait = parseStart({ ok: false, reason: "rate_limited", message: "Too many attempts. Please wait a few minutes and try again, or call us." });
+      expect(wait?.kind === "refused" && wait.message.startsWith("Too many attempts"), "the wait message is the server's");
     },
   },
 ];

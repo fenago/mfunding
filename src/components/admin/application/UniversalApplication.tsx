@@ -547,7 +547,6 @@ export default function UniversalApplication({ dealId, onClose, onSaved, onSent,
           {link.state === "open" && linkStatus?.delivery === "unconfirmed" && <span className={CHIP_WAIT}>Delivery not confirmed yet</span>}
           {link.state === "open" && linkStatus?.delivery === "failed" && <span className={CHIP_BAD}>Email bounced or rejected ✗</span>}
           {link.state === "open" && linkStatus?.delivery === "unreadable" && <span className={CHIP_UNKNOWN}>Delivery: could not check</span>}
-          {link.state === "open" && linkStatus?.delivery === "none" && <span className={CHIP_UNKNOWN}>Not emailed yet</span>}
           {link.state === "open" && when(link.expiresAt) && <span className={CHIP_UNKNOWN}>expires {when(link.expiresAt)}</span>}
         </div>
       )}

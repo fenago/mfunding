@@ -60,8 +60,6 @@ export type LinkStatus = {
   note: string | null;
   /** null = the server sent no steps. */
   steps: ServerStep[] | null;
-  /** What is on file for each SSN. A key that is absent means the server did not say. */
-  onFile: Partial<Record<string, OnFile | null>>;
 };
 
 export type SendResult =
@@ -103,14 +101,10 @@ export function parseStatus(data: unknown): LinkStatus | null {
   if (!isObj(data) || data.ok === false) return null;
   const link = parseLink(data.link);
   if (!link) return null;
-  // SSN state: `sensitive` = { owner_ssn: {status, masked}, ... }; {} when there is no application yet.
-  const sensitive = isObj(data.sensitive) ? data.sensitive : null;
-  const onFile: LinkStatus["onFile"] = {};
-  if (sensitive) for (const key of ["owner_ssn", "owner2_ssn"]) if (key in sensitive) onFile[key] = readOnFile(sensitive[key]);
   return {
     link, url: str(data.url), gapCount: numOrNull(data.gapCount),
     delivery: parseDelivery(data.delivery), deliveryDetail: str(data.deliveryDetail), note: str(data.note),
-    steps: parseSteps(data.steps), onFile,
+    steps: parseSteps(data.steps),
   };
 }
 
@@ -301,3 +295,43 @@ export const applicationPageApi: ApplicationPageApi = {
     throw new Error(PAGE_DOWN);
   },
 };
+
+
+// ── Starting an application from a public form ───────────────────────────────
+/**
+ *   link      a new application was made; `url` opens it
+ *   existing  we already hold an application for this merchant — no link is handed
+ *             out on a public form (it would show their answers to anyone who knows
+ *             their email). The form says so and points to their email / our phone.
+ *   invalid   some answers were not accepted; `fields` names them
+ *   refused   anything else, in the server's words (includes "please wait a moment")
+ */
+export type StartResult =
+  | { kind: "link"; url: string }
+  | { kind: "existing" }
+  | { kind: "invalid"; fields: string[]; message: string }
+  | { kind: "refused"; message: string };
+
+export const START_EXISTING = "We already have your application — check your email for your link or call us.";
+
+export function parseStart(data: unknown): StartResult | null {
+  if (!isObj(data)) return null;
+  if (data.ok === true) {
+    const url = str(data.url);
+    if (url) return { kind: "link", url };
+    // url:null is only ever "we already have one" — with or without the flag, there is no link to open.
+    return { kind: "existing" };
+  }
+  if (data.ok === false) {
+    const message = str(data.message) ?? "We couldn't start your application just now. Please try again, or call us.";
+    return data.reason === "invalid" ? { kind: "invalid", fields: strList(data.invalid), message } : { kind: "refused", message };
+  }
+  return null;
+}
+
+/** No screen in this repo calls this yet — it is here so the public form that will does not re-invent the parsing. */
+export async function startApplication(answers: Record<string, Primitive>): Promise<StartResult> {
+  const r = parseStart(await invoke("application-page", { ...answers, action: "start" }));
+  if (!r) throw new Error(PAGE_DOWN);
+  return r;
+}
