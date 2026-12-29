@@ -1,0 +1,1717 @@
+{
+  "_note": "buildFields output captured from supabase/functions/push-application-to-ghl/index.ts at 3705022 by scripts/capture-buildfields-golden.ts — DO NOT hand-edit.",
+  "cases": {
+    "advance_full": [
+      {
+        "id": "uUpbL8PP2iGbGKkof7jX",
+        "value": "Harbor Kiln Ceramics LLC"
+      },
+      {
+        "id": "OBGCHWdcOdl2mSNlDJqb",
+        "value": "harborkiln.example"
+      },
+      {
+        "id": "kXEd1I68aUSpn9hrJBos",
+        "value": "Harbor Kiln"
+      },
+      {
+        "id": "bg2F006hXRWpFBC0UcJQ",
+        "value": "LLC"
+      },
+      {
+        "id": "xkJOmrJcV70Rb9stoQjL",
+        "value": "00-4417729"
+      },
+      {
+        "id": "in2QGmSAMsUE8vgsdov7",
+        "value": "2019-03-14"
+      },
+      {
+        "id": "yuu47NYYgNcoaVPNSPZf",
+        "value": "2019-03-14"
+      },
+      {
+        "id": "OmXNC2kiyQNS1L2pYVpH",
+        "value": "(555) 010-2231"
+      },
+      {
+        "id": "snE5zda8bij8nbIQEyv5",
+        "value": "office@harborkiln.example"
+      },
+      {
+        "id": "PA7kUj7o5s87dsh4JrVQ",
+        "value": "18 Saltmarsh Row"
+      },
+      {
+        "id": "IM1VGEoADF6VvGpe8sH8",
+        "value": "Port Elowen, OH 43000"
+      },
+      {
+        "id": "8u3WNvasTBqqpZg7v2aq",
+        "value": "Pottery studio"
+      },
+      {
+        "id": "3QhArEyCuFSSfeYNZJ1L",
+        "value": "Marisol Okonkwo-Reyes"
+      },
+      {
+        "id": "H43TGhc3iqkGUduq5oE6",
+        "value": "Managing Member"
+      },
+      {
+        "id": "IoHyRiDTZuJC5cTwEyYF",
+        "value": "100"
+      },
+      {
+        "id": "OuX7uj6pZe8EEtNJj63c",
+        "value": 100
+      },
+      {
+        "id": "MYu4ceeAuebFuhrVLYAj",
+        "value": "900-55-0142"
+      },
+      {
+        "id": "hKPmMa4rtVYSWRMZlAeb",
+        "value": "1984-06-02"
+      },
+      {
+        "id": "nWLHi7I8qQhTujVBjNRO",
+        "value": "ZQ4418820"
+      },
+      {
+        "id": "ZZtXaRTB7mK5u8BgqHTC",
+        "value": "marisol@harborkiln.example"
+      },
+      {
+        "id": "E0xwdkSiZyYZxL1rrCH1",
+        "value": "(555) 010-7714"
+      },
+      {
+        "id": "GjrEktqueuhPjQvatDjm",
+        "value": "(555) 010-7714"
+      },
+      {
+        "id": "I1s7NPQrMKbZjIHDpIZf",
+        "value": "4 Lantern Close"
+      },
+      {
+        "id": "qUlRkDnSWBrCtsEh2CX1",
+        "value": "Port Elowen, OH 43001"
+      },
+      {
+        "id": "FvxB7vdMuoaZagKSilez",
+        "value": "Tidewater Example Bank"
+      },
+      {
+        "id": "gxdgf6Dcs4aoeZGIvdfW",
+        "value": "Checking"
+      },
+      {
+        "id": "8ozLoigFG8RC3Ce50JJL",
+        "value": "999999992"
+      },
+      {
+        "id": "XSHgbnsVQ9Mfs2V393X8",
+        "value": "000771234508"
+      },
+      {
+        "id": "BCnfWTd40q3lt29d5LYZ",
+        "value": "Marisol Okonkwo-Reyes"
+      },
+      {
+        "id": "TC3PwzFysAhEnBtYGZa1",
+        "value": "45000"
+      },
+      {
+        "id": "neO6CR6lZOxQ02E37ktx",
+        "value": 45000
+      },
+      {
+        "id": "UYyM3aewFc7CLXdaC5po",
+        "value": "Inventory or materials"
+      },
+      {
+        "id": "KVkNckRzVT1GHtg8zzwc",
+        "value": "38500"
+      },
+      {
+        "id": "XM1zs3a1LuiZcv9IEYlb",
+        "value": 38500
+      },
+      {
+        "id": "iqp4xxbM71Qkpn8xTQrK",
+        "value": 1
+      },
+      {
+        "id": "ChoLJU0EuLh22zHkVfO2",
+        "value": 12250.5
+      },
+      {
+        "id": "q7bLalmdbBVkpFWf97Ik",
+        "value": "462000"
+      },
+      {
+        "id": "E4q0GUonhOKtzyNBIhy6",
+        "value": 462000
+      },
+      {
+        "id": "rn1Is6Bg5yn4cM3QKi9Z",
+        "value": "37100"
+      },
+      {
+        "id": "41DkL0Wz3kvuxXuJts7B",
+        "value": 37100
+      },
+      {
+        "id": "Elu4SI1XCNuqFupQhYJA",
+        "value": "6"
+      },
+      {
+        "id": "hR4DxjGNp2uSRpw8LH30",
+        "value": 6
+      },
+      {
+        "id": "BZATgeXZTImXxCm2yPyb",
+        "value": "No"
+      },
+      {
+        "id": "m0szKaJ6b238TmB5sxS6",
+        "value": "No"
+      },
+      {
+        "id": "IxvevRxrPbgboHA5AMJo",
+        "value": "None"
+      },
+      {
+        "id": "aGs110pozxr3o8ICU2In",
+        "value": "None"
+      },
+      {
+        "id": "RbA3gnNzXlUSiX519L2b",
+        "value": "N/A"
+      },
+      {
+        "id": "3lX3dmTTI5bKWsYRSKbm",
+        "value": "Merchant cash advance"
+      },
+      {
+        "id": "yxFdAg1stMAC9da3Fc1b",
+        "value": "N/A"
+      },
+      {
+        "id": "ChnR5UAZLwgnWFMbap6J",
+        "value": "N/A"
+      },
+      {
+        "id": "ZfLwlKJ7SowTcphhwONs",
+        "value": "N/A"
+      },
+      {
+        "id": "auEwfz5D4HXmyswb8KZB",
+        "value": "N/A"
+      },
+      {
+        "id": "tZSLiehZkKX9yBWQXVzy",
+        "value": "N/A"
+      },
+      {
+        "id": "94lyZlpN6LeTp3v3GTsF",
+        "value": "N/A"
+      },
+      {
+        "id": "BL7cXywfstn2LFiytUc4",
+        "value": "N/A"
+      },
+      {
+        "id": "Py5MQ546EenckqVJKesc",
+        "value": "N/A"
+      },
+      {
+        "id": "tYkAOZDmFHbFV5ZkK8eQ",
+        "value": "N/A"
+      },
+      {
+        "id": "ibes87bvnBVOnoDOQLXH",
+        "value": "N/A"
+      },
+      {
+        "id": "nHQWBz1eUpf4SzRHUYsl",
+        "value": "N/A"
+      },
+      {
+        "id": "JDqP1RumSGBBRTInJfFE",
+        "value": "N/A"
+      },
+      {
+        "id": "8utXzSDuzkZI0RdmeioM",
+        "value": "N/A"
+      },
+      {
+        "id": "psglQLopuqkEV9tnce4s",
+        "value": "N/A"
+      },
+      {
+        "id": "jcZU57aBjR2aT4pcz1KX",
+        "value": "N/A"
+      },
+      {
+        "id": "aGQGonaDonBoyCJVeiFo",
+        "value": "N/A"
+      }
+    ],
+    "advance_second_owner": [
+      {
+        "id": "uUpbL8PP2iGbGKkof7jX",
+        "value": "Twin Gables Bakehouse Inc"
+      },
+      {
+        "id": "bg2F006hXRWpFBC0UcJQ",
+        "value": "S-Corp"
+      },
+      {
+        "id": "xkJOmrJcV70Rb9stoQjL",
+        "value": "00-5520318"
+      },
+      {
+        "id": "in2QGmSAMsUE8vgsdov7",
+        "value": "2021-09-01"
+      },
+      {
+        "id": "yuu47NYYgNcoaVPNSPZf",
+        "value": "2021-09-01"
+      },
+      {
+        "id": "OmXNC2kiyQNS1L2pYVpH",
+        "value": "555-010-3390"
+      },
+      {
+        "id": "snE5zda8bij8nbIQEyv5",
+        "value": "hello@twingables.example"
+      },
+      {
+        "id": "PA7kUj7o5s87dsh4JrVQ",
+        "value": "77 Orchard Spur"
+      },
+      {
+        "id": "IM1VGEoADF6VvGpe8sH8",
+        "value": "Mill Hadley, IN 46000"
+      },
+      {
+        "id": "8u3WNvasTBqqpZg7v2aq",
+        "value": "Bakery"
+      },
+      {
+        "id": "3QhArEyCuFSSfeYNZJ1L",
+        "value": "Dashiell Vantongeren"
+      },
+      {
+        "id": "H43TGhc3iqkGUduq5oE6",
+        "value": "President"
+      },
+      {
+        "id": "IoHyRiDTZuJC5cTwEyYF",
+        "value": "60"
+      },
+      {
+        "id": "OuX7uj6pZe8EEtNJj63c",
+        "value": 60
+      },
+      {
+        "id": "MYu4ceeAuebFuhrVLYAj",
+        "value": "900-41-7306"
+      },
+      {
+        "id": "hKPmMa4rtVYSWRMZlAeb",
+        "value": "1979-11-23"
+      },
+      {
+        "id": "ZZtXaRTB7mK5u8BgqHTC",
+        "value": "dash@twingables.example"
+      },
+      {
+        "id": "E0xwdkSiZyYZxL1rrCH1",
+        "value": "555-010-4412"
+      },
+      {
+        "id": "GjrEktqueuhPjQvatDjm",
+        "value": "555-010-4412"
+      },
+      {
+        "id": "I1s7NPQrMKbZjIHDpIZf",
+        "value": "9 Fennel Court"
+      },
+      {
+        "id": "qUlRkDnSWBrCtsEh2CX1",
+        "value": "Mill Hadley, IN 46002"
+      },
+      {
+        "id": "FvxB7vdMuoaZagKSilez",
+        "value": "Prairie Example Credit Union"
+      },
+      {
+        "id": "gxdgf6Dcs4aoeZGIvdfW",
+        "value": "Savings"
+      },
+      {
+        "id": "8ozLoigFG8RC3Ce50JJL",
+        "value": "999999984"
+      },
+      {
+        "id": "XSHgbnsVQ9Mfs2V393X8",
+        "value": "4400019928"
+      },
+      {
+        "id": "BCnfWTd40q3lt29d5LYZ",
+        "value": "Dashiell Vantongeren"
+      },
+      {
+        "id": "TC3PwzFysAhEnBtYGZa1",
+        "value": "20000"
+      },
+      {
+        "id": "neO6CR6lZOxQ02E37ktx",
+        "value": 20000
+      },
+      {
+        "id": "UYyM3aewFc7CLXdaC5po",
+        "value": "Payroll, rent or other running costs"
+      },
+      {
+        "id": "KVkNckRzVT1GHtg8zzwc",
+        "value": "24000"
+      },
+      {
+        "id": "XM1zs3a1LuiZcv9IEYlb",
+        "value": 24000
+      },
+      {
+        "id": "BZATgeXZTImXxCm2yPyb",
+        "value": "Yes"
+      },
+      {
+        "id": "aGs110pozxr3o8ICU2In",
+        "value": "State sales tax lien, on a payment plan"
+      },
+      {
+        "id": "IxvevRxrPbgboHA5AMJo",
+        "value": "Chapter 7, discharged 2016"
+      },
+      {
+        "id": "kXEd1I68aUSpn9hrJBos",
+        "value": "N/A"
+      },
+      {
+        "id": "OBGCHWdcOdl2mSNlDJqb",
+        "value": "N/A"
+      },
+      {
+        "id": "nWLHi7I8qQhTujVBjNRO",
+        "value": "N/A"
+      },
+      {
+        "id": "q7bLalmdbBVkpFWf97Ik",
+        "value": "N/A"
+      },
+      {
+        "id": "rn1Is6Bg5yn4cM3QKi9Z",
+        "value": "N/A"
+      },
+      {
+        "id": "Elu4SI1XCNuqFupQhYJA",
+        "value": "N/A"
+      },
+      {
+        "id": "iqp4xxbM71Qkpn8xTQrK",
+        "value": 0
+      },
+      {
+        "id": "ChoLJU0EuLh22zHkVfO2",
+        "value": 0
+      },
+      {
+        "id": "RbA3gnNzXlUSiX519L2b",
+        "value": "N/A"
+      },
+      {
+        "id": "3lX3dmTTI5bKWsYRSKbm",
+        "value": "Merchant cash advance"
+      },
+      {
+        "id": "yxFdAg1stMAC9da3Fc1b",
+        "value": "Ottoline Vantongeren"
+      },
+      {
+        "id": "ChnR5UAZLwgnWFMbap6J",
+        "value": "Vice President"
+      },
+      {
+        "id": "ZfLwlKJ7SowTcphhwONs",
+        "value": "40%"
+      },
+      {
+        "id": "auEwfz5D4HXmyswb8KZB",
+        "value": "1981-02-17"
+      },
+      {
+        "id": "tZSLiehZkKX9yBWQXVzy",
+        "value": "555-010-4413"
+      },
+      {
+        "id": "94lyZlpN6LeTp3v3GTsF",
+        "value": "otto@twingables.example"
+      },
+      {
+        "id": "BL7cXywfstn2LFiytUc4",
+        "value": "9 Fennel Court, Mill Hadley, IN 46002"
+      },
+      {
+        "id": "Py5MQ546EenckqVJKesc",
+        "value": "N/A"
+      },
+      {
+        "id": "tYkAOZDmFHbFV5ZkK8eQ",
+        "value": "N/A"
+      },
+      {
+        "id": "ibes87bvnBVOnoDOQLXH",
+        "value": "N/A"
+      },
+      {
+        "id": "nHQWBz1eUpf4SzRHUYsl",
+        "value": "N/A"
+      },
+      {
+        "id": "JDqP1RumSGBBRTInJfFE",
+        "value": "N/A"
+      },
+      {
+        "id": "8utXzSDuzkZI0RdmeioM",
+        "value": "N/A"
+      },
+      {
+        "id": "psglQLopuqkEV9tnce4s",
+        "value": "N/A"
+      },
+      {
+        "id": "jcZU57aBjR2aT4pcz1KX",
+        "value": "N/A"
+      },
+      {
+        "id": "aGQGonaDonBoyCJVeiFo",
+        "value": "N/A"
+      }
+    ],
+    "loan_term_with_debts": [
+      {
+        "id": "uUpbL8PP2iGbGKkof7jX",
+        "value": "Cinder Ridge Fabrication Co"
+      },
+      {
+        "id": "bg2F006hXRWpFBC0UcJQ",
+        "value": "C-Corp"
+      },
+      {
+        "id": "xkJOmrJcV70Rb9stoQjL",
+        "value": "00-6093341"
+      },
+      {
+        "id": "in2QGmSAMsUE8vgsdov7",
+        "value": "2012-01-09"
+      },
+      {
+        "id": "yuu47NYYgNcoaVPNSPZf",
+        "value": "2012-01-09"
+      },
+      {
+        "id": "OmXNC2kiyQNS1L2pYVpH",
+        "value": "5550105580"
+      },
+      {
+        "id": "snE5zda8bij8nbIQEyv5",
+        "value": "ap@cinderridge.example"
+      },
+      {
+        "id": "PA7kUj7o5s87dsh4JrVQ",
+        "value": "300 Foundry Loop"
+      },
+      {
+        "id": "IM1VGEoADF6VvGpe8sH8",
+        "value": "Brackwater, AZ 85000"
+      },
+      {
+        "id": "8u3WNvasTBqqpZg7v2aq",
+        "value": "Metal fabrication"
+      },
+      {
+        "id": "3QhArEyCuFSSfeYNZJ1L",
+        "value": "Ignatius Bellweather"
+      },
+      {
+        "id": "H43TGhc3iqkGUduq5oE6",
+        "value": "CEO"
+      },
+      {
+        "id": "IoHyRiDTZuJC5cTwEyYF",
+        "value": "51.5"
+      },
+      {
+        "id": "OuX7uj6pZe8EEtNJj63c",
+        "value": 51.5
+      },
+      {
+        "id": "MYu4ceeAuebFuhrVLYAj",
+        "value": "900738214"
+      },
+      {
+        "id": "hKPmMa4rtVYSWRMZlAeb",
+        "value": "1968-04-30"
+      },
+      {
+        "id": "nWLHi7I8qQhTujVBjNRO",
+        "value": "B77120045"
+      },
+      {
+        "id": "ZZtXaRTB7mK5u8BgqHTC",
+        "value": "ig@cinderridge.example"
+      },
+      {
+        "id": "E0xwdkSiZyYZxL1rrCH1",
+        "value": "5550105581"
+      },
+      {
+        "id": "GjrEktqueuhPjQvatDjm",
+        "value": "5550105581"
+      },
+      {
+        "id": "I1s7NPQrMKbZjIHDpIZf",
+        "value": "12 Mesa Verde Way"
+      },
+      {
+        "id": "qUlRkDnSWBrCtsEh2CX1",
+        "value": "Brackwater, AZ 85004"
+      },
+      {
+        "id": "FvxB7vdMuoaZagKSilez",
+        "value": "Copper Basin Example Bank"
+      },
+      {
+        "id": "gxdgf6Dcs4aoeZGIvdfW",
+        "value": "Checking"
+      },
+      {
+        "id": "8ozLoigFG8RC3Ce50JJL",
+        "value": "999999976"
+      },
+      {
+        "id": "XSHgbnsVQ9Mfs2V393X8",
+        "value": "810055672341"
+      },
+      {
+        "id": "BCnfWTd40q3lt29d5LYZ",
+        "value": "Ignatius Bellweather"
+      },
+      {
+        "id": "TC3PwzFysAhEnBtYGZa1",
+        "value": "250000"
+      },
+      {
+        "id": "neO6CR6lZOxQ02E37ktx",
+        "value": 250000
+      },
+      {
+        "id": "UYyM3aewFc7CLXdaC5po",
+        "value": "Expansion or construction"
+      },
+      {
+        "id": "KVkNckRzVT1GHtg8zzwc",
+        "value": "185000"
+      },
+      {
+        "id": "XM1zs3a1LuiZcv9IEYlb",
+        "value": 185000
+      },
+      {
+        "id": "q7bLalmdbBVkpFWf97Ik",
+        "value": "2210000"
+      },
+      {
+        "id": "E4q0GUonhOKtzyNBIhy6",
+        "value": 2210000
+      },
+      {
+        "id": "rn1Is6Bg5yn4cM3QKi9Z",
+        "value": "179400"
+      },
+      {
+        "id": "41DkL0Wz3kvuxXuJts7B",
+        "value": 179400
+      },
+      {
+        "id": "Elu4SI1XCNuqFupQhYJA",
+        "value": "22"
+      },
+      {
+        "id": "hR4DxjGNp2uSRpw8LH30",
+        "value": 22
+      },
+      {
+        "id": "BZATgeXZTImXxCm2yPyb",
+        "value": "No"
+      },
+      {
+        "id": "m0szKaJ6b238TmB5sxS6",
+        "value": "No"
+      },
+      {
+        "id": "kXEd1I68aUSpn9hrJBos",
+        "value": "N/A"
+      },
+      {
+        "id": "OBGCHWdcOdl2mSNlDJqb",
+        "value": "N/A"
+      },
+      {
+        "id": "IxvevRxrPbgboHA5AMJo",
+        "value": "None"
+      },
+      {
+        "id": "aGs110pozxr3o8ICU2In",
+        "value": "None"
+      },
+      {
+        "id": "iqp4xxbM71Qkpn8xTQrK",
+        "value": 0
+      },
+      {
+        "id": "ChoLJU0EuLh22zHkVfO2",
+        "value": 0
+      },
+      {
+        "id": "RbA3gnNzXlUSiX519L2b",
+        "value": "N/A"
+      },
+      {
+        "id": "3lX3dmTTI5bKWsYRSKbm",
+        "value": "Term loan"
+      },
+      {
+        "id": "yxFdAg1stMAC9da3Fc1b",
+        "value": "N/A"
+      },
+      {
+        "id": "ChnR5UAZLwgnWFMbap6J",
+        "value": "N/A"
+      },
+      {
+        "id": "ZfLwlKJ7SowTcphhwONs",
+        "value": "N/A"
+      },
+      {
+        "id": "auEwfz5D4HXmyswb8KZB",
+        "value": "N/A"
+      },
+      {
+        "id": "tZSLiehZkKX9yBWQXVzy",
+        "value": "N/A"
+      },
+      {
+        "id": "94lyZlpN6LeTp3v3GTsF",
+        "value": "N/A"
+      },
+      {
+        "id": "BL7cXywfstn2LFiytUc4",
+        "value": "N/A"
+      },
+      {
+        "id": "Py5MQ546EenckqVJKesc",
+        "value": "Example Equipment Finance, Equipment loan, balance $84,000, payment $2,950 monthly; Unnamed creditor, Line of credit, balance $15,500"
+      },
+      {
+        "id": "tYkAOZDmFHbFV5ZkK8eQ",
+        "value": "310,000"
+      },
+      {
+        "id": "ibes87bvnBVOnoDOQLXH",
+        "value": "Lease; $9,800/month; landlord: Foundry Loop Holdings"
+      },
+      {
+        "id": "nHQWBz1eUpf4SzRHUYsl",
+        "value": "700-749"
+      },
+      {
+        "id": "JDqP1RumSGBBRTInJfFE",
+        "value": "Yes: Equipment lease, 2015, settled"
+      },
+      {
+        "id": "8utXzSDuzkZI0RdmeioM",
+        "value": "Residential and commercial"
+      },
+      {
+        "id": "psglQLopuqkEV9tnce4s",
+        "value": "N/A"
+      },
+      {
+        "id": "jcZU57aBjR2aT4pcz1KX",
+        "value": "N/A"
+      },
+      {
+        "id": "aGQGonaDonBoyCJVeiFo",
+        "value": "N/A"
+      }
+    ],
+    "loan_equipment_second_owner": [
+      {
+        "id": "uUpbL8PP2iGbGKkof7jX",
+        "value": "Quillfeather Print Works LLC"
+      },
+      {
+        "id": "bg2F006hXRWpFBC0UcJQ",
+        "value": "LLC"
+      },
+      {
+        "id": "xkJOmrJcV70Rb9stoQjL",
+        "value": "00-7781204"
+      },
+      {
+        "id": "in2QGmSAMsUE8vgsdov7",
+        "value": "2017-07-21"
+      },
+      {
+        "id": "yuu47NYYgNcoaVPNSPZf",
+        "value": "2017-07-21"
+      },
+      {
+        "id": "OmXNC2kiyQNS1L2pYVpH",
+        "value": "555-010-6620"
+      },
+      {
+        "id": "snE5zda8bij8nbIQEyv5",
+        "value": "press@quillfeather.example"
+      },
+      {
+        "id": "PA7kUj7o5s87dsh4JrVQ",
+        "value": "5 Inkwell Yard"
+      },
+      {
+        "id": "IM1VGEoADF6VvGpe8sH8",
+        "value": "Sorrel Bend, CA 95800"
+      },
+      {
+        "id": "8u3WNvasTBqqpZg7v2aq",
+        "value": "Commercial printing"
+      },
+      {
+        "id": "3QhArEyCuFSSfeYNZJ1L",
+        "value": "Philippa Dragomir"
+      },
+      {
+        "id": "H43TGhc3iqkGUduq5oE6",
+        "value": "Owner"
+      },
+      {
+        "id": "IoHyRiDTZuJC5cTwEyYF",
+        "value": "50"
+      },
+      {
+        "id": "OuX7uj6pZe8EEtNJj63c",
+        "value": 50
+      },
+      {
+        "id": "MYu4ceeAuebFuhrVLYAj",
+        "value": "4471"
+      },
+      {
+        "id": "hKPmMa4rtVYSWRMZlAeb",
+        "value": "1990-12-05"
+      },
+      {
+        "id": "ZZtXaRTB7mK5u8BgqHTC",
+        "value": "pip@quillfeather.example"
+      },
+      {
+        "id": "E0xwdkSiZyYZxL1rrCH1",
+        "value": "555-010-6621"
+      },
+      {
+        "id": "GjrEktqueuhPjQvatDjm",
+        "value": "555-010-6621"
+      },
+      {
+        "id": "I1s7NPQrMKbZjIHDpIZf",
+        "value": "31 Alder Mews"
+      },
+      {
+        "id": "qUlRkDnSWBrCtsEh2CX1",
+        "value": "Sorrel Bend, CA 95801"
+      },
+      {
+        "id": "FvxB7vdMuoaZagKSilez",
+        "value": "Sorrel Example Savings"
+      },
+      {
+        "id": "8ozLoigFG8RC3Ce50JJL",
+        "value": "XXXX"
+      },
+      {
+        "id": "XSHgbnsVQ9Mfs2V393X8",
+        "value": "XXXX"
+      },
+      {
+        "id": "BCnfWTd40q3lt29d5LYZ",
+        "value": "Philippa Dragomir"
+      },
+      {
+        "id": "TC3PwzFysAhEnBtYGZa1",
+        "value": "96000"
+      },
+      {
+        "id": "neO6CR6lZOxQ02E37ktx",
+        "value": 96000
+      },
+      {
+        "id": "UYyM3aewFc7CLXdaC5po",
+        "value": "Buying equipment or a vehicle"
+      },
+      {
+        "id": "KVkNckRzVT1GHtg8zzwc",
+        "value": "71000"
+      },
+      {
+        "id": "XM1zs3a1LuiZcv9IEYlb",
+        "value": 71000
+      },
+      {
+        "id": "kXEd1I68aUSpn9hrJBos",
+        "value": "N/A"
+      },
+      {
+        "id": "OBGCHWdcOdl2mSNlDJqb",
+        "value": "N/A"
+      },
+      {
+        "id": "nWLHi7I8qQhTujVBjNRO",
+        "value": "N/A"
+      },
+      {
+        "id": "q7bLalmdbBVkpFWf97Ik",
+        "value": "N/A"
+      },
+      {
+        "id": "rn1Is6Bg5yn4cM3QKi9Z",
+        "value": "N/A"
+      },
+      {
+        "id": "Elu4SI1XCNuqFupQhYJA",
+        "value": "N/A"
+      },
+      {
+        "id": "IxvevRxrPbgboHA5AMJo",
+        "value": "None"
+      },
+      {
+        "id": "aGs110pozxr3o8ICU2In",
+        "value": "None"
+      },
+      {
+        "id": "iqp4xxbM71Qkpn8xTQrK",
+        "value": 0
+      },
+      {
+        "id": "ChoLJU0EuLh22zHkVfO2",
+        "value": 0
+      },
+      {
+        "id": "RbA3gnNzXlUSiX519L2b",
+        "value": "N/A"
+      },
+      {
+        "id": "gxdgf6Dcs4aoeZGIvdfW",
+        "value": "N/A"
+      },
+      {
+        "id": "3lX3dmTTI5bKWsYRSKbm",
+        "value": "Equipment financing"
+      },
+      {
+        "id": "yxFdAg1stMAC9da3Fc1b",
+        "value": "Leopold Dragomir"
+      },
+      {
+        "id": "ChnR5UAZLwgnWFMbap6J",
+        "value": "Partner"
+      },
+      {
+        "id": "ZfLwlKJ7SowTcphhwONs",
+        "value": "50%"
+      },
+      {
+        "id": "auEwfz5D4HXmyswb8KZB",
+        "value": "1988-08-19"
+      },
+      {
+        "id": "tZSLiehZkKX9yBWQXVzy",
+        "value": "555-010-6622"
+      },
+      {
+        "id": "94lyZlpN6LeTp3v3GTsF",
+        "value": "leo@quillfeather.example"
+      },
+      {
+        "id": "BL7cXywfstn2LFiytUc4",
+        "value": "31 Alder Mews, Sorrel Bend, CA 95801"
+      },
+      {
+        "id": "Py5MQ546EenckqVJKesc",
+        "value": "N/A"
+      },
+      {
+        "id": "tYkAOZDmFHbFV5ZkK8eQ",
+        "value": "N/A"
+      },
+      {
+        "id": "ibes87bvnBVOnoDOQLXH",
+        "value": "Own"
+      },
+      {
+        "id": "nHQWBz1eUpf4SzRHUYsl",
+        "value": "N/A"
+      },
+      {
+        "id": "JDqP1RumSGBBRTInJfFE",
+        "value": "No"
+      },
+      {
+        "id": "8utXzSDuzkZI0RdmeioM",
+        "value": "Commercial"
+      },
+      {
+        "id": "psglQLopuqkEV9tnce4s",
+        "value": "N/A"
+      },
+      {
+        "id": "jcZU57aBjR2aT4pcz1KX",
+        "value": "Six-colour offset press, vendor: Example Press Supply, cost $120,000, used"
+      },
+      {
+        "id": "aGQGonaDonBoyCJVeiFo",
+        "value": "N/A"
+      }
+    ],
+    "loan_sba": [
+      {
+        "id": "uUpbL8PP2iGbGKkof7jX",
+        "value": "Wrenfield Veterinary Partners LLP"
+      },
+      {
+        "id": "bg2F006hXRWpFBC0UcJQ",
+        "value": "LLP"
+      },
+      {
+        "id": "3QhArEyCuFSSfeYNZJ1L",
+        "value": "Anselm Castellanos"
+      },
+      {
+        "id": "BCnfWTd40q3lt29d5LYZ",
+        "value": "Anselm Castellanos"
+      },
+      {
+        "id": "TC3PwzFysAhEnBtYGZa1",
+        "value": "600000"
+      },
+      {
+        "id": "neO6CR6lZOxQ02E37ktx",
+        "value": 600000
+      },
+      {
+        "id": "KVkNckRzVT1GHtg8zzwc",
+        "value": "140000"
+      },
+      {
+        "id": "XM1zs3a1LuiZcv9IEYlb",
+        "value": 140000
+      },
+      {
+        "id": "kXEd1I68aUSpn9hrJBos",
+        "value": "N/A"
+      },
+      {
+        "id": "OBGCHWdcOdl2mSNlDJqb",
+        "value": "N/A"
+      },
+      {
+        "id": "MYu4ceeAuebFuhrVLYAj",
+        "value": "N/A"
+      },
+      {
+        "id": "nWLHi7I8qQhTujVBjNRO",
+        "value": "N/A"
+      },
+      {
+        "id": "q7bLalmdbBVkpFWf97Ik",
+        "value": "N/A"
+      },
+      {
+        "id": "rn1Is6Bg5yn4cM3QKi9Z",
+        "value": "N/A"
+      },
+      {
+        "id": "Elu4SI1XCNuqFupQhYJA",
+        "value": "N/A"
+      },
+      {
+        "id": "IxvevRxrPbgboHA5AMJo",
+        "value": "None"
+      },
+      {
+        "id": "aGs110pozxr3o8ICU2In",
+        "value": "None"
+      },
+      {
+        "id": "iqp4xxbM71Qkpn8xTQrK",
+        "value": 0
+      },
+      {
+        "id": "ChoLJU0EuLh22zHkVfO2",
+        "value": 0
+      },
+      {
+        "id": "RbA3gnNzXlUSiX519L2b",
+        "value": "N/A"
+      },
+      {
+        "id": "gxdgf6Dcs4aoeZGIvdfW",
+        "value": "N/A"
+      },
+      {
+        "id": "3lX3dmTTI5bKWsYRSKbm",
+        "value": "SBA loan"
+      },
+      {
+        "id": "yxFdAg1stMAC9da3Fc1b",
+        "value": "N/A"
+      },
+      {
+        "id": "ChnR5UAZLwgnWFMbap6J",
+        "value": "N/A"
+      },
+      {
+        "id": "ZfLwlKJ7SowTcphhwONs",
+        "value": "N/A"
+      },
+      {
+        "id": "auEwfz5D4HXmyswb8KZB",
+        "value": "N/A"
+      },
+      {
+        "id": "tZSLiehZkKX9yBWQXVzy",
+        "value": "N/A"
+      },
+      {
+        "id": "94lyZlpN6LeTp3v3GTsF",
+        "value": "N/A"
+      },
+      {
+        "id": "BL7cXywfstn2LFiytUc4",
+        "value": "N/A"
+      },
+      {
+        "id": "Py5MQ546EenckqVJKesc",
+        "value": "N/A"
+      },
+      {
+        "id": "tYkAOZDmFHbFV5ZkK8eQ",
+        "value": "N/A"
+      },
+      {
+        "id": "ibes87bvnBVOnoDOQLXH",
+        "value": "N/A"
+      },
+      {
+        "id": "nHQWBz1eUpf4SzRHUYsl",
+        "value": "N/A"
+      },
+      {
+        "id": "JDqP1RumSGBBRTInJfFE",
+        "value": "N/A"
+      },
+      {
+        "id": "8utXzSDuzkZI0RdmeioM",
+        "value": "None"
+      },
+      {
+        "id": "psglQLopuqkEV9tnce4s",
+        "value": "N/A"
+      },
+      {
+        "id": "jcZU57aBjR2aT4pcz1KX",
+        "value": "N/A"
+      },
+      {
+        "id": "aGQGonaDonBoyCJVeiFo",
+        "value": "Owner U.S. citizen: Yes"
+      }
+    ],
+    "loan_asset_backed": [
+      {
+        "id": "uUpbL8PP2iGbGKkof7jX",
+        "value": "Larkspur Freight Brokers Inc"
+      },
+      {
+        "id": "3QhArEyCuFSSfeYNZJ1L",
+        "value": "Rosalind Achterberg"
+      },
+      {
+        "id": "BCnfWTd40q3lt29d5LYZ",
+        "value": "Rosalind Achterberg"
+      },
+      {
+        "id": "TC3PwzFysAhEnBtYGZa1",
+        "value": "400000"
+      },
+      {
+        "id": "neO6CR6lZOxQ02E37ktx",
+        "value": 400000
+      },
+      {
+        "id": "kXEd1I68aUSpn9hrJBos",
+        "value": "N/A"
+      },
+      {
+        "id": "OBGCHWdcOdl2mSNlDJqb",
+        "value": "N/A"
+      },
+      {
+        "id": "MYu4ceeAuebFuhrVLYAj",
+        "value": "N/A"
+      },
+      {
+        "id": "nWLHi7I8qQhTujVBjNRO",
+        "value": "N/A"
+      },
+      {
+        "id": "q7bLalmdbBVkpFWf97Ik",
+        "value": "N/A"
+      },
+      {
+        "id": "rn1Is6Bg5yn4cM3QKi9Z",
+        "value": "N/A"
+      },
+      {
+        "id": "Elu4SI1XCNuqFupQhYJA",
+        "value": "N/A"
+      },
+      {
+        "id": "IxvevRxrPbgboHA5AMJo",
+        "value": "None"
+      },
+      {
+        "id": "aGs110pozxr3o8ICU2In",
+        "value": "None"
+      },
+      {
+        "id": "iqp4xxbM71Qkpn8xTQrK",
+        "value": 0
+      },
+      {
+        "id": "ChoLJU0EuLh22zHkVfO2",
+        "value": 0
+      },
+      {
+        "id": "RbA3gnNzXlUSiX519L2b",
+        "value": "N/A"
+      },
+      {
+        "id": "gxdgf6Dcs4aoeZGIvdfW",
+        "value": "N/A"
+      },
+      {
+        "id": "3lX3dmTTI5bKWsYRSKbm",
+        "value": "Asset-backed loan"
+      },
+      {
+        "id": "yxFdAg1stMAC9da3Fc1b",
+        "value": "N/A"
+      },
+      {
+        "id": "ChnR5UAZLwgnWFMbap6J",
+        "value": "N/A"
+      },
+      {
+        "id": "ZfLwlKJ7SowTcphhwONs",
+        "value": "N/A"
+      },
+      {
+        "id": "auEwfz5D4HXmyswb8KZB",
+        "value": "N/A"
+      },
+      {
+        "id": "tZSLiehZkKX9yBWQXVzy",
+        "value": "N/A"
+      },
+      {
+        "id": "94lyZlpN6LeTp3v3GTsF",
+        "value": "N/A"
+      },
+      {
+        "id": "BL7cXywfstn2LFiytUc4",
+        "value": "N/A"
+      },
+      {
+        "id": "Py5MQ546EenckqVJKesc",
+        "value": "N/A"
+      },
+      {
+        "id": "tYkAOZDmFHbFV5ZkK8eQ",
+        "value": "N/A"
+      },
+      {
+        "id": "ibes87bvnBVOnoDOQLXH",
+        "value": "N/A"
+      },
+      {
+        "id": "nHQWBz1eUpf4SzRHUYsl",
+        "value": "N/A"
+      },
+      {
+        "id": "JDqP1RumSGBBRTInJfFE",
+        "value": "N/A"
+      },
+      {
+        "id": "8utXzSDuzkZI0RdmeioM",
+        "value": "N/A"
+      },
+      {
+        "id": "psglQLopuqkEV9tnce4s",
+        "value": "Open receivables from three invented shippers, about $520,000"
+      },
+      {
+        "id": "jcZU57aBjR2aT4pcz1KX",
+        "value": "N/A"
+      },
+      {
+        "id": "aGQGonaDonBoyCJVeiFo",
+        "value": "N/A"
+      }
+    ],
+    "blanks_no_lane": [
+      {
+        "id": "kXEd1I68aUSpn9hrJBos",
+        "value": "N/A"
+      },
+      {
+        "id": "OBGCHWdcOdl2mSNlDJqb",
+        "value": "N/A"
+      },
+      {
+        "id": "MYu4ceeAuebFuhrVLYAj",
+        "value": "N/A"
+      },
+      {
+        "id": "nWLHi7I8qQhTujVBjNRO",
+        "value": "N/A"
+      },
+      {
+        "id": "q7bLalmdbBVkpFWf97Ik",
+        "value": "N/A"
+      },
+      {
+        "id": "rn1Is6Bg5yn4cM3QKi9Z",
+        "value": "N/A"
+      },
+      {
+        "id": "Elu4SI1XCNuqFupQhYJA",
+        "value": "N/A"
+      },
+      {
+        "id": "IxvevRxrPbgboHA5AMJo",
+        "value": "None"
+      },
+      {
+        "id": "aGs110pozxr3o8ICU2In",
+        "value": "None"
+      },
+      {
+        "id": "iqp4xxbM71Qkpn8xTQrK",
+        "value": 0
+      },
+      {
+        "id": "ChoLJU0EuLh22zHkVfO2",
+        "value": 0
+      },
+      {
+        "id": "RbA3gnNzXlUSiX519L2b",
+        "value": "N/A"
+      },
+      {
+        "id": "gxdgf6Dcs4aoeZGIvdfW",
+        "value": "N/A"
+      }
+    ],
+    "blanks_advance_lane": [
+      {
+        "id": "kXEd1I68aUSpn9hrJBos",
+        "value": "N/A"
+      },
+      {
+        "id": "OBGCHWdcOdl2mSNlDJqb",
+        "value": "N/A"
+      },
+      {
+        "id": "MYu4ceeAuebFuhrVLYAj",
+        "value": "N/A"
+      },
+      {
+        "id": "nWLHi7I8qQhTujVBjNRO",
+        "value": "N/A"
+      },
+      {
+        "id": "q7bLalmdbBVkpFWf97Ik",
+        "value": "N/A"
+      },
+      {
+        "id": "rn1Is6Bg5yn4cM3QKi9Z",
+        "value": "N/A"
+      },
+      {
+        "id": "Elu4SI1XCNuqFupQhYJA",
+        "value": "N/A"
+      },
+      {
+        "id": "IxvevRxrPbgboHA5AMJo",
+        "value": "None"
+      },
+      {
+        "id": "aGs110pozxr3o8ICU2In",
+        "value": "None"
+      },
+      {
+        "id": "iqp4xxbM71Qkpn8xTQrK",
+        "value": 0
+      },
+      {
+        "id": "ChoLJU0EuLh22zHkVfO2",
+        "value": 0
+      },
+      {
+        "id": "RbA3gnNzXlUSiX519L2b",
+        "value": "N/A"
+      },
+      {
+        "id": "gxdgf6Dcs4aoeZGIvdfW",
+        "value": "N/A"
+      },
+      {
+        "id": "3lX3dmTTI5bKWsYRSKbm",
+        "value": "Merchant cash advance"
+      },
+      {
+        "id": "yxFdAg1stMAC9da3Fc1b",
+        "value": "N/A"
+      },
+      {
+        "id": "ChnR5UAZLwgnWFMbap6J",
+        "value": "N/A"
+      },
+      {
+        "id": "ZfLwlKJ7SowTcphhwONs",
+        "value": "N/A"
+      },
+      {
+        "id": "auEwfz5D4HXmyswb8KZB",
+        "value": "N/A"
+      },
+      {
+        "id": "tZSLiehZkKX9yBWQXVzy",
+        "value": "N/A"
+      },
+      {
+        "id": "94lyZlpN6LeTp3v3GTsF",
+        "value": "N/A"
+      },
+      {
+        "id": "BL7cXywfstn2LFiytUc4",
+        "value": "N/A"
+      },
+      {
+        "id": "Py5MQ546EenckqVJKesc",
+        "value": "N/A"
+      },
+      {
+        "id": "tYkAOZDmFHbFV5ZkK8eQ",
+        "value": "N/A"
+      },
+      {
+        "id": "ibes87bvnBVOnoDOQLXH",
+        "value": "N/A"
+      },
+      {
+        "id": "nHQWBz1eUpf4SzRHUYsl",
+        "value": "N/A"
+      },
+      {
+        "id": "JDqP1RumSGBBRTInJfFE",
+        "value": "N/A"
+      },
+      {
+        "id": "8utXzSDuzkZI0RdmeioM",
+        "value": "N/A"
+      },
+      {
+        "id": "psglQLopuqkEV9tnce4s",
+        "value": "N/A"
+      },
+      {
+        "id": "jcZU57aBjR2aT4pcz1KX",
+        "value": "N/A"
+      },
+      {
+        "id": "aGQGonaDonBoyCJVeiFo",
+        "value": "N/A"
+      }
+    ],
+    "blanks_loan_lane_unknown_product": [
+      {
+        "id": "3QhArEyCuFSSfeYNZJ1L",
+        "value": "Solo"
+      },
+      {
+        "id": "IoHyRiDTZuJC5cTwEyYF",
+        "value": "abc"
+      },
+      {
+        "id": "OuX7uj6pZe8EEtNJj63c",
+        "value": null
+      },
+      {
+        "id": "BCnfWTd40q3lt29d5LYZ",
+        "value": "Solo"
+      },
+      {
+        "id": "iqp4xxbM71Qkpn8xTQrK",
+        "value": 0
+      },
+      {
+        "id": "ChoLJU0EuLh22zHkVfO2",
+        "value": 0
+      },
+      {
+        "id": "kXEd1I68aUSpn9hrJBos",
+        "value": "N/A"
+      },
+      {
+        "id": "OBGCHWdcOdl2mSNlDJqb",
+        "value": "N/A"
+      },
+      {
+        "id": "MYu4ceeAuebFuhrVLYAj",
+        "value": "N/A"
+      },
+      {
+        "id": "nWLHi7I8qQhTujVBjNRO",
+        "value": "N/A"
+      },
+      {
+        "id": "q7bLalmdbBVkpFWf97Ik",
+        "value": "N/A"
+      },
+      {
+        "id": "rn1Is6Bg5yn4cM3QKi9Z",
+        "value": "N/A"
+      },
+      {
+        "id": "Elu4SI1XCNuqFupQhYJA",
+        "value": "N/A"
+      },
+      {
+        "id": "IxvevRxrPbgboHA5AMJo",
+        "value": "None"
+      },
+      {
+        "id": "aGs110pozxr3o8ICU2In",
+        "value": "None"
+      },
+      {
+        "id": "RbA3gnNzXlUSiX519L2b",
+        "value": "N/A"
+      },
+      {
+        "id": "gxdgf6Dcs4aoeZGIvdfW",
+        "value": "N/A"
+      },
+      {
+        "id": "3lX3dmTTI5bKWsYRSKbm",
+        "value": "something_new"
+      },
+      {
+        "id": "yxFdAg1stMAC9da3Fc1b",
+        "value": "N/A"
+      },
+      {
+        "id": "ChnR5UAZLwgnWFMbap6J",
+        "value": "N/A"
+      },
+      {
+        "id": "ZfLwlKJ7SowTcphhwONs",
+        "value": "N/A"
+      },
+      {
+        "id": "auEwfz5D4HXmyswb8KZB",
+        "value": "N/A"
+      },
+      {
+        "id": "tZSLiehZkKX9yBWQXVzy",
+        "value": "N/A"
+      },
+      {
+        "id": "94lyZlpN6LeTp3v3GTsF",
+        "value": "N/A"
+      },
+      {
+        "id": "BL7cXywfstn2LFiytUc4",
+        "value": "N/A"
+      },
+      {
+        "id": "Py5MQ546EenckqVJKesc",
+        "value": "N/A"
+      },
+      {
+        "id": "tYkAOZDmFHbFV5ZkK8eQ",
+        "value": "N/A"
+      },
+      {
+        "id": "ibes87bvnBVOnoDOQLXH",
+        "value": "N/A"
+      },
+      {
+        "id": "nHQWBz1eUpf4SzRHUYsl",
+        "value": "N/A"
+      },
+      {
+        "id": "JDqP1RumSGBBRTInJfFE",
+        "value": "N/A"
+      },
+      {
+        "id": "8utXzSDuzkZI0RdmeioM",
+        "value": "N/A"
+      },
+      {
+        "id": "psglQLopuqkEV9tnce4s",
+        "value": "N/A"
+      },
+      {
+        "id": "jcZU57aBjR2aT4pcz1KX",
+        "value": "N/A"
+      },
+      {
+        "id": "aGQGonaDonBoyCJVeiFo",
+        "value": "N/A"
+      }
+    ],
+    "padded_strings_no_lane": [
+      {
+        "id": "uUpbL8PP2iGbGKkof7jX",
+        "value": "Pemberton & Vale Upholstery"
+      },
+      {
+        "id": "IM1VGEoADF6VvGpe8sH8",
+        "value": "Greywick, 30000"
+      },
+      {
+        "id": "3QhArEyCuFSSfeYNZJ1L",
+        "value": "Calliope"
+      },
+      {
+        "id": "E0xwdkSiZyYZxL1rrCH1",
+        "value": "555-010-9001"
+      },
+      {
+        "id": "GjrEktqueuhPjQvatDjm",
+        "value": "555-010-9001"
+      },
+      {
+        "id": "qUlRkDnSWBrCtsEh2CX1",
+        "value": "GA"
+      },
+      {
+        "id": "BCnfWTd40q3lt29d5LYZ",
+        "value": "Calliope"
+      },
+      {
+        "id": "TC3PwzFysAhEnBtYGZa1",
+        "value": "15000"
+      },
+      {
+        "id": "neO6CR6lZOxQ02E37ktx",
+        "value": 15000
+      },
+      {
+        "id": "KVkNckRzVT1GHtg8zzwc",
+        "value": "18,000"
+      },
+      {
+        "id": "XM1zs3a1LuiZcv9IEYlb",
+        "value": null
+      },
+      {
+        "id": "Elu4SI1XCNuqFupQhYJA",
+        "value": "0"
+      },
+      {
+        "id": "hR4DxjGNp2uSRpw8LH30",
+        "value": 0
+      },
+      {
+        "id": "m0szKaJ6b238TmB5sxS6",
+        "value": "No"
+      },
+      {
+        "id": "kXEd1I68aUSpn9hrJBos",
+        "value": "N/A"
+      },
+      {
+        "id": "OBGCHWdcOdl2mSNlDJqb",
+        "value": "N/A"
+      },
+      {
+        "id": "MYu4ceeAuebFuhrVLYAj",
+        "value": "N/A"
+      },
+      {
+        "id": "nWLHi7I8qQhTujVBjNRO",
+        "value": "N/A"
+      },
+      {
+        "id": "q7bLalmdbBVkpFWf97Ik",
+        "value": "N/A"
+      },
+      {
+        "id": "rn1Is6Bg5yn4cM3QKi9Z",
+        "value": "N/A"
+      },
+      {
+        "id": "IxvevRxrPbgboHA5AMJo",
+        "value": "None"
+      },
+      {
+        "id": "aGs110pozxr3o8ICU2In",
+        "value": "None"
+      },
+      {
+        "id": "iqp4xxbM71Qkpn8xTQrK",
+        "value": 0
+      },
+      {
+        "id": "ChoLJU0EuLh22zHkVfO2",
+        "value": 0
+      },
+      {
+        "id": "RbA3gnNzXlUSiX519L2b",
+        "value": "N/A"
+      },
+      {
+        "id": "gxdgf6Dcs4aoeZGIvdfW",
+        "value": "N/A"
+      }
+    ]
+  }
+}

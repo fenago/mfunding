@@ -84,6 +84,15 @@ for slug in "$@"; do
     node scripts/sync-edge-product-fit.mjs --check \
       || die "$slug imports _shared/productFit/, which is stale against src/. Run node scripts/sync-edge-product-fit.mjs, commit, push. Nothing was deployed."
   fi
+  #    Same rule for the universal-application rules library: _shared/universalApp/
+  #    is generated from src/lib/universalApp/, and _shared/universalAppPublic.ts
+  #    reads it. A stale copy would gate a merchant's application on field and step
+  #    rules the app no longer shows. (The check also re-checks the Product Fit copy
+  #    it reads its catalogs from.)
+  if grep -q "_shared/universalApp" "supabase/functions/$slug/index.ts" 2>/dev/null; then
+    node scripts/sync-edge-universal-app.mjs --check \
+      || die "$slug imports _shared/universalApp, which is stale against src/. Run node scripts/sync-edge-universal-app.mjs, commit, push. Nothing was deployed."
+  fi
 
   # ── GATE 3c (underwrite-deal only): Product Fit's state gate reads a COPY of
   #    lender_programs.excluded_states (STATE_COVERAGE in lines.ts). If the copy has

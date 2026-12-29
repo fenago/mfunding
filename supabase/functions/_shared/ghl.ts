@@ -108,6 +108,11 @@ const REDACT_KEYS = new Set([
   "bankaccount", "bank_account", "bankaccountnumber", "bank_account_number",
   "routing", "routingnumber", "bank_routing_number",
   "apikey", "api_key", "authorization", "token", "password",
+  // An application row logged whole (mca_applications column names; digits are
+  // stripped before the lookup, so owner2_ssn matches owner_ssn).
+  "owner_ssn", "ein", "tax_id", "taxid",
+  "dob", "owner_dob", "date_of_birth", "dateofbirth",
+  "dl_number", "owner_dl_number", "drivers_license_number", "driverslicensenumber",
 ]);
 
 /**
@@ -123,10 +128,37 @@ const REDACT_KEYS = new Set([
  *    not depend on which shape a field happens to hold today.
  */
 export const BANK_STATEMENT_LINK_FIELD_ID = "CyIUJIIzkeJwlTOuqamb";
-const REDACT_CUSTOM_FIELD_IDS = new Set([
+
+/**
+ * The application's most sensitive answers, by the contact custom-field id they
+ * are pushed under (the `F` map in application-fields.ts). The application send is
+ * `{ customFields: [{ id, value }] }`, so — exactly like the bank link above — the
+ * key the owner's SSN sits under is "value" and only the sibling id identifies it.
+ * Until 2026-12-29 these were NOT redacted: a failed custom-field PUT logged the
+ * SSN, date of birth, EIN, licence number, routing number and account number.
+ *
+ * Written out here rather than imported because application-fields.ts imports this
+ * file. ghlLogRedaction.test.ts asserts every id equals its `F` entry, and fails if
+ * a sensitive-looking key is added to `F` without an entry here.
+ */
+export const SENSITIVE_APPLICATION_FIELD_IDS = {
+  ssn: "MYu4ceeAuebFuhrVLYAj",                  // Social Security Number
+  owner_dob: "hKPmMa4rtVYSWRMZlAeb",            // Owner Date of Birth
+  ein: "xkJOmrJcV70Rb9stoQjL",                  // Federal Tax ID (EIN)
+  dl_number: "nWLHi7I8qQhTujVBjNRO",            // Driver's License Number
+  bank_routing: "8ozLoigFG8RC3Ce50JJL",         // Bank Routing Number
+  bank_account: "XSHgbnsVQ9Mfs2V393X8",         // Bank Account Number
+  additional_owner_dob: "auEwfz5D4HXmyswb8KZB", // Additional owner's date of birth
+} as const;
+
+const REDACT_CUSTOM_FIELD_IDS = new Set<string>([
   BANK_STATEMENT_LINK_FIELD_ID,
   "OUlkd6rcVZ4ZrYTuPob4",
+  ...Object.values(SENSITIVE_APPLICATION_FIELD_IDS),
 ]);
+
+const redactKey = (k: string) => REDACT_KEYS.has(k.toLowerCase().replace(/[^a-z_]/g, ""));
+const isCredentialField = (obj: Record<string, unknown>) => typeof obj.id === "string" && REDACT_CUSTOM_FIELD_IDS.has(obj.id);
 
 /**
  * Strip the token out of any /connect-bank/<token> URL inside a string.
@@ -158,12 +190,61 @@ export function redactForLog(value: unknown, depth = 0): unknown {
   const obj = value as Record<string, unknown>;
   // A custom-field entry redacts by its SIBLING id: `{ id, value }` names the
   // secret in `id` and carries it in `value`, a key REDACT_KEYS can never match.
-  const credentialField = typeof obj.id === "string" && REDACT_CUSTOM_FIELD_IDS.has(obj.id);
+  const credentialField = isCredentialField(obj);
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(obj)) {
     if (credentialField && k === "value") { out[k] = "[redacted]"; continue; }
-    out[k] = REDACT_KEYS.has(k.toLowerCase().replace(/[^a-z_]/g, "")) ? "[redacted]" : redactForLog(v, depth + 1);
+    out[k] = redactKey(k) ? "[redacted]" : redactForLog(v, depth + 1);
   }
+  return out;
+}
+
+/**
+ * The actual sensitive values a request body carries — everything redactForLog
+ * would blank — so they can be scrubbed out of the RESPONSE too. A 4xx often quotes
+ * the offending value back ("customFields.8.value '…' is invalid"), and redacting
+ * only the request would then log the SSN one line further down.
+ *
+ * Each value is collected as sent and as digits only. Values under four characters
+ * and the "N/A" placeholder are skipped: scrubbing "0" or "N/A" out of a response
+ * would shred it and hide nothing.
+ */
+export function sensitiveValuesIn(value: unknown, depth = 0, out: Set<string> = new Set()): Set<string> {
+  if (value === null || typeof value !== "object" || depth > 6) return out;
+  if (Array.isArray(value)) {
+    for (const v of value) sensitiveValuesIn(v, depth + 1, out);
+    return out;
+  }
+  const obj = value as Record<string, unknown>;
+  const credentialField = isCredentialField(obj);
+  const take = (v: unknown) => {
+    if (typeof v !== "string" && typeof v !== "number") return;
+    const raw = String(v).trim();
+    if (raw.toUpperCase() === "N/A") return;
+    for (const form of [raw, raw.replace(/\D/g, "")]) if (form.length >= 4) out.add(form);
+  };
+  for (const [k, v] of Object.entries(obj)) {
+    if ((credentialField && k === "value") || redactKey(k)) take(v);
+    else sensitiveValuesIn(v, depth + 1, out);
+  }
+  return out;
+}
+
+/** Deep-copy `value` with every occurrence of a collected sensitive value replaced. */
+export function scrubSecrets(value: unknown, secrets: Set<string>, depth = 0): unknown {
+  if (secrets.size === 0 || value === null || value === undefined) return value;
+  if (typeof value === "string") {
+    let safe = value;
+    // Longest first, so "900-55-0142" goes before any shorter value it contains.
+    for (const secret of [...secrets].sort((a, b) => b.length - a.length)) safe = safe.split(secret).join("[redacted]");
+    return safe;
+  }
+  if (typeof value === "number") return secrets.has(String(value)) ? "[redacted]" : value;
+  if (typeof value !== "object") return value;
+  if (depth > 8) return "[deep]";
+  if (Array.isArray(value)) return value.map((v) => scrubSecrets(v, secrets, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = scrubSecrets(v, secrets, depth + 1);
   return out;
 }
 
@@ -280,12 +361,16 @@ export async function ghlFetch<T = unknown>(
     }
 
     // ── terminal failure (non-retryable 4xx, or retries exhausted) ──
+    // The log line only — the returned `error` below is unchanged. Scrub BEFORE
+    // truncating, so a value straddling the 2000-char cut cannot half-survive.
+    const secrets = sensitiveValuesIn(body);
+    const safeResponse = scrubSecrets(parsed, secrets);
     console.error("[ghl] REQUEST FAILED", JSON.stringify({
       endpoint,
       status: res.status,
       attempts: attempt + 1,
       request: body === undefined ? null : redactForLog(body),
-      response: typeof parsed === "string" ? parsed.slice(0, 2000) : parsed,
+      response: typeof safeResponse === "string" ? safeResponse.slice(0, 2000) : safeResponse,
     }));
     return {
       ok: false,

@@ -30,7 +30,7 @@ import {
   MCA_04_WORKFLOW_ID, MCA_04B_WORKFLOW_ID, MCA_04C_WORKFLOW_ID, PREFILL_TAG, PARTIAL_TAG,
   DOC_PREFILL, DOC_PARTIAL, DOC_SELF_FILL, type SendMode, enrollWithRetry, verifyDocumentSent,
   MCA_V2_WORKFLOW_ID, LOAN_V1_WORKFLOW_ID, LANE_TEMPLATE, resolveDocLane, buildCreditDocFields,
-  type DocLane, dropNaOverRealValues,
+  type DocLane, dropNaOverRealValues, buildFields,
 } from "../_shared/application-fields.ts";
 import { applyAppAutofillRow } from "../_shared/appAutofill.ts";
 // The merchant's no-login bank link (/connect-bank/<token>) + the GHL contact
@@ -215,123 +215,10 @@ function buildPartialFields(
   return out;
 }
 
-/** Build the [{id, value}] custom-field array from the application row. Only
- * non-empty values are included, so a partial (draft) doesn't blank GHL fields. */
-function buildFields(app: App, lane?: DocLane): Array<{ id: string; value: string | number }> {
-  const out: Array<{ id: string; value: string | number }> = [];
-  const push = (id: string, value: string | number | "") => {
-    if (value === "" || value === null || value === undefined) return;
-    out.push({ id, value });
-  };
-
-  const ownerName = [s(app.owner_first_name), s(app.owner_last_name)].filter(Boolean).join(" ");
-
-  // Business
-  push(F.business_name, s(app.business_legal_name));
-  push(F.business_website, s(app.business_website));
-  push(F.dba, s(app.business_dba));
-  push(F.business_entity, s(app.business_type));
-  push(F.ein, s(app.ein));
-  push(F.date_established_text, s(app.business_start_date));
-  push(F.business_established_date, s(app.business_start_date));
-  push(F.business_phone, s(app.business_phone));
-  push(F.business_email, s(app.business_email));
-  push(F.business_address, s(app.business_address));
-  push(F.business_city_state_zip, joinCsz(app.business_city, app.business_state, app.business_zip));
-  push(F.industry_doc, s(app.industry));
-
-  // Owner / guarantor
-  push(F.owner_full_name, ownerName);
-  push(F.owner_title, s(app.owner_title));
-  push(F.ownership_pct_doc, s(app.owner_ownership_pct));
-  if (s(app.owner_ownership_pct)) push(F.ownership_pct_num, Number(app.owner_ownership_pct));
-  push(F.ssn, s(app.owner_ssn));
-  push(F.owner_dob, s(app.owner_dob));
-  push(F.dl_number, s(app.owner_dl_number));
-  push(F.owner_email, s(app.owner_email));
-  push(F.owner_cell_phone, s(app.owner_phone));
-  // HOME PHONE = CELL PHONE, always (owner's call). Nobody has a home phone, the 04B
-  // template prints the line anyway, and a blank merge tag is a raw {{tag}} on a signed
-  // contract. Mirroring the cell keeps the line truthful without another form field.
-  push(F.owner_home_phone, s(app.owner_phone));
-  push(F.owner_home_address, s(app.owner_home_address));
-  push(F.owner_city_state_zip, joinCsz(app.owner_home_city, app.owner_home_state, app.owner_home_zip));
-
-  // Banking (account holder defaults to the owner's name)
-  push(F.bank_name, s(app.bank_name));
-  const acct = s(app.bank_account_type);
-  if (acct === "Checking" || acct === "Savings") push(F.bank_account_type, acct);
-  push(F.bank_routing, s(app.bank_routing_number));
-  push(F.bank_account, s(app.bank_account_number));
-  push(F.bank_holder, ownerName);
-
-  // Funding request
-  push(F.amount_requested_doc, s(app.amount_requested));
-  if (s(app.amount_requested)) push(F.funding_amount_requested, Number(app.amount_requested));
-  push(F.use_of_funds_doc, s(app.use_of_funds));
-  push(F.avg_monthly_revenue_doc, s(app.monthly_revenue));
-  if (s(app.monthly_revenue)) push(F.avg_monthly_revenue_num, Number(app.monthly_revenue));
-  if (s(app.existing_positions)) push(F.active_mca_positions, Number(app.existing_positions));
-  if (s(app.existing_balance)) push(F.total_outstanding_mca_balance, Number(app.existing_balance));
-
-  // Business financials
-  push(F.annual_gross_revenue_doc, s(app.annual_gross_revenue));
-  if (s(app.annual_gross_revenue)) push(F.annual_gross_revenue_num, Number(app.annual_gross_revenue));
-  push(F.avg_monthly_deposits_doc, s(app.average_monthly_deposits));
-  if (s(app.average_monthly_deposits)) push(F.avg_monthly_deposits_num, Number(app.average_monthly_deposits));
-  push(F.number_of_employees_doc, s(app.number_of_employees));
-  if (s(app.number_of_employees)) push(F.number_of_employees_num, Number(app.number_of_employees));
-
-  // Derogatory disclosures. RADIOs get ONLY exact valid option values.
-  //  · Tax Liens or Judgments: options are exactly "No" / "Yes" → map the boolean.
-  //  · Bankruptcy History: "Yes" is split into "Yes - discharged" / "Yes - active"
-  //    (unknown from a single bool), so only a definite false → "No" is safe; a
-  //    true is conveyed via the Bankruptcy Details TEXT field instead.
-  if (typeof app.has_tax_liens === "boolean") {
-    push(F.tax_liens_radio, app.has_tax_liens ? "Yes" : "No");
-  }
-  push(F.tax_lien_details, s(app.tax_lien_details));
-  if (app.has_bankruptcy === false) push(F.bankruptcy_history_radio, "No");
-  push(F.bankruptcy_details, s(app.bankruptcy_details));
-
-  // ── RAW-TAG PROOFING for the OPTIONAL fields. ──
-  // Every field above is skipped when empty ("a draft doesn't blank GHL fields") — but
-  // on the 04B document those fields are MERGE TAGS, and GHL prints an empty custom
-  // field as its literal {{tag}} on the signed contract. Required fields are gated
-  // before send; the OPTIONAL ones (DBA, SSN, DL#, the financials block) can be
-  // legitimately skipped by a closer and used to ship raw template syntax.
-  //
-  // So: any optional TEXT doc-field still absent here gets an explicit "N/A", and the
-  // numeric position fields get 0. "DBA: N/A" on a signed application is a true
-  // statement; "DBA: {{contact.dba_doing_business_as}}" is a defect.
-  const orNA = (id: string, value: string | number = "N/A") => {
-    if (!out.some((f) => f.id === id)) out.push({ id, value });
-  };
-  orNA(F.dba);
-  orNA(F.business_website);
-  orNA(F.ssn);                       // optional by the owner's call — warned, never gated
-  orNA(F.dl_number);                 // optional — the merchant uploads a photo of it anyway
-  orNA(F.annual_gross_revenue_doc);
-  orNA(F.avg_monthly_deposits_doc);
-  orNA(F.number_of_employees_doc);
-  orNA(F.bankruptcy_details, "None");
-  orNA(F.tax_lien_details, "None");
-  orNA(F.active_mca_positions, 0);          // NUMERICAL — must be a number, not "N/A"
-  orNA(F.total_outstanding_mca_balance, 0); // MONETORY — same
-  // 04B merges {{contact.years_with_bank}}, which nothing ever filled. SINGLE_OPTIONS,
-  // but GHL stores "N/A" verbatim (probed 2026-12-06). 04B's other two never-filled
-  // tags (average_monthly_deposits, annual_gross_revenue) are MONETORY: GHL coerces
-  // "N/A" to 0 there, so they are filled only from real values above — never a fake 0.
-  orNA(F.years_with_bank);
-  // Bank account type (SINGLE_OPTIONS, merged by MCA V2 / Loan V1) is optional on
-  // the form; unset it printed a raw tag. "N/A" is stored verbatim like years_with_bank.
-  if (!(s(app.bank_account_type) === "Checking" || s(app.bank_account_type) === "Savings")) orNA(F.bank_account_type);
-
-  // MCA V2 / Loan V1 (2026-12-06): the credit half of the application, N/A-proofed.
-  if (lane) for (const f of buildCreditDocFields(app, lane)) orNA(f.id, f.value);
-
-  return out;
-}
+// buildFields (the application row → [{id, value}] custom-field array) lives in
+// ../_shared/application-fields.ts, so this path and the universal-application path
+// build the GoHighLevel payload with ONE function. Moved verbatim; pinned by
+// _shared/applicationFields.test.ts against output captured before the move.
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
