@@ -553,9 +553,11 @@ export const routes: RouteObject[] = [
               // lead / profit per lead headline (admin + super_admin; the RPC gates
               // on is_admin_or_super in its body).
               {
+                // Every staff role (owner 12/29) — same audience as Setter Guide.
+                // Editing is super_admin-only in the page AND in RLS; the
+                // RPCs are staff-gated and return campaign totals only.
                 path: "scorecard",
-                element: <AdminOnlyProtectedRoute />,
-                children: [{ index: true, element: <CampaignScorecardPage /> }],
+                element: <CampaignScorecardPage />,
               },
               // Lead-buying budget calculator (super_admin only)
               {

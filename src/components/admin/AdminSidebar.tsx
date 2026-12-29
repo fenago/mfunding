@@ -58,6 +58,7 @@ import {
   QueueListIcon,
   ScaleIcon,
   SparklesIcon,
+  PresentationChartBarIcon,
 } from "@heroicons/react/24/outline";
 import { useUserProfile } from "../../context/UserProfileContext";
 import { useRenewalsAccess, useCloserLens } from "../../hooks/useCloserSplits";
@@ -130,6 +131,7 @@ const CLOSER_LENS_PATHS = new Set<string>([
   "/admin/setter-performance", // Setter Performance (roles: ADMIN) — WAVV per-rep scorecard; pure closers excluded via roles
   "/admin/dialing-machine", // 🔗 How the Dialing Machine Works — the lists→WAVV one-pager, every staff role
   "/admin/ucc-machine-guide", // 🔗 How the UCC Harvester Works — the sibling one-pager, every staff role
+  "/admin/scorecard", // 📊 Campaign Scorecard — owner 12/29: every staff role sees it (read-only below super_admin)
   "/admin/setter-guide", // 🛟 Setter Onboarding Guide — day-one read, every staff role (and pure setters, see canSee)
   "/admin/call-script", // 📞 Easy Financing Script — the primary call script, read live (and pure setters, see canSee)
 ]);
@@ -172,6 +174,10 @@ const navGroups: NavGroup[] = [
       // Setter Guide — day-one onboarding read; pure setters reach it via a canSee
       // exception (the one doc they must open before their first live call).
       { name: "Setter Guide", path: "/admin/setter-guide", icon: LifebuoyIcon, roles: OPS },
+      // Campaign Scorecard — every campaign against one funnel (CPL + profit/lead).
+      // Owner request 12/29: EVERYBODY sees it (incl. pure setters via canSee).
+      // Read-only below super_admin; the RPCs return campaign totals only.
+      { name: "Campaign Scorecard", path: "/admin/scorecard", icon: PresentationChartBarIcon, roles: OPS },
       // Call Script — the Easy Financing Script, the company's PRIMARY call
       // script. Read live mid-call, so it sits next to the Setter Guide and
       // carries the same pure-setter canSee exception.
@@ -224,7 +230,6 @@ const navGroups: NavGroup[] = [
       { name: "Cold Email Planner", path: "/admin/cold-email", icon: RocketLaunchIcon, roles: ADMIN },
       { name: "Lead Import", path: "/admin/lead-import", icon: ArrowUpTrayIcon, roles: ADMIN },
       { name: "Campaigns", path: "/admin/campaigns", icon: MegaphoneIcon, roles: ADMIN },
-      { name: "Campaign Scorecard", path: "/admin/scorecard", icon: ChartBarSquareIcon, roles: ADMIN },
       { name: "Sequences", path: "/admin/sequences", icon: ArrowPathRoundedSquareIcon, roles: OPS },
       { name: "Lead Tools", path: "/admin/lead-tools", icon: WrenchScrewdriverIcon, roles: OPS },
       { name: "Referrals", path: "/admin/referrals", icon: UserPlusIcon, roles: ADMIN },
@@ -494,6 +499,8 @@ export default function AdminSidebar() {
       item.path !== "/admin/playbooks" &&
       item.path !== "/admin/my-profile" &&
       item.path !== "/admin/setter-guide" &&
+      // Campaign Scorecard — owner 12/29: everybody sees how each campaign performs.
+      item.path !== "/admin/scorecard" &&
       // Call Script — the Easy Financing Script. A setter reads it live on every
       // call, so it's on the setter's short list alongside the Setter Guide.
       item.path !== "/admin/call-script" &&

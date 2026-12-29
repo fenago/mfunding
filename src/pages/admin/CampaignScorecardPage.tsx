@@ -163,7 +163,7 @@ export default function CampaignScorecardPage() {
                 }>
                   <Funnel r={focusRow} />
                 </Card>
-                <Card className="xl:col-span-3" title="Who wins each stage" subtitle="Stage-to-stage conversion. ★ best in column · red ring = that campaign's weakest stage">
+                <Card className="xl:col-span-3" title="Who wins each stage" subtitle="Stage-to-stage conversion, then cost and profit per campaign. ★ best in column · red ring = that campaign's weakest stage">
                   <Heatmap rows={visible} />
                 </Card>
               </div>
@@ -401,6 +401,10 @@ function Heatmap({ rows }: { rows: ScorecardRow[] }) {
                 <div className="text-[9px] text-gray-400">{STAGES.find((s) => s.key === t.from)?.label} →</div>{t.short}
               </th>
             ))}
+            <th className="font-semibold text-gray-500 px-1 text-right leading-tight border-l border-gray-200 dark:border-gray-700 pl-2">Total<br />cost</th>
+            <th className="font-semibold text-gray-500 px-1 text-right leading-tight">Cost /<br />lead</th>
+            <th className="font-semibold text-gray-500 px-1 text-right leading-tight">Cost /<br />qualified</th>
+            <th className="font-semibold text-gray-500 px-1 text-right leading-tight">Profit /<br />lead</th>
             <th className="font-semibold text-gray-500 px-1 text-left">Weakest stage</th>
           </tr>
         </thead>
@@ -423,6 +427,23 @@ function Heatmap({ rows }: { rows: ScorecardRow[] }) {
                   </td>
                 );
               })}
+              {(() => {
+                const noCost = r.cost_source === "none";
+                const ppl = noCost && r.revenue === 0 ? null : r.profit_per_lead;
+                const proj = r.funded > 0 ? null : r.projected_profit_per_lead;
+                const na = <span className="text-gray-300" title="No cost recorded for this campaign — add cost lines below">no cost</span>;
+                return (
+                  <>
+                    <td className="px-1 text-right tabular-nums whitespace-nowrap border-l border-gray-200 dark:border-gray-700 pl-2 text-gray-700 dark:text-gray-200">{noCost ? na : money(r.total_cost)}</td>
+                    <td className="px-1 text-right tabular-nums whitespace-nowrap font-semibold text-gray-800 dark:text-gray-100">{noCost ? na : money(r.cost_per_lead, 2)}</td>
+                    <td className="px-1 text-right tabular-nums whitespace-nowrap text-gray-700 dark:text-gray-200">{noCost ? na : money(r.cost_per_qualified_lead, 2)}</td>
+                    <td className="px-1 text-right tabular-nums whitespace-nowrap" title={proj != null ? `Projected ${money(proj, 2)}/lead — ${r.projection_basis ?? "benchmark, not observed"}` : undefined}>
+                      <div className={`font-semibold ${ppl == null ? "text-gray-300" : ppl >= 0 ? "text-green-600" : "text-red-600"}`}>{ppl == null ? "—" : money(ppl, 2)}</div>
+                      {proj != null && <div className="text-[10px] text-gray-400">proj. {money(proj, 2)}</div>}
+                    </td>
+                  </>
+                );
+              })()}
               <td className="px-1 text-[11px] whitespace-nowrap">
                 {weakest[i] >= 0 ? <span className="text-red-600 font-semibold">{TRANSITIONS[weakest[i]].label}</span> : <span className="text-gray-400">not enough data</span>}
               </td>
