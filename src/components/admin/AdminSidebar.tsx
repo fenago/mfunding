@@ -59,6 +59,7 @@ import {
   ScaleIcon,
   SparklesIcon,
   PresentationChartBarIcon,
+  PresentationChartLineIcon,
 } from "@heroicons/react/24/outline";
 import { useUserProfile } from "../../context/UserProfileContext";
 import { useRenewalsAccess, useCloserLens } from "../../hooks/useCloserSplits";
@@ -291,6 +292,7 @@ const navGroups: NavGroup[] = [
     title: "System",
     items: [
       { name: "System Health", path: "/admin/system", icon: HeartIcon, roles: ADMIN },
+      { name: "Site Performance", path: "/admin/site-performance", icon: PresentationChartLineIcon, roles: ADMIN },
       { name: "Settings", path: "/admin/settings", icon: Cog6ToothIcon, roles: SUPER },
       { name: "Platform Config", path: "/admin/platform-config", icon: Cog6ToothIcon, roles: SUPER },
       { name: "Integrations", path: "/admin/settings/integrations", icon: ArrowsRightLeftIcon, roles: SUPER },

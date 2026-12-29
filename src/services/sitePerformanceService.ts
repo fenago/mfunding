@@ -1,0 +1,240 @@
+// Client for the `site-performance` edge function (/admin/site-performance).
+//
+// The types below mirror supabase/functions/site-performance/tools.ts — keep the
+// two in step. Third-party keys never reach the browser; this file only carries
+// what the function returns.
+//
+// A tool answers in exactly one of four states. Nothing here ever turns a failed
+// read into a number: when the function itself cannot be reached, `fetchTool`
+// returns status "error" attributed to the function, not an empty result.
+
+import supabase from "../supabase";
+
+export type ToolName = "ga4" | "gsc" | "posthog" | "sentry" | "lighthouse" | "uptime" | "checks" | "tawk";
+export type ToolStatus = "ok" | "ok_empty" | "not_connected" | "error";
+
+export interface ProviderError {
+  provider: string;
+  /** "provider" = `message` is the provider's own text, verbatim. "us" = our words. */
+  said_by: "provider" | "us";
+  step: string;
+  http_status: number | null;
+  message: string;
+  /** Always our words. */
+  hint?: string;
+}
+export interface MissingSecret {
+  name: string;
+  where: string;
+}
+export type Part<T> = { ok: true; value: T } | { ok: false; error: ProviderError };
+
+export interface ToolResult<T = unknown> {
+  tool: ToolName;
+  status: ToolStatus;
+  fetched_at: string;
+  cached: boolean;
+  data?: T;
+  missing?: MissingSecret[];
+  error?: ProviderError;
+}
+
+export interface Ga4Data {
+  property_id: string;
+  days: 7 | 28;
+  range: { start: string; end: string };
+  totals: { visitors: number; new_visitors: number; sessions: number; pageviews: number; engagement_rate: number | null };
+  generate_lead: number | null;
+  daily: { date: string; visitors: number; sessions: number }[];
+  pages: { path: string; views: number; visitors: number }[];
+  sources: { source_medium: string; sessions: number; visitors: number }[];
+  events: { name: string; count: number }[];
+  events_truncated: boolean;
+}
+
+export interface GscRow {
+  key: string;
+  clicks: number;
+  impressions: number;
+  ctr: number;
+  position: number;
+}
+export interface GscSitemap {
+  path: string;
+  last_submitted: string | null;
+  last_downloaded: string | null;
+  is_pending: boolean;
+  is_index: boolean;
+  errors: number;
+  warnings: number;
+  discovered: number | null;
+}
+export interface GscData {
+  site: string;
+  days: 7 | 28;
+  range: { start: string; end: string };
+  totals: { clicks: number; impressions: number; ctr: number | null; position: number | null };
+  daily: { date: string; clicks: number; impressions: number }[];
+  queries: Part<GscRow[]>;
+  pages: Part<GscRow[]>;
+  sitemaps: Part<GscSitemap[]>;
+}
+
+export interface PosthogData {
+  host: string;
+  project_id: string;
+  days: 7 | 28;
+  totals: { pageviews: number; visitors: number };
+  daily: Part<{ date: string; pageviews: number; visitors: number }[]>;
+  pages: Part<{ path: string; pageviews: number; visitors: number }[]>;
+  replays: Part<{ id: string; start_time: string | null; duration_seconds: number | null; start_url: string | null; clicks: number | null; url: string }[]>;
+  replays_url: string;
+}
+
+export interface SentryData {
+  org: string;
+  project: string;
+  issues: { id: string; title: string; culprit: string; count: number; users: number; first_seen: string | null; last_seen: string | null; level: string | null; url: string }[];
+  issues_truncated: boolean;
+  events_24h: Part<number>;
+  events_7d: Part<number>;
+  issues_url: string;
+}
+
+export interface FieldMetric {
+  percentile: number;
+  category: string;
+}
+export type LighthousePage = "home" | "apply";
+export type LighthouseStrategy = "mobile" | "desktop";
+export interface LighthouseData {
+  page: string;
+  url: string;
+  strategy: LighthouseStrategy;
+  used_api_key: boolean;
+  analysed_at: string | null;
+  lighthouse_version: string | null;
+  lab: {
+    scores: { performance: number | null; accessibility: number | null; best_practices: number | null; seo: number | null };
+    lcp_ms: number | null;
+    cls: number | null;
+    tbt_ms: number | null;
+    fcp_ms: number | null;
+    speed_index_ms: number | null;
+  };
+  field: null | {
+    scope: "this page" | "whole site (origin)";
+    overall: string | null;
+    lcp_ms: FieldMetric | null;
+    inp_ms: FieldMetric | null;
+    cls: FieldMetric | null;
+  };
+}
+
+export interface UptimeData {
+  monitors: {
+    id: string;
+    name: string;
+    url: string | null;
+    state: string;
+    uptime_1d: number | null;
+    uptime_7d: number | null;
+    uptime_30d: number | null;
+    avg_response_ms: number | null;
+    ssl_expires: string | null;
+  }[];
+  dashboard_url: string;
+}
+
+export type CheckStatus = "pass" | "warn" | "fail" | "unreadable";
+export interface SiteCheck {
+  id: string;
+  label: string;
+  status: CheckStatus;
+  detail: string;
+  evidence?: Record<string, unknown>;
+}
+export interface ChecksData {
+  site: string;
+  home_status: number;
+  home_ms: number;
+  checks: SiteCheck[];
+}
+
+export interface TawkData {
+  installed: boolean;
+  property_id: string | null;
+  widget_id: string | null;
+  checked_url: string;
+  inbox_url: string;
+}
+
+export interface ToolDataMap {
+  ga4: Ga4Data;
+  gsc: GscData;
+  posthog: PosthogData;
+  sentry: SentryData;
+  lighthouse: LighthouseData;
+  uptime: UptimeData;
+  checks: ChecksData;
+  tawk: TawkData;
+}
+
+export interface ToolParams {
+  days?: 7 | 28;
+  page?: LighthousePage;
+  strategy?: LighthouseStrategy;
+  force?: boolean;
+}
+
+const STATUSES: ToolStatus[] = ["ok", "ok_empty", "not_connected", "error"];
+
+function functionError<K extends ToolName>(tool: K, http_status: number | null, message: string, hint?: string): ToolResult<ToolDataMap[K]> {
+  return {
+    tool,
+    status: "error",
+    fetched_at: new Date().toISOString(),
+    cached: false,
+    error: { provider: "MFunding site-performance function", said_by: "us", step: "call the edge function", http_status, message, ...(hint ? { hint } : {}) },
+  };
+}
+
+/** Ask the edge function for one tool. Never throws: a transport failure comes
+ *  back as status "error", so no caller can mistake it for an empty result. */
+export async function fetchTool<K extends ToolName>(tool: K, params: ToolParams = {}): Promise<ToolResult<ToolDataMap[K]>> {
+  let data: unknown;
+  try {
+    const res = await supabase.functions.invoke("site-performance", { body: { tool, ...params } });
+    if (res.error) {
+      // FunctionsHttpError carries the Response; read the function's own { error }.
+      const ctx = (res.error as unknown as { context?: Response }).context;
+      const status = ctx && typeof ctx.status === "number" ? ctx.status : null;
+      let said = "";
+      try {
+        const body = ctx && typeof ctx.json === "function" ? await ctx.json() : null;
+        if (body && typeof body.error === "string") said = body.error;
+        else if (body && typeof body.message === "string") said = body.message;
+      } catch {
+        /* no JSON body */
+      }
+      return functionError(
+        tool,
+        status,
+        said ? `The function answered: ${said}` : `The function could not be reached (${res.error.message}).`,
+        status === 404 ? "HTTP 404 from the functions gateway usually means site-performance has not been deployed yet." : undefined,
+      );
+    }
+    data = res.data;
+  } catch (e) {
+    return functionError(tool, null, `The function could not be reached (${e instanceof Error ? e.message : String(e)}).`);
+  }
+  const r = data as Partial<ToolResult<ToolDataMap[K]>> | null;
+  if (!r || typeof r !== "object" || !STATUSES.includes(r.status as ToolStatus)) {
+    return functionError(tool, null, "The function answered with something that is not a tool result, so nothing was read.");
+  }
+  // A result that claims data but carries none is unreadable, not empty.
+  if ((r.status === "ok" || r.status === "ok_empty") && (r.data === undefined || r.data === null)) {
+    return functionError(tool, null, `The function answered "${r.status}" without any data, so nothing was read.`);
+  }
+  return r as ToolResult<ToolDataMap[K]>;
+}
