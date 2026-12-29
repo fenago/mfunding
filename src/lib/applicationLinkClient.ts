@@ -268,6 +268,91 @@ export function signState(p: Pick<PageLoad, "signingUrl" | "stage" | "signedAt">
   return p.signingUrl ? "to_sign" : "unknown";
 }
 
+// ── Back from signing ────────────────────────────────────────────────────────
+// The document's "redirect after signing" is ONE fixed address
+// (/application/signed) that cannot carry the merchant's link. So the browser
+// remembers the last application link it opened — the token alone, nothing about
+// the person — and the fixed page sends them back to it.
+
+/** A real token is `<link id>.<signature>` (applicationLink.ts → tokenFor). The word "signed" can never be one. */
+const TOKEN_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[A-Za-z0-9_-]{16,160}$/;
+export const looksLikeToken = (v: unknown): v is string => typeof v === "string" && TOKEN_RE.test(v);
+
+export const REMEMBERED_TOKEN_KEY = "mf.application.token";
+type TokenStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+function browserStore(): TokenStore | null {
+  try {
+    return typeof window !== "undefined" && window.localStorage ? window.localStorage : null;
+  } catch {
+    return null; // storage switched off — the fixed page then shows its plain thank-you
+  }
+}
+/** One key, newest wins. Anything that is not shaped like a token is not kept. */
+export function rememberToken(token: string, store: TokenStore | null = browserStore()): void {
+  if (!store || !looksLikeToken(token)) return;
+  try {
+    store.setItem(REMEMBERED_TOKEN_KEY, token);
+  } catch {
+    /* full or blocked — nothing to do */
+  }
+}
+export function recallToken(store: TokenStore | null = browserStore()): string | null {
+  if (!store) return null;
+  try {
+    const t = store.getItem(REMEMBERED_TOKEN_KEY);
+    return looksLikeToken(t) ? t : null;
+  } catch {
+    return null;
+  }
+}
+/** A link the server no longer honours is forgotten — but only if it is the one remembered; a newer link is left alone. */
+export function forgetToken(token: string, store: TokenStore | null = browserStore()): void {
+  if (!store) return;
+  try {
+    if (store.getItem(REMEMBERED_TOKEN_KEY) === token) store.removeItem(REMEMBERED_TOKEN_KEY);
+  } catch {
+    /* nothing to do */
+  }
+}
+/** The states in which a link is dead for good. "unavailable" is not one: that is our side, and it passes. */
+export const DEAD_LINK_STATES = ["invalid", "expired", "revoked"];
+
+/** Seconds after arriving from the signed page at which the server is asked "is it signed?". */
+export const CONFIRM_AT_MS = [0, 5_000, 15_000, 30_000];
+/**
+ * Asks until the server says "signed" or the list runs out. A signature can take
+ * a few seconds to become readable, and the server reads the document at most
+ * once a minute per link — so "not yet", "too soon" and an answer that could not
+ * be read are all the same here: quiet, and try again at the next time.
+ * Resolves true only on the server's own word.
+ */
+export async function confirmSigned(
+  ask: () => Promise<SignFacts | null>,
+  opts: { at?: number[]; wait?: (ms: number) => Promise<void>; alive?: () => boolean; onFacts?: (f: SignFacts) => void } = {},
+): Promise<boolean> {
+  const at = opts.at ?? CONFIRM_AT_MS;
+  const wait = opts.wait ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const alive = opts.alive ?? (() => true);
+  let prev = 0;
+  for (const t of at) {
+    if (t > prev) await wait(t - prev);
+    prev = t;
+    if (!alive()) return false;
+    let facts: SignFacts | null = null;
+    try {
+      facts = await ask();
+    } catch {
+      facts = null;
+    }
+    if (!alive()) return false;
+    if (facts) {
+      opts.onFacts?.(facts);
+      if (signState(facts) === "signed") return true;
+    }
+  }
+  return false;
+}
+
 const INPUTS: GapInput[] = ["text", "number", "money", "date", "select", "yesno", "phone", "email", "state", "percent"];
 
 export function parseGaps(v: unknown): Gap[] {

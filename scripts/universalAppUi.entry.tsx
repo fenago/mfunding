@@ -4,15 +4,17 @@
 // Every value here is made up. No real merchant, SSN or tax ID — the repo is public.
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ReactElement } from "react";
-import MerchantApplicationView, { ALSO_EMAILED, OPEN_TO_SIGN_LABEL, OPENING_TO_SIGN, SIGN_LABEL, SIGNED_THANKS, type Step } from "@/components/application/MerchantApplicationView";
+import MerchantApplicationView, { ALSO_EMAILED, CONFIRMING, OPEN_TO_SIGN_LABEL, OPENING_TO_SIGN, SIGN_LABEL, SIGNED_EMAIL_NEXT, SIGNED_THANKS, SUPPORT_PHONE, type Step } from "@/components/application/MerchantApplicationView";
+import ApplicationPage from "@/pages/ApplicationPage";
+import ApplicationSignedPage, { SIGNED_ONE_MOMENT, SIGNED_PLAIN_HEADLINE, SIGNED_PLAIN_NEXT } from "@/pages/ApplicationSignedPage";
 import AppSendButtons from "@/components/admin/AppSendButtons";
 import { ApplicationDoor, OldSendOptions } from "@/components/admin/application/ApplicationDoor";
 import { useApplicationSendMode } from "@/hooks/useApplicationSendMode";
 import { fieldsFor, PRODUCT_LABELS, type FieldDef, type UProduct } from "@/lib/universalApp";
-import { mergeSignFacts, parseDelivery, parsePageLoad, parseSend, parseSignFacts, signState, parseStart, parseStatus, type ApplicationPageApi, type Gap, type PageLoad, type Primitive } from "@/lib/applicationLinkClient";
+import { confirmSigned, CONFIRM_AT_MS, forgetToken, looksLikeToken, recallToken, rememberToken, REMEMBERED_TOKEN_KEY, mergeSignFacts, parseDelivery, parsePageLoad, parseSend, parseSignFacts, signState, parseStart, parseStatus, type ApplicationPageApi, type Gap, type PageLoad, type Primitive } from "@/lib/applicationLinkClient";
 import { liveSteps, AFTER_SIGNING, NOT_CHECKED } from "@/components/admin/application/liveSteps";
 import { stageStatus } from "@/lib/universalApp";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { readFileSync } from "node:fs";
 import ConsentBanner from "@/components/ConsentBanner";
 import { isFramed, isFramedStart, isStartPath, shouldPrompt } from "@/lib/measure";
@@ -20,11 +22,11 @@ import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider } from "@/lib/theme-context";
 import StartPage from "@/pages/StartPage";
 import StatementsStep from "@/components/application/StatementsStep";
-import { safeStatementsUrl, STATEMENTS_BUTTON, STATEMENTS_RECEIVED } from "@/components/application/statementsStepWords";
+import { safeStatementsUrl, STATEMENTS_BUTTON, STATEMENTS_RECEIVED, statementsAsk } from "@/components/application/statementsStepWords";
 import StartApplicationForm, { FINISH_LABEL, NEXT_HEADLINE, NEXT_LABEL, type StartOutcome } from "@/components/application/StartApplicationForm";
 import ApplyPage from "@/pages/ApplyPage";
 import { START_EXISTING } from "@/lib/applicationLinkClient";
-import { checkStart, composeCampaign, EMPTY_START, formatMoneyTyped, formatPhoneTyped, nextFromQuery, NO_FEE_LINE, partnerAfterLine, partnerLine, productFromQuery, startBody, START_NEXT, START_NEXT_CAMPAIGN, START_PRODUCTS, type StartNext, type StartProduct } from "@/lib/startApplication";
+import { momentumName, MOMENTUM_NAMES, START_WORDS, checkStart, composeCampaign, EMPTY_START, formatMoneyTyped, formatPhoneTyped, nextFromQuery, NO_FEE_LINE, partnerAfterLine, partnerLine, productFromQuery, startBody, START_NEXT, START_NEXT_CAMPAIGN, START_PRODUCTS, type StartNext, type StartProduct } from "@/lib/startApplication";
 
 const html = (el: ReactElement) => renderToStaticMarkup(el);
 const LENDING = /loan|lend|borrow/i;
@@ -75,7 +77,7 @@ function pageFor(product: UProduct, paper: PageLoad["paper"], over: Partial<Page
 
 const draw = (page: PageLoad, step: Step = "questions") => html(<MerchantApplicationView token="test-token" api={never} initial={page} initialStep={step} />);
 
-type Check = { name: string; run: () => void };
+type Check = { name: string; run: () => void | Promise<void> };
 function expect(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
 }
@@ -655,6 +657,144 @@ export const checks: Check[] = [
       expect(bad?.kind === "invalid" && bad.fields.join() === "owner_email", "invalid fields are named");
       const wait = parseStart({ ok: false, reason: "rate_limited", message: "Too many attempts. Please wait a few minutes and try again, or call us." });
       expect(wait?.kind === "refused" && wait.message.startsWith("Too many attempts"), "the wait message is the server's");
+    },
+  },
+  // ── Back from signing: /application/signed ──
+  {
+    name: "the token memory keeps one token, newest wins, never anything that is not a token, and forgets only the link that died",
+    run: () => {
+      const A = "0b0e7a52-1111-4222-8333-444455556666.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+      const B = "0b0e7a52-9999-4222-8333-444455556666.BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+      const kept = new Map<string, string>();
+      const store = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) };
+      expect(!looksLikeToken("signed") && !looksLikeToken("test-token") && !looksLikeToken("") && !looksLikeToken(`${A}/x`) && looksLikeToken(A), "what counts as a token");
+      for (const junk of ["signed", "test-token", "<script>", "a.b"]) rememberToken(junk, store);
+      expect(kept.size === 0 && recallToken(store) === null, "something that is not a token was kept");
+      rememberToken(A, store);
+      rememberToken(B, store);
+      expect(recallToken(store) === B && kept.size === 1 && [...kept.keys()][0] === REMEMBERED_TOKEN_KEY, "one key, newest wins");
+      expect([...kept.values()].join("") === B, "only the token is stored — nothing about the person");
+      forgetToken(A, store);
+      expect(recallToken(store) === B, "an old dead link erased the newer one");
+      forgetToken(B, store);
+      expect(recallToken(store) === null && kept.size === 0, "a dead link is still remembered");
+      kept.set(REMEMBERED_TOKEN_KEY, "signed");
+      expect(recallToken(store) === null, "a stored value that is not a token was handed back");
+      expect(recallToken(null) === null, "no storage is no token, not a crash");
+      const broken = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); }, removeItem: () => { throw new Error("blocked"); } };
+      rememberToken(A, broken);
+      forgetToken(A, broken);
+      expect(recallToken(broken) === null, "blocked storage is no token, not a crash");
+    },
+  },
+  {
+    name: "/application/signed: a remembered link goes back to it; none is a plain thank-you with the phone number; 'signed' is never a token",
+    run: () => {
+      const T = "0b0e7a52-1111-4222-8333-444455556666.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+      const at = (el: ReactElement) => html(<MemoryRouter initialEntries={["/application/signed"]}>{el}</MemoryRouter>);
+      const backTo = at(<ApplicationSignedPage recall={() => T} />);
+      expect(backTo.includes('data-signed-return="back"') && backTo.includes(SIGNED_ONE_MOMENT) && SIGNED_ONE_MOMENT === "Thank you — one moment…", "no 'one moment'");
+      expect(backTo.includes(`href="/application/${T}"`), "no way through to the remembered link");
+      const plain = at(<ApplicationSignedPage recall={() => null} />);
+      expect(plain.includes('data-signed-return="plain"') && plain.includes(SIGNED_PLAIN_HEADLINE) && plain.includes(SIGNED_PLAIN_NEXT), "the plain thank-you");
+      expect(`${SIGNED_PLAIN_HEADLINE} ${SIGNED_PLAIN_NEXT}` === "Thank you — your signed application is in. Check your email for the next step: sending your business bank statements.", "the plain words");
+      expect(plain.includes(SUPPORT_PHONE) && plain.includes('href="tel:+17542333461"'), "no phone number");
+      expect(!plain.includes("/application/") && !plain.includes('role="alert"'), "the plain page links to an application or reads as an error");
+      for (const out of [backTo, plain]) expect(!LENDING.test(out.replace(/<style[\s\S]*?<\/style>/g, "")), `a lending word: ${around(out, LENDING)}`);
+      // The param route itself, handed the word: the signed page, not "Opening your application…" for a token called "signed".
+      const viaParam = html(<MemoryRouter initialEntries={["/application/signed"]}><Routes><Route path="/application/:token" element={<ApplicationPage />} /></Routes></MemoryRouter>);
+      expect(viaParam.includes("data-signed-return=") && !viaParam.includes("Opening your application"), "'signed' was treated as a token");
+      const router = readFileSync("src/router/index.tsx", "utf8");
+      const lit = router.indexOf('path: "/application/signed"'), par = router.indexOf('path: "/application/:token"');
+      expect(lit > 0 && par > 0 && lit < par, "the literal route is not registered before the :token route");
+    },
+  },
+  {
+    name: "back from signing: asks at 0s, 5s, 15s, 30s, quietly, and stops on the server's own 'signed'",
+    run: async () => {
+      expect(JSON.stringify(CONFIRM_AT_MS) === "[0,5000,15000,30000]", "the times");
+      const notYet = { signingUrl: SIGN_URL, stage: "awaiting_signature", signedAt: null, statementsUrl: null };
+      const signed = { signingUrl: null, stage: "signed_need_statements", signedAt: "2026-12-29T15:00:00Z", statementsUrl: null };
+      const run = async (answers: (typeof notYet | typeof signed | null | "throw")[]) => {
+        const waits: number[] = [], seenFacts: unknown[] = [];
+        let calls = 0;
+        const ok = await confirmSigned(
+          () => { const a = answers[calls++]; return a === "throw" ? Promise.reject(new Error("down")) : Promise.resolve(a ?? null); },
+          { wait: (ms) => { waits.push(ms); return Promise.resolve(); }, onFacts: (f) => seenFacts.push(f) },
+        );
+        return { ok, calls, waits, seenFacts };
+      };
+      const third = await run([notYet, null, signed, signed]);
+      expect(third.ok === true && third.calls === 3 && JSON.stringify(third.waits) === "[5000,10000]", `stopped late or waited wrong: ${JSON.stringify(third)}`);
+      expect(third.seenFacts.length === 2, "an unreadable answer was passed on as a fact");
+      const never_ = await run([notYet, "throw", null, notYet]);
+      expect(never_.ok === false && never_.calls === 4 && JSON.stringify(never_.waits) === "[5000,10000,15000]", `did not ask four times: ${JSON.stringify(never_)}`);
+      const first = await run([signed]);
+      expect(first.ok === true && first.calls === 1 && first.waits.length === 0, "the first ask waited");
+      let alive = true, n = 0;
+      const gone = await confirmSigned(() => { n++; alive = false; return Promise.resolve(notYet); }, { wait: () => Promise.resolve(), alive: () => alive });
+      expect(gone === false && n === 1, "kept asking after the page was left");
+    },
+  },
+  {
+    name: "back from signing, on the application page: 'confirming' while asking, the statements step when confirmed, and never an error when it is not",
+    run: () => {
+      const view = (over: Partial<PageLoad>, props: Record<string, unknown> = {}, api: ApplicationPageApi = { ...never, checkSigned: () => Promise.resolve(null) }) =>
+        html(<MerchantApplicationView token="test-token" api={api} initial={pageFor("advance", "advance", { state: "completed", gaps: [], ...over })} statements={(p) => <StatementsStep token={p.token} view={p.view} />} confirmSignature {...props} />);
+      const waiting = { signingUrl: SIGN_URL, stage: "awaiting_signature" };
+      const asking = view(waiting);
+      expect(asking.includes('data-app-state="confirming"') && asking.includes("We&#x27;re confirming your signature…") && CONFIRMING === "We're confirming your signature…", "no 'confirming your signature'");
+      expect(!asking.includes(SIGN_LABEL) && !asking.includes(SIGN_URL) && !asking.includes('role="alert"'), "asked to sign again while confirming");
+      const done = view({ stage: "signed_need_statements", signedAt: "2026-12-29T15:00:00Z", statementsUrl: "https://my.mfunding.net/connect-bank/abcdefghijklmnop1234" });
+      expect(done.includes('data-app-state="signed"') && done.includes(STATEMENTS_BUTTON), "confirmed, and no statements button");
+      const after = view(waiting, { initialConfirm: "unconfirmed" });
+      expect(after.includes('data-app-state="signed-unconfirmed"') && after.includes("Signed — thank you. We&#x27;ll email your next step shortly.") && SIGNED_EMAIL_NEXT === "Signed — thank you. We'll email your next step shortly.", "the words after the retries");
+      expect(after.includes(statementsAsk(false)) && !after.includes('role="alert"') && !/couldn|error|try again/i.test(after), "no reply-by-email line, or it reads as an error");
+      expect(after.includes(OPEN_TO_SIGN_LABEL) && after.includes(SIGN_URL), "nobody who has not signed can get to the document");
+      expect(!view({ stage: "awaiting_signature" }, { initialConfirm: "unconfirmed" }).includes(OPEN_TO_SIGN_LABEL), "a sign link with no document behind it");
+      expect(view(waiting, {}, never).includes('data-app-state="signed-unconfirmed"'), "with no way to ask it should go straight to 'we'll email your next step'");
+      // Still answering: it cannot have been signed, so the ordinary page is shown.
+      const answering = html(<MerchantApplicationView token="test-token" api={never} initial={pageFor("advance", "advance")} confirmSignature />);
+      expect(!answering.includes("confirming your signature") && !answering.includes("Signed —") && answering.includes("Step 1 of 3"), "an unfinished application says it is signed");
+      // Not arrived from the signed page: exactly as before.
+      expect(back(waiting).includes(SIGN_LABEL) && !back(waiting).includes("confirming"), "the ordinary return changed");
+      for (const out of [asking, done, after]) expect(!LENDING.test(out), `a lending word on advance paper: ${around(out, LENDING)}`);
+    },
+  },
+  // ── Our product names ──
+  {
+    name: "product names: Momentum Working Capital, Momentum Term & Line of Credit — <product>, Momentum Gig; equal to the product lines; never a lending word on an advance",
+    run: () => {
+      const lines = readFileSync("src/components/admin/products/lines.ts", "utf8");
+      for (const n of Object.values(MOMENTUM_NAMES)) expect(lines.includes(`name: "${n}"`), `"${n}" is not a product line name`);
+      expect(momentumName("advance") === "Momentum Working Capital", "advance");
+      expect(momentumName("term_loan") === "Momentum Term & Line of Credit — term loan" && momentumName("line_of_credit") === "Momentum Term & Line of Credit — line of credit", "term / line of credit");
+      expect(momentumName("equipment") === "Momentum Term & Line of Credit — equipment financing" && momentumName("sba") === "Momentum Term & Line of Credit — SBA loan", "equipment / SBA");
+      expect(momentumName("nonsense") === null && momentumName(null) === null && momentumName("constructor") === null, "a name was made up");
+      const amp = (t: string) => t.replace(/&/g, "&amp;");
+      // The start form.
+      for (const p of START_PRODUCTS) {
+        const out = startForm(undefined, p);
+        expect(out.includes(`data-product-name="1">${amp(START_WORDS[p].name)}</p>`) && START_WORDS[p].name === momentumName(p), `${p}: the start form does not carry our name`);
+      }
+      expect(!LENDING.test(startForm().replace(/<style[\s\S]*?<\/style>/g, "")), "the advance start form has a lending word");
+      const gig = partnerForm(undefined, undefined, "giggle");
+      expect(gig.includes('data-product-name="1">Momentum Gig</p>') && !gig.includes("Momentum Working Capital"), "the gig page is not Momentum Gig");
+      expect(!partnerForm().includes("data-product-name"), "the 1 West page was given a product name");
+      expect(applyPage("universal", "/apply").includes("Momentum Working Capital") && applyPage("universal", "/apply?product=equipment").includes(amp("Momentum Term & Line of Credit — equipment financing")), "/apply");
+      // The merchant's application page.
+      for (const p of Object.keys(PRODUCT_LABELS) as UProduct[]) {
+        const paper = p === "advance" ? "advance" : "loan";
+        for (const st of ["questions", "review", "disclose"] as Step[]) {
+          const out = draw(pageFor(p, paper), st);
+          expect(out.includes(`data-product-line="1">Test Co LLC · ${amp(momentumName(p)!)}</p>`), `${p}/${st}: the application page does not carry our name`);
+          expect(!out.includes(`· ${PRODUCT_LABELS[p]}<`), `${p}/${st}: the generic label is still shown`);
+        }
+      }
+      expect(draw(pageFor("advance", "advance", { businessName: null })).includes('data-product-line="1">Momentum Working Capital</p>'), "no business name hid the product name");
+      // A credit name can never reach advance paper, and an unknown product falls back to the server's own label.
+      expect(!draw(pageFor("term_loan", "advance")).includes("Momentum Term"), "a credit name on advance paper");
+      expect(draw({ ...pageFor("advance", "neutral"), product: "something_new", productLabel: "Something new" }).includes("Test Co LLC · Something new"), "an unknown product lost the server's label");
     },
   },
 ];

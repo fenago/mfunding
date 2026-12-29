@@ -177,6 +177,10 @@ export default function StartApplicationForm({ product: asked = "advance", campa
     <div className="sa-root" data-start-state={outcome?.kind ?? "form"}>
       <style>{SA_CSS}</style>
       <form className="sa-card" onSubmit={submit} noValidate>
+        {/* Our product name. A caller's own heading replaces both lines; the 1 West page has no name. */}
+        {!heading && (words ? words.name : START_WORDS[product].name) && (
+          <p className="sa-name" data-product-name="1">{words ? words.name : START_WORDS[product].name}</p>
+        )}
         <h2 className="sa-h">{heading ?? words?.heading ?? START_WORDS[product].heading}</h2>
         <p className="sa-sub">{subheading ?? <>A few quick answers and we&rsquo;ll take it from there. <strong>{NO_FEE_LINE}</strong></>}</p>
 
@@ -237,6 +241,7 @@ const SA_CSS = `
   --sa-go:var(--go,#16D992);--sa-go-text:var(--go-text,#16D992);--sa-red:#FF8A80}
 .sa-root *{box-sizing:border-box}
 .sa-card{max-width:520px;margin:0 auto;background:var(--sa-panel);border:1px solid var(--sa-hair);border-radius:16px;padding:22px 18px}
+.sa-name{font-size:12px;line-height:1.3;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--sa-lede);margin:0 0 6px}
 .sa-h{font-size:24px;line-height:1.2;font-weight:700;margin:0 0 6px;color:var(--sa-tx)}
 .sa-sub{font-size:15px;line-height:1.55;color:var(--sa-lede);margin:0 0 16px}
 .sa-sub strong{color:var(--sa-tx);font-weight:700}

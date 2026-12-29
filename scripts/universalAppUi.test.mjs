@@ -57,7 +57,7 @@ const { checks } = await import(pathToFileURL(outfile).href);
 let failed = 0;
 for (const c of checks) {
   try {
-    c.run();
+    await c.run();
     console.log(`ok      ${c.name}`);
   } catch (e) {
     failed++;

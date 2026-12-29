@@ -45,6 +45,7 @@ import ApplyPage from "../pages/ApplyPage.tsx";
 import SendAppPage from "../pages/SendAppPage.tsx";
 import ConnectBankPage from "../pages/ConnectBankPage.tsx";
 import ApplicationPage from "../pages/ApplicationPage.tsx";
+import ApplicationSignedPage from "../pages/ApplicationSignedPage.tsx";
 import StartPage from "../pages/StartPage.tsx";
 import MCAFundingCalculatorPage from "../pages/calculators/MCAFundingCalculatorPage.tsx";
 import MCACostCalculatorPage from "../pages/calculators/MCACostCalculatorPage.tsx";
@@ -301,6 +302,13 @@ export const routes: RouteObject[] = [
         // shows the "thanks for signing" + email-only state without a token.
         path: "/connect-bank",
         element: <ConnectBankPage />,
+      },
+      {
+        // The document's fixed "redirect after signing" address — one URL for every
+        // merchant, so it cannot carry a link. Registered BEFORE the :token route;
+        // a real token is `<uuid>.<signature>` and can never be the word "signed".
+        path: "/application/signed",
+        element: <ApplicationSignedPage />,
       },
       {
         // Public, tokenized application page (logged out) — the one link staff

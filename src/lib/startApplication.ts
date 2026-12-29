@@ -15,13 +15,43 @@ export function productFromQuery(search: string): StartProduct {
   return START_PRODUCTS.includes(p as StartProduct) ? (p as StartProduct) : "advance";
 }
 
-/** Only the loan products use lending words; an advance and the default use "funding". */
-export const START_WORDS: Record<StartProduct, { heading: string }> = {
-  advance: { heading: "Start your funding request" },
-  term_loan: { heading: "Start your term loan request" },
-  line_of_credit: { heading: "Start your line of credit request" },
-  equipment: { heading: "Start your equipment financing request" },
-  sba: { heading: "Start your SBA loan request" },
+/**
+ * OUR product names, as the public sees them. They are the names of the lines in
+ * src/components/admin/products/lines.ts — kept equal by a check in
+ * scripts/universalAppUi.test.mjs, not imported, so the public bundle does not
+ * carry the staff playbook. An advance is Momentum Working Capital; the four
+ * credit products are one line, with the specific product after the name.
+ */
+export const MOMENTUM_NAMES = {
+  advance: "Momentum Working Capital",
+  credit: "Momentum Term & Line of Credit",
+  gig: "Momentum Gig",
+} as const;
+const CREDIT_KIND: Record<Exclude<StartProduct, "advance">, string> = {
+  term_loan: "term loan",
+  line_of_credit: "line of credit",
+  equipment: "equipment financing",
+  sba: "SBA loan",
+};
+/** The name to print for a product, or null when the product is not one of the five (nothing is guessed). */
+export function momentumName(product: string | null | undefined): string | null {
+  if (product === "advance") return MOMENTUM_NAMES.advance;
+  if (typeof product === "string" && Object.prototype.hasOwnProperty.call(CREDIT_KIND, product)) {
+    return `${MOMENTUM_NAMES.credit} — ${CREDIT_KIND[product as keyof typeof CREDIT_KIND]}`;
+  }
+  return null;
+}
+
+/**
+ * `name` is our product name, printed above the heading. Only the credit
+ * products use lending words; an advance and the default use "funding".
+ */
+export const START_WORDS: Record<StartProduct, { name: string; heading: string }> = {
+  advance: { name: MOMENTUM_NAMES.advance, heading: "Start your funding request" },
+  term_loan: { name: momentumName("term_loan")!, heading: "Start your term loan request" },
+  line_of_credit: { name: momentumName("line_of_credit")!, heading: "Start your line of credit request" },
+  equipment: { name: momentumName("equipment")!, heading: "Start your equipment financing request" },
+  sba: { name: momentumName("sba")!, heading: "Start your SBA loan request" },
 };
 
 /**
@@ -40,9 +70,10 @@ export const START_NEXT_CAMPAIGN: Record<StartNext, string> = { "1west": "lp-1we
 /**
  * The words of each partner page. Both are advances to the visitor's eye: no
  * lending word, and no claim about amounts, speed, credit or approval. A label
- * left out is the form's usual one.
+ * left out is the form's usual one. `name` is our product name for the page; the
+ * 1 West page has none, because what 1 West places is not one of our lines by name.
  */
-export const START_NEXT_WORDS: Record<StartNext, { partner: string; heading: string; under: string; business?: string; revenue?: string }> = {
+export const START_NEXT_WORDS: Record<StartNext, { partner: string; name?: string; heading: string; under: string; business?: string; revenue?: string }> = {
   "1west": {
     partner: "1 West",
     heading: "Start your funding request",
@@ -50,6 +81,7 @@ export const START_NEXT_WORDS: Record<StartNext, { partner: string; heading: str
   },
   giggle: {
     partner: "Giggle Finance",
+    name: MOMENTUM_NAMES.gig,
     heading: "Funding for self-employed and gig workers",
     under: "After you submit, you'll continue to an application on the website of Giggle Finance, a separate company that is not Momentum Funding. Your details are entered there. Momentum Funding is a broker and does not make the funding decision.",
     business: "Business or trade name (your own name is fine)",

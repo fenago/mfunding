@@ -26,7 +26,11 @@
 // The server calls arrive as the `api` prop, so the page can be drawn without a network.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { buildSignableDocument, fieldsFor, PRODUCT_LABELS, type FieldDef, type UProduct } from "@/lib/universalApp";
-import { httpsUrl, mergeSignFacts, signState, type ApplicationPageApi, type Gap, type PageLoad, type Primitive } from "@/lib/applicationLinkClient";
+import {
+  confirmSigned, DEAD_LINK_STATES, forgetToken, httpsUrl, mergeSignFacts, rememberToken, signState, type ApplicationPageApi, type Gap, type PageLoad, type Primitive,
+} from "@/lib/applicationLinkClient";
+import { momentumName } from "@/lib/startApplication";
+import { statementsAsk } from "./statementsStepWords";
 import type { OnFile } from "@/lib/universalAppStorage";
 
 export const SUPPORT_PHONE = "(754) 233-3461";
@@ -60,6 +64,10 @@ export const OPEN_TO_SIGN_LABEL = "Open my application to sign";
 export const ALSO_EMAILED = "We've also emailed you the same link.";
 export const SIGN_LABEL = "Sign my application";
 export const SIGNED_THANKS = "Signed — thank you";
+/** Back from the document, while the server is asked whether the signature has arrived. */
+export const CONFIRMING = "We're confirming your signature…";
+/** Back from the document, and the server could not yet say "signed". Not an error: the next step is emailed either way. */
+export const SIGNED_EMAIL_NEXT = "Signed — thank you. We'll email your next step shortly.";
 
 /** What the browser should offer for a box, from the question's key. Never for a sensitive number. */
 function assist(key: string, input: Gap["input"]): { autoComplete?: string; inputMode?: "numeric" | "decimal" | "tel" | "email" | "url"; autoCapitalize?: string } {
@@ -190,9 +198,18 @@ export type MerchantApplicationViewProps = {
    * step here; without it the signed state is the thank-you alone.
    */
   statements?: (p: { token: string; view: PageLoad }) => React.ReactNode;
+  /**
+   * The visitor has just come back from the document (/application/signed sent
+   * them here). The page asks the server a few times whether the signature has
+   * arrived, instead of showing "Sign my application" again while it catches up.
+   */
+  confirmSignature?: boolean;
+  /** Static renders and tests: how far the asking has got. */
+  initialConfirm?: Confirm;
 };
+type Confirm = "off" | "checking" | "unconfirmed";
 
-export default function MerchantApplicationView({ token, api, onSign, initial, initialStep, initialFinish, statements }: MerchantApplicationViewProps) {
+export default function MerchantApplicationView({ token, api, onSign, initial, initialStep, initialFinish, statements, confirmSignature = false, initialConfirm }: MerchantApplicationViewProps) {
   const [phase, setPhase] = useState<Phase>(initial ? { kind: "ready", page: initial } : { kind: "loading" });
   const [step, setStep] = useState<Step>(initialFinish ? "done" : initialStep ?? "questions");
   // The questions asked on THIS visit stay on screen while they are answered;
@@ -221,6 +238,9 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
     setPhase({ kind: "loading" });
     try {
       const page = await api.load(token);
+      // The last link opened in this browser is the one /application/signed returns to. A dead link is forgotten.
+      if (DEAD_LINK_STATES.includes(page.state)) forgetToken(token);
+      else rememberToken(token);
       setPhase({ kind: "ready", page });
       setAsked(page.gaps);
       setOpen(page.gaps);
@@ -242,9 +262,39 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
   // every 20 seconds, and an answer that cannot be read changes nothing.
   const awaitingSignature = !!page && signState(page) !== "signed" && (done === "signing" || (page.state === "completed" && signState(page) === "to_sign"));
   const lastCheck = useRef(0);
+
+  // Straight back from the document (/application/signed): the signature can take
+  // a few seconds to be readable, so ask at 0s, 5s, 15s and 30s. Only for a
+  // finished application — one still being answered cannot have been signed.
+  // With no way to ask, it goes straight to the "we'll email your next step" page.
+  const [confirm, setConfirm] = useState<Confirm>(initialConfirm ?? (confirmSignature ? (api.checkSigned ? "checking" : "unconfirmed") : "off"));
+  const shouldConfirm = confirm === "checking" && !initialConfirm && !!page && page.state === "completed" && signState(page) !== "signed";
+  useEffect(() => {
+    if (!shouldConfirm) return;
+    const ask = api.checkSigned;
+    if (!ask) return;
+    let alive = true;
+    void confirmSigned(
+      () => {
+        lastCheck.current = Date.now();
+        return ask(token);
+      },
+      {
+        alive: () => alive,
+        onFacts: (facts) => setPhase((ph) => (ph.kind === "ready" ? { kind: "ready", page: mergeSignFacts(ph.page, facts) } : ph)),
+      },
+    ).then((signed) => {
+      if (alive && !signed) setConfirm("unconfirmed");
+    });
+    return () => {
+      alive = false;
+    };
+    // `shouldConfirm` turns false the moment the page says signed, which stops the asking.
+  }, [shouldConfirm, api, token]);
+
   useEffect(() => {
     const ask = api.checkSigned;
-    if (!awaitingSignature || !ask || typeof document === "undefined") return;
+    if (!awaitingSignature || shouldConfirm || !ask || typeof document === "undefined") return;
     let alive = true;
     const check = () => {
       if (document.visibilityState !== "visible" || Date.now() - lastCheck.current < 20_000) return;
@@ -263,7 +313,7 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
       window.removeEventListener("focus", check);
       window.removeEventListener("pageshow", check);
     };
-  }, [awaitingSignature, api, token]);
+  }, [awaitingSignature, shouldConfirm, api, token]);
   const paper: Paper = page?.paper ?? null;
   const w = wordsFor(paper);
   /** Text the server sent. On advance paper a lending word is never drawn — the line is left out instead. */
@@ -429,6 +479,32 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
       </>,
     );
   }
+  // Just back from the document and the server has not said "signed" yet.
+  if (page.state === "completed" && confirm === "checking") {
+    return shell(
+      <section className={CARD} data-app-state="confirming" role="status">
+        <h1 className="text-xl font-bold text-gray-900 dark:text-white">{CONFIRMING}</h1>
+        <p className={`mt-2 ${MUTED}`}>Please keep this page open.</p>
+      </section>,
+    );
+  }
+  if (page.state === "completed" && confirm === "unconfirmed") {
+    return shell(
+      <section className={CARD} data-app-state="signed-unconfirmed">
+        <h1 className="text-xl font-bold text-gray-900 dark:text-white">{SIGNED_EMAIL_NEXT}</h1>
+        <p className={`mt-2 text-base text-gray-800 dark:text-gray-200`}>{statementsAsk(false)}</p>
+        {/* The way through for someone who landed here without signing. */}
+        {page.signingUrl && (
+          <p className={`mt-3 ${MUTED}`}>
+            Haven't signed yet?{" "}
+            <a href={page.signingUrl} className={QUIET}>
+              {OPEN_TO_SIGN_LABEL}
+            </a>
+          </p>
+        )}
+      </section>,
+    );
+  }
   if (page.state === "completed" && signing === "to_sign" && page.signingUrl) {
     return shell(
       <section className={CARD} data-app-state="to-sign">
@@ -451,13 +527,15 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
   }
 
   const stepNo = step === "questions" ? 1 : step === "review" ? 2 : 3;
+  const productName = safe(momentumName(page.product)) ?? safe(page.productLabel);
   const left = questions.filter((g) => blocking.some((b) => b.key === g.key)).length;
   const stillNeeded = blocking.map((g) => safe(g.label) ?? "one more detail").join(", ");
   const head = (
     <div>
       <p className="text-xs font-bold uppercase tracking-wide text-gray-500 dark:text-gray-400">{step === "done" ? "Last step" : `Step ${stepNo} of 3`}</p>
       <h1 className="mt-0.5 text-2xl font-extrabold text-gray-900 dark:text-white">{w.title}</h1>
-      {page.businessName && <p className={MUTED}>{page.businessName}{safe(page.productLabel) ? ` · ${safe(page.productLabel)}` : ""}</p>}
+      {/* Our product name; the server's own label only for a product we have no name for. */}
+      {(page.businessName || productName) && <p className={MUTED} data-product-line="1">{[page.businessName, productName].filter(Boolean).join(" · ")}</p>}
     </div>
   );
 
