@@ -1,46 +1,28 @@
 import { useEffect } from "react";
 import { useLocation } from "react-router-dom";
+import { useUserProfile } from "../context/UserProfileContext";
+import { MEASURE_CONFIGURED, markStaff, onRoute } from "../lib/measure";
+import ConsentBanner from "./ConsentBanner";
 
-// Lightweight GA4 loader. No-ops unless VITE_GA4_ID is set, so it's safe to ship
-// before the property exists. Set VITE_GA4_ID=G-XXXXXXX in the environment to enable.
-const GA4_ID: string | undefined = import.meta.env.VITE_GA4_ID;
-
-declare global {
-  interface Window {
-    dataLayer?: unknown[];
-    gtag?: (...args: unknown[]) => void;
-  }
-}
-
-let injected = false;
-
-function inject() {
-  if (injected || !GA4_ID || typeof document === "undefined") return;
-  injected = true;
-  const s = document.createElement("script");
-  s.async = true;
-  s.src = `https://www.googletagmanager.com/gtag/js?id=${GA4_ID}`;
-  document.head.appendChild(s);
-  window.dataLayer = window.dataLayer || [];
-  window.gtag = function gtag() {
-    // eslint-disable-next-line prefer-rest-params
-    window.dataLayer!.push(arguments);
-  };
-  window.gtag("js", new Date());
-  window.gtag("config", GA4_ID, { send_page_view: false });
-}
-
+// Mount point for measurement (GA4 + PostHog + Sentry). All behaviour lives in
+// src/lib/measure.ts; this only feeds it route changes and staff status, and
+// renders the consent banner. With no VITE_GA4_ID / VITE_POSTHOG_KEY /
+// VITE_SENTRY_DSN set, it does nothing and renders nothing.
 export default function Analytics() {
   const { pathname, search } = useLocation();
+  const { isAdmin, isCloser } = useUserProfile();
+  const isStaff = isAdmin || isCloser;
 
+  // Signed-in staff are never counted, on any page.
   useEffect(() => {
-    if (!GA4_ID) return;
-    inject();
-    window.gtag?.("event", "page_view", {
-      page_path: pathname + search,
-      page_location: window.location.href,
-    });
+    if (isStaff) markStaff();
+  }, [isStaff]);
+
+  // SPA page views: one per route change (GA4 page_view + PostHog $pageview).
+  useEffect(() => {
+    onRoute(pathname);
   }, [pathname, search]);
 
-  return null;
+  if (!MEASURE_CONFIGURED) return null;
+  return <ConsentBanner pathname={pathname} />;
 }

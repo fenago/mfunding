@@ -23,11 +23,216 @@
   status = 301
   force = true
 
-# SPA fallback - redirect all routes to index.html
+# ── SPA routes ───────────────────────────────────────────────────────────────
+# One 200 rewrite per route in src/router/index.tsx. Netlify takes the FIRST
+# matching rule, and (because none of these is forced) a real file in dist/
+# always wins over a rule — so "/", /assets/*, /robots.txt, /sitemap.xml,
+# /programs/*.html etc. are served as files and never reach this list.
+#
+# ADDING A ROUTE TO THE ROUTER? ADD IT HERE TOO. A route missing from this list
+# still renders (the 404 rule below serves index.html), but it answers HTTP 404,
+# which de-indexes it in Google and can break link previews / scanners on
+# emailed links. /admin/* and /portal/* are splats, so new pages under those
+# need nothing.
+
+# Authenticated trees (every child route lives in the SPA; robots.txt disallows both)
+[[redirects]]
+  from = "/admin"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/admin/*"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/portal"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/portal/*"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/protected"
+  to = "/index.html"
+  status = 200
+
+
+# Auth pages (magic-link, invite and password-recovery emails land here)
+[[redirects]]
+  from = "/auth/sign-in"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/auth/sign-up"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/auth/merchant"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/auth/set-password"
+  to = "/index.html"
+  status = 200
+
+
+# Emailed / texted deep links (tokens ride in the path or the query string)
+[[redirects]]
+  from = "/connect-bank"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/connect-bank/:token"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/send-app"
+  to = "/index.html"
+  status = 200
+
+
+# Public marketing pages
+[[redirects]]
+  from = "/about"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/contact"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/privacy"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/terms"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/apply"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/optin"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/partners"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/tools"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/landing-os"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/hero-preview"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/business-loans"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/business-loans/:slug"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/real-estate"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/real-estate/:slug"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/resources"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/resources/glossary"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/resources/:slug"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/calculators/how-much-can-i-get"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/calculators/advance-cost"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/careers/closer-earnings"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/assessments/funding-readiness-score"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/assessments/find-your-funding"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/assessments/how-much-can-you-handle"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/assessments/business-health-scorecard"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/assessments/cash-flow-gap-analyzer"
+  to = "/index.html"
+  status = 200
+
+# Everything else is a real not-found: still serve the SPA shell so the router's
+# own NotFoundPage (path "*") renders, but answer HTTP 404 instead of a soft 200.
 [[redirects]]
   from = "/*"
   to = "/index.html"
-  status = 200
+  status = 404
 
 # Security headers
 [[headers]]
@@ -36,3 +241,12 @@
     X-Frame-Options = "DENY"
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "strict-origin-when-cross-origin"
+    # No page calls getUserMedia or navigator.geolocation. (The portal's document
+    # upload uses <input capture>, which opens the phone's own camera app and is
+    # not governed by this header.)
+    Permissions-Policy = "camera=(), microphone=(), geolocation=()"
+    # REPORT-ONLY on purpose: it blocks nothing, it only logs violations to the
+    # browser console. Do not rename it to Content-Security-Policy until the
+    # console has been watched clean across the public site, the portal and the
+    # admin app. There is no report-uri yet, so nothing is collected centrally.
+    Content-Security-Policy-Report-Only = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self' https://*.tawk.to; script-src 'self' 'unsafe-inline' https://embed.tawk.to https://*.tawk.to https://cdn.jsdelivr.net https://cdn.plaid.com https://*.googletagmanager.com https://us-assets.i.posthog.com https://js.sentry-cdn.com https://browser.sentry-cdn.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://*.tawk.to https://cdn.jsdelivr.net; font-src 'self' data: https://fonts.gstatic.com https://*.tawk.to; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self' https://ehibjeonqpqskhcvizow.supabase.co wss://ehibjeonqpqskhcvizow.supabase.co https://*.tawk.to wss://*.tawk.to https://*.plaid.com https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://us.i.posthog.com https://us-assets.i.posthog.com https://*.ingest.sentry.io https://*.ingest.us.sentry.io; frame-src 'self' blob: https://ehibjeonqpqskhcvizow.supabase.co https://*.tawk.to https://cdn.plaid.com https://api.leadconnectorhq.com https://link.msgsndr.com https://link.vibereach.io; worker-src 'self' blob:; manifest-src 'self'"

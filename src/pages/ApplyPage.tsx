@@ -8,6 +8,7 @@ import { PLAID_ENABLED } from "../config";
 import PipelineFlow from "../components/shared/PipelineFlow";
 import TcpaConsent from "../components/ui/TcpaConsent";
 import { recordConsent } from "../lib/consent";
+import { track } from "../lib/measure";
 import { OS_CSS, useOSFonts, OSSection, Eyebrow } from "../components/landing/os/OSKit";
 import OSNav from "../components/landing/os/OSNav";
 import OSFooter from "../components/landing/os/OSFooter";
@@ -110,6 +111,8 @@ function LegacyApplyPage() {
         throw new Error((data as { error?: string })?.error || error?.message || "Something went wrong.");
       }
       setSubmitted(true);
+      // Conversion: fixed labels only — never the applicant's details.
+      track("generate_lead", { form: "apply", lead_source: "website_apply" });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong. Please try again.");
     } finally {

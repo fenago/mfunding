@@ -1,0 +1,98 @@
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import {
+  CONSENT_COVERS_RECORDING,
+  CONSENT_TOOL_NAMES,
+  closePrivacyChoices,
+  getConsent,
+  gpcOn,
+  setConsent,
+  shouldPrompt,
+  subscribe,
+} from "../lib/measure";
+
+// Cookie-consent card for GA4 + PostHog (and Sentry's session-sampled replay).
+// Renders nothing unless GA4 or PostHog is configured AND this visitor still owes
+// an answer (or reopened their choices). The wording must stay TRUE to what a
+// "yes" switches on in src/lib/measure.ts — session replay is on, so it says so.
+//
+// Inline UI only — no alert/confirm/prompt (owner rule). Yes and No are the same
+// size, weight and colour on purpose: Decline gets equal prominence.
+//
+// Placement: bottom-LEFT, because the Tawk.to bubble owns bottom-right. On narrow
+// screens the card is nearly full width, so it sits above the bubble instead.
+// Position/colours are inline styles so no page-level <style> that reuses a
+// Tailwind class name can move or recolour it (see unlayered-css-beats-tailwind).
+
+const BUTTON =
+  "min-h-11 flex-1 cursor-pointer rounded-lg px-4 py-2 text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-white";
+const BUTTON_STYLE = { background: "#0BA968", color: "#06231A" } as const;
+
+function joinNames(names: readonly string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+export default function ConsentBanner({ pathname }: { pathname: string }) {
+  const [, bump] = useState(0);
+  useEffect(() => subscribe(() => bump((n) => n + 1)), []);
+
+  if (!shouldPrompt(pathname)) return null;
+
+  const gpc = gpcOn();
+  const answered = getConsent() !== null;
+
+  return (
+    <section
+      aria-label="Privacy choices"
+      className="bottom-[5.5rem] w-[calc(100vw-2rem)] max-w-[26rem] rounded-2xl p-5 text-sm leading-relaxed shadow-2xl sm:bottom-4"
+      style={{
+        position: "fixed",
+        left: "1rem",
+        zIndex: 70,
+        background: "#06231A",
+        color: "#FFFFFF",
+        border: "1px solid rgba(255,255,255,0.22)",
+      }}
+    >
+      {gpc ? (
+        <>
+          <p style={{ margin: 0 }}>
+            Your browser sends a Global Privacy Control signal, so visit measurement stays off on this site.
+          </p>
+          <div className="mt-4 flex gap-3">
+            <button type="button" className={BUTTON} style={BUTTON_STYLE} onClick={closePrivacyChoices}>
+              Close
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p style={{ margin: 0 }}>
+            {CONSENT_COVERS_RECORDING ? "May we measure and record your visit?" : "May we count your visit?"} We use{" "}
+            {joinNames(CONSENT_TOOL_NAMES)} to see how this site is used so we can improve it.{" "}
+            {CONSENT_COVERS_RECORDING &&
+              "Some visits are recorded as a replay of the screen; anything you type is hidden and never recorded. "}
+            Saying no changes nothing about what you can do here.{" "}
+            <Link to="/privacy" style={{ color: "#FFFFFF", textDecoration: "underline" }}>
+              Privacy policy
+            </Link>
+          </p>
+          <div className="mt-4 flex gap-3">
+            <button type="button" className={BUTTON} style={BUTTON_STYLE} onClick={() => setConsent(true)}>
+              Yes, that&rsquo;s fine
+            </button>
+            <button type="button" className={BUTTON} style={BUTTON_STYLE} onClick={() => setConsent(false)}>
+              No thanks
+            </button>
+          </div>
+          {answered && (
+            <p className="mt-3 text-xs" style={{ marginBottom: 0, opacity: 0.8 }}>
+              Your current answer: {getConsent() === "yes" ? "yes" : "no"}.
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

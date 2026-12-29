@@ -1,0 +1,714 @@
+// Consent-aware measurement: Google Analytics 4, PostHog and Sentry, loaded from
+// their CDNs at runtime (no npm dependency, nothing added to the bundle).
+//
+// A strict no-op until public ids are supplied at build time:
+//   VITE_GA4_ID        G-XXXXXXXXXX                     GA4 measurement id
+//   VITE_POSTHOG_KEY   phc_...                          PostHog PROJECT token (public)
+//   VITE_POSTHOG_HOST  https://us.i.posthog.com         optional; EU = https://eu.i.posthog.com
+//   VITE_SENTRY_DSN    https://<key>@o<n>.ingest.us.sentry.io/<n>   public DSN
+// All four are PUBLIC values that ship to the browser. Never put a secret here
+// (a PostHog personal key `phx_...`, a Sentry auth token) — those are rejected below.
+//
+// Rules this file enforces (financial-services site; apply/portal/admin show
+// merchant PII and bank data):
+//   • GA4 + PostHog wait for an explicit "yes" (ConsentBanner), never load under
+//     Global Privacy Control, never count signed-in staff, and never run on
+//     NO_ANALYTICS_PATHS. If they were already loaded on a public page and the
+//     visitor then navigates to an excluded page (SPA, no reload), they are PAUSED.
+//   • PostHog: session replay ON (owner decision 2026-12-29) with every input
+//     masked; it only exists after "yes" and is stopped on excluded paths.
+//     Autocapture limited to clicks on links/buttons (never forms or inputs),
+//     no identify() — visitors stay anonymous.
+//   • Sentry runs everywhere, including /admin and /portal, without consent:
+//     errors + performance tracing + ON-ERROR replay (all text masked, media
+//     blocked, inputs masked). SESSION-sampled replay is public pages only and
+//     only after "yes". IP addresses are kept (owner decision).
+//   • GA4 page views after the first are sent by Google's own Enhanced Measurement
+//     history listener (owner keeps Google's defaults) — we send none by hand.
+//   • Event properties are scrubbed: only short strings / numbers / booleans, with
+//     anything shaped like an email or a long digit run masked. Never pass names,
+//     emails, phone numbers, SSNs or free text to track().
+//
+// Adapted from the site-ops-team `measure.js` reference (same behaviour and event
+// names: page views, phone_click, email_click, data-track) and rewritten for this
+// TypeScript/Vite SPA rather than pasted in.
+import { IS_PORTAL_HOST } from "../config";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// THE ONE LIST: GA4 and PostHog never run on these paths (prefix match).
+//   /admin, /portal   staff + signed-in merchant screens (PII, bank data)
+//   /auth             sign-in / magic-link pages (tokens in the URL)
+//   /connect-bank     Plaid bank connection (capability token in the path)
+//   /send-app         setter "Send Application" page (contact id + token in the URL)
+//   /protected        signed-in test page
+// The whole my.mfunding.net portal host is excluded too (IS_PORTAL_HOST).
+// Sentry is NOT governed by this list.
+// ─────────────────────────────────────────────────────────────────────────────
+export const NO_ANALYTICS_PATHS: readonly string[] = [
+  "/admin",
+  "/portal",
+  "/auth",
+  "/connect-bank",
+  "/send-app",
+  "/protected",
+];
+
+// ─────────────────────────────────────────────────────────────────────────────
+// OWNER-TUNABLE SWITCHES (decided 2026-12-29). Change here, nowhere else.
+// ─────────────────────────────────────────────────────────────────────────────
+/** GA4 Google signals + ad personalisation (remarketing audiences, demographics).
+ *  false = off. Flip to true when Google Ads remarketing is wanted. */
+export const GA_ADS_SIGNALS = false;
+/** PostHog session replay. Only ever runs after consent "yes", never on NO_ANALYTICS_PATHS. */
+export const POSTHOG_SESSION_REPLAY = true;
+/** Sentry performance tracing: share of page loads / navigations traced. */
+export const SENTRY_TRACES_SAMPLE_RATE = 0.2;
+/** Sentry replay: share of consenting PUBLIC-page visits recorded from the start. */
+export const SENTRY_REPLAY_SESSION_RATE = 0.1;
+/** Sentry replay: share of error sessions whose buffered replay is sent (all pages). */
+export const SENTRY_REPLAY_ON_ERROR_RATE = 1.0;
+
+type Primitive = string | number | boolean;
+export type TrackProps = Record<string, Primitive | null | undefined>;
+export type ConsentChoice = "yes" | "no" | null;
+
+interface PostHogLike {
+  capture: (event: string, props?: Record<string, unknown>) => void;
+  // The pre-load stub is an array that array.js replays once it arrives.
+  [key: string]: unknown;
+}
+
+interface SentryEventLike {
+  user?: unknown;
+  message?: string;
+  transaction?: string;
+  request?: { url?: string; headers?: Record<string, string> };
+  exception?: { values?: { value?: string }[] };
+  spans?: { description?: string; data?: Record<string, unknown> }[];
+  tags?: Record<string, string>;
+}
+
+interface SentryReplayLike {
+  start: () => void;
+  startBuffering: () => void;
+  stop: () => Promise<void> | void;
+}
+
+// rrweb / Sentry replay recording event, as far as we touch it.
+interface ReplayRecordingEventLike {
+  type?: number;
+  data?: { href?: string; tag?: string; payload?: { category?: string; description?: string } };
+}
+
+interface SentryLike {
+  init: (options: Record<string, unknown>) => void;
+  setUser?: (user: Record<string, unknown> | null) => void;
+  forceLoad?: () => void;
+  replayIntegration?: (options: Record<string, unknown>) => SentryReplayLike;
+  browserTracingIntegration?: () => unknown;
+}
+
+interface SentryBreadcrumbLike {
+  category?: string;
+  data?: Record<string, unknown>;
+}
+
+declare global {
+  interface Window {
+    dataLayer?: unknown[];
+    gtag?: (...args: unknown[]) => void;
+    posthog?: PostHogLike;
+    Sentry?: SentryLike;
+    sentryOnLoad?: () => void;
+    privacyChoices?: () => void;
+  }
+  interface Navigator {
+    globalPrivacyControl?: boolean;
+  }
+}
+
+// ── Config (public ids only; shape-checked so a pasted secret is refused) ─────
+function readEnv(name: string, value: unknown, shape: RegExp, hint: string): string | undefined {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (!raw) return undefined;
+  if (shape.test(raw)) return raw;
+  console.warn(`[measure] ${name} ignored: expected ${hint}.`);
+  return undefined;
+}
+
+const GA4_ID = readEnv("VITE_GA4_ID", import.meta.env.VITE_GA4_ID, /^G-[A-Z0-9]{4,}$/, "a GA4 measurement id like G-XXXXXXXXXX");
+const POSTHOG_KEY = readEnv("VITE_POSTHOG_KEY", import.meta.env.VITE_POSTHOG_KEY, /^phc_[A-Za-z0-9]{10,}$/, "a PostHog project token starting phc_ (never a phx_ personal key)");
+const POSTHOG_HOST = (
+  readEnv("VITE_POSTHOG_HOST", import.meta.env.VITE_POSTHOG_HOST, /^https:\/\/[a-z0-9.-]+\/?$/i, "an https origin like https://us.i.posthog.com") ??
+  "https://us.i.posthog.com"
+).replace(/\/+$/, "");
+const SENTRY_DSN = readEnv("VITE_SENTRY_DSN", import.meta.env.VITE_SENTRY_DSN, /^https:\/\/[a-f0-9]{32}@[a-z0-9.-]+\/\d+$/i, "a public Sentry DSN like https://<32-hex-key>@o0.ingest.us.sentry.io/0");
+
+/** True when GA4 or PostHog is configured — i.e. there is something to ask consent for. */
+export const ANALYTICS_CONFIGURED = Boolean(GA4_ID || POSTHOG_KEY);
+/** True when any of the three tools is configured. False = this module does nothing at all. */
+export const MEASURE_CONFIGURED = Boolean(ANALYTICS_CONFIGURED || SENTRY_DSN);
+/** Names for the consent banner copy: everything the visitor's "yes" switches on.
+ *  Sentry is listed because "yes" also allows its session-sampled replay. */
+export const CONSENT_TOOL_NAMES: readonly string[] = [
+  ...(GA4_ID ? ["Google Analytics"] : []),
+  ...(POSTHOG_KEY ? ["PostHog"] : []),
+  ...(SENTRY_DSN && SENTRY_REPLAY_SESSION_RATE > 0 ? ["Sentry"] : []),
+];
+/** True when a "yes" can start a screen recording (drives the banner wording). */
+export const CONSENT_COVERS_RECORDING =
+  Boolean(POSTHOG_KEY && POSTHOG_SESSION_REPLAY) || Boolean(SENTRY_DSN && SENTRY_REPLAY_SESSION_RATE > 0);
+
+// ── Storage helpers (private mode / blocked storage must never throw) ─────────
+const CONSENT_KEY = "mf-measure-consent";
+const STAFF_KEY = "mf-measure-staff";
+
+function lsGet(key: string): string | null {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function lsSet(key: string, value: string): void {
+  try { localStorage.setItem(key, value); } catch { /* storage blocked — choice lasts for this page only */ }
+}
+
+// ── State ────────────────────────────────────────────────────────────────────
+let started = false;          // GA4 / PostHog scripts injected
+let paused = false;           // loaded, but currently not allowed to send
+let sentryStarted = false;
+let lastPage = "";            // last path+search a page view was sent for
+let memoryChoice: ConsentChoice = null; // fallback when localStorage is unavailable
+let promptForced = false;     // "Privacy choices" reopened by the visitor
+let queue: [string, Record<string, Primitive>][] = [];
+const listeners = new Set<() => void>();
+
+function notify(): void {
+  listeners.forEach((fn) => fn());
+}
+
+/** Re-render hook for the consent banner. Returns an unsubscribe function. */
+export function subscribe(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => { listeners.delete(fn); };
+}
+
+// ── Who / where is never measured ────────────────────────────────────────────
+export function gpcOn(): boolean {
+  return typeof navigator !== "undefined" && navigator.globalPrivacyControl === true;
+}
+
+function isStaffBrowser(): boolean {
+  return lsGet(STAFF_KEY) === "1";
+}
+
+export function isExcludedPath(pathname: string): boolean {
+  if (IS_PORTAL_HOST) return true;
+  return NO_ANALYTICS_PATHS.some((p) => pathname === p || pathname.startsWith(p + "/"));
+}
+
+export function getConsent(): ConsentChoice {
+  const v = lsGet(CONSENT_KEY);
+  if (v === "yes" || v === "no") return v;
+  return memoryChoice;
+}
+
+function analyticsAllowed(pathname: string): boolean {
+  return (
+    ANALYTICS_CONFIGURED &&
+    getConsent() === "yes" &&
+    !gpcOn() &&
+    !isStaffBrowser() &&
+    !isExcludedPath(pathname)
+  );
+}
+
+/** Should the consent banner be on screen for this path right now? */
+export function shouldPrompt(pathname: string): boolean {
+  if (!ANALYTICS_CONFIGURED) return false;
+  if (promptForced) return true;
+  return getConsent() === null && !gpcOn() && !isStaffBrowser() && !isExcludedPath(pathname);
+}
+
+// ── Scrubbing ────────────────────────────────────────────────────────────────
+const KEEP_PARAMS = /^(utm_[a-z]+|gclid|gbraid|wbraid|fbclid|msclkid|ref)$/;
+
+/** Origin + path + campaign tags only. Drops the hash (Supabase puts tokens there)
+ *  and every other query parameter; long opaque path segments become "[token]". */
+export function cleanUrl(input: string): string {
+  try {
+    const u = new URL(input, window.location.href);
+    const keep = new URLSearchParams();
+    u.searchParams.forEach((v, k) => { if (KEEP_PARAMS.test(k)) keep.set(k, v.slice(0, 120)); });
+    const path = u.pathname
+      .split("/")
+      .map((seg) => (seg.length > 24 && !/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(seg) ? "[token]" : seg))
+      .join("/");
+    const q = keep.toString();
+    return u.origin + path + (q ? "?" + q : "");
+  } catch {
+    return "";
+  }
+}
+
+/** Mask anything shaped like an email or a long run of digits (phone, SSN, account). */
+function tidy(text: unknown, max: number): string {
+  return String(text ?? "")
+    .replace(/\S+@\S+/g, "[email]")
+    .replace(/\d[\d\s().-]{6,}/g, "[number]")
+    .trim()
+    .slice(0, max);
+}
+
+function scrubProps(props?: TrackProps): Record<string, Primitive> {
+  const out: Record<string, Primitive> = {};
+  if (!props) return out;
+  for (const [k, v] of Object.entries(props)) {
+    if (typeof v === "number" || typeof v === "boolean") out[k] = v;
+    else if (typeof v === "string") out[k] = tidy(v, 80);
+  }
+  return out;
+}
+
+// ── Lazy start: first interaction, or 6s after load (same as the Tawk loader) ─
+let ready = false;
+let armed = false;
+const waiting: (() => void)[] = [];
+
+function whenReady(fn: () => void): void {
+  if (ready) { fn(); return; }
+  waiting.push(fn);
+  if (armed) return;
+  armed = true;
+  const fire = () => {
+    if (ready) return;
+    ready = true;
+    waiting.splice(0).forEach((f) => f());
+  };
+  (["pointermove", "pointerdown", "keydown", "scroll", "touchstart"] as const).forEach((e) =>
+    window.addEventListener(e, fire, { once: true, passive: true }),
+  );
+  const later = () => window.setTimeout(fire, 6000);
+  if (document.readyState === "complete") later();
+  else window.addEventListener("load", later, { once: true });
+}
+
+function injectScript(src: string): void {
+  const s = document.createElement("script");
+  s.async = true;
+  s.crossOrigin = "anonymous";
+  s.src = src;
+  document.head.appendChild(s);
+}
+
+// ── GA4 + PostHog ────────────────────────────────────────────────────────────
+function setGaDisabled(disabled: boolean): void {
+  if (GA4_ID) (window as unknown as Record<string, unknown>)[`ga-disable-${GA4_ID}`] = disabled;
+}
+
+function startAnalytics(): void {
+  if (started) return;
+  started = true;
+
+  if (GA4_ID) {
+    setGaDisabled(false);
+    window.dataLayer = window.dataLayer || [];
+    window.gtag = function gtag() {
+      // gtag.js requires the real `arguments` object, not an array.
+      // eslint-disable-next-line prefer-rest-params
+      window.dataLayer!.push(arguments);
+    };
+    window.gtag("js", new Date());
+    // send_page_view is left at its default (true): this config call counts the
+    // FIRST page exactly once. Every later SPA navigation is counted by GA4's own
+    // Enhanced Measurement ("page changes based on browser history events", on by
+    // default) — we send no page_view by hand, so nothing is counted twice.
+    // page_location is kept current (and scrubbed) by beforeNavigate() below.
+    window.gtag("config", GA4_ID, {
+      page_location: cleanUrl(window.location.href),
+      allow_google_signals: GA_ADS_SIGNALS,
+      allow_ad_personalization_signals: GA_ADS_SIGNALS,
+    });
+    const s = document.createElement("script");
+    s.async = true;
+    s.src = `https://www.googletagmanager.com/gtag/js?id=${GA4_ID}`;
+    document.head.appendChild(s);
+  }
+
+  if (POSTHOG_KEY) {
+    // PostHog's documented loader contract, written out: an array stub with `_i`
+    // (pending init calls) and `__SV`; array.js replays `_i` and any queued
+    // [method, ...args] entries once it loads.
+    const stub = [] as unknown as PostHogLike & unknown[] & { _i: unknown[]; people: unknown[]; __SV: number };
+    stub._i = [];
+    stub.people = [];
+    stub.__SV = 1;
+    for (const method of ["capture", "startSessionRecording", "stopSessionRecording"]) {
+      stub[method] = (...args: unknown[]) => { stub.push([method, ...args]); };
+    }
+    window.posthog = stub;
+    stub._i.push([
+      POSTHOG_KEY,
+      {
+        api_host: POSTHOG_HOST,
+        person_profiles: "identified_only", // we never call identify(): visitors stay anonymous
+        capture_pageview: false,            // $pageview is sent by hand on every route change (no double count)
+        capture_pageleave: false,
+        // Clicks on links and buttons only. Never form/input/select/textarea, so no
+        // field value or "change" event can be captured.
+        autocapture: { dom_event_allowlist: ["click"], element_allowlist: ["a", "button"] },
+        // Session replay: on (POSTHOG_SESSION_REPLAY), every input masked — nothing a
+        // visitor types (SSN, bank, password, anything) is ever in a recording.
+        // It also needs "Record user sessions" switched on in the PostHog project.
+        disable_session_recording: !POSTHOG_SESSION_REPLAY,
+        session_recording: { maskAllInputs: true, maskInputOptions: { password: true } },
+        before_send: (event: { properties?: Record<string, unknown> } | null) => {
+          if (!event || paused) return null;
+          const p = event.properties ?? {};
+          for (const k of ["$current_url", "$referrer", "$initial_current_url", "$initial_referrer", "$session_entry_url", "$session_entry_referrer", "$prev_pageview_url"]) {
+            const v = p[k];
+            if (typeof v === "string" && /^https?:/.test(v)) p[k] = cleanUrl(v);
+          }
+          return event;
+        },
+      },
+      undefined,
+    ]);
+    injectScript(POSTHOG_HOST.replace(".i.posthog.com", "-assets.i.posthog.com") + "/static/array.js");
+  }
+
+  const pending = queue;
+  queue = [];
+  pending.forEach(([name, props]) => send(name, props));
+}
+
+function send(name: string, props: Record<string, Primitive>): void {
+  if (!started || paused) return;
+  window.gtag?.("event", name, props);
+  if (POSTHOG_KEY) window.posthog?.capture(name, props);
+}
+
+/** Call a PostHog method on the real instance or the pre-load stub (which queues it). */
+function posthogCall(method: string): void {
+  const ph = window.posthog;
+  const fn = ph?.[method];
+  if (typeof fn === "function") (fn as () => void).call(ph);
+}
+
+/** PostHog only. GA4 counts its own page views (see startAnalytics). */
+function sendPageView(): void {
+  if (!started || paused || !POSTHOG_KEY) return;
+  const key = window.location.pathname + window.location.search;
+  if (key === lastPage) return; // StrictMode double-effect / start + effect in the same tick
+  lastPage = key;
+  window.posthog?.capture("$pageview", { $current_url: cleanUrl(window.location.href) });
+}
+
+function setPaused(next: boolean): void {
+  if (!started || paused === next) return;
+  paused = next;
+  setGaDisabled(next);
+  if (POSTHOG_KEY && POSTHOG_SESSION_REPLAY) posthogCall(next ? "stopSessionRecording" : "startSessionRecording");
+  if (next) { lastPage = ""; queue = []; }
+}
+
+/** Bring GA4 / PostHog pause state and the Sentry replay mode in line with `pathname`.
+ *  Synchronous, idempotent. Returns whether GA4 + PostHog may send from that path. */
+function applyState(pathname: string): boolean {
+  const ok = analyticsAllowed(pathname);
+  if (started) setPaused(!ok);
+  syncSentryReplay(pathname);
+  return ok;
+}
+
+// A SPA navigation is a history call, not a page load. GA4's Enhanced Measurement
+// hooks the same calls and sends its page_view from inside them, so pausing in a
+// React effect would be too late: a move from a public page INTO /admin would
+// already have been reported. This runs BEFORE the URL changes (and before gtag's
+// own hook fires, since gtag calls the previous pushState first and reports after):
+// it flips ga-disable / replay for the DESTINATION and hands GA4 a scrubbed URL.
+function beforeNavigate(target: unknown): void {
+  try {
+    const next = new URL(String(target ?? ""), window.location.href);
+    if (next.origin !== window.location.origin) return;
+    const ok = applyState(next.pathname);
+    if (ok && started && GA4_ID) window.gtag?.("set", { page_location: cleanUrl(next.href) });
+  } catch { /* never let measurement break navigation */ }
+}
+
+if (typeof window !== "undefined" && typeof history !== "undefined" && MEASURE_CONFIGURED) {
+  (["pushState", "replaceState"] as const).forEach((k) => {
+    const original = history[k];
+    history[k] = function (this: History, ...args: Parameters<History["pushState"]>) {
+      beforeNavigate(args[2]);
+      return original.apply(this, args);
+    };
+  });
+  // Back/forward: the URL has already changed; registered before gtag.js exists, so it runs first.
+  window.addEventListener("popstate", () => beforeNavigate(window.location.href), true);
+}
+
+// ── Sentry (errors + tracing + replay) ───────────────────────────────────────
+//
+// What decides what (read this before changing anything):
+//   • WHICH features exist is decided in Sentry, not here. The Loader Script
+//     serves a bundle built from Project Settings → SDK Setup → Loader Script;
+//     "Tracing" and "Session Replay" are OFF there by default and must be switched
+//     ON, or the bundle has no tracing/replay code and the rates below do nothing
+//     (we detect that and carry on with errors only).
+//   • HOW MUCH is decided here, by the three SENTRY_* constants at the top.
+//   • Replay has two modes. BUFFER: record into memory, send only if an error
+//     happens (then keep recording that session). SESSION: record and send from
+//     the start. Sentry is initialised with session sampling at 0, so it always
+//     begins in BUFFER mode; we roll the SENTRY_REPLAY_SESSION_RATE dice ourselves
+//     once per page load and switch to SESSION mode only while the visitor has
+//     said yes AND is on a public page AND is not staff / GPC. Walking into
+//     /admin or /portal drops it back to BUFFER before that screen renders.
+//   • Privacy is Sentry Replay's default and is set explicitly: all text masked,
+//     all media blocked, all inputs masked — on every page, both modes.
+let sentryReplay: SentryReplayLike | null = null;
+let sentryReplayMode: "buffer" | "session" = "buffer";
+let sentryReplayBusy = false;
+let sentryReplaySampled: boolean | null = null;
+
+/** One roll per browser tab session, remembered in sessionStorage so a reload does
+ *  not re-roll. Only ever called (and stored) after the visitor has said yes. */
+function sessionReplaySampled(): boolean {
+  if (sentryReplaySampled !== null) return sentryReplaySampled;
+  const KEY = "mf-measure-replay";
+  let stored: string | null = null;
+  try { stored = sessionStorage.getItem(KEY); } catch { /* storage blocked */ }
+  sentryReplaySampled = stored === "1" || stored === "0" ? stored === "1" : Math.random() < SENTRY_REPLAY_SESSION_RATE;
+  try { sessionStorage.setItem(KEY, sentryReplaySampled ? "1" : "0"); } catch { /* this page load only */ }
+  return sentryReplaySampled;
+}
+
+function wantsSessionReplay(pathname: string): boolean {
+  return (
+    getConsent() === "yes" &&
+    !gpcOn() &&
+    !isStaffBrowser() &&
+    !isExcludedPath(pathname) &&
+    sessionReplaySampled()
+  );
+}
+
+function syncSentryReplay(pathname: string): void {
+  const replay = sentryReplay;
+  if (!replay || sentryReplayBusy) return;
+  const want = wantsSessionReplay(pathname) ? "session" : "buffer";
+  if (want === sentryReplayMode) return;
+  sentryReplayMode = want;
+  sentryReplayBusy = true;
+  // stop() flushes what is owed and ends the current replay; then begin again in the new mode.
+  Promise.resolve()
+    .then(() => replay.stop())
+    .then(() => { if (want === "session") replay.start(); else replay.startBuffering(); })
+    .catch(() => { /* replay is best-effort; errors and tracing are unaffected */ })
+    .then(() => {
+      sentryReplayBusy = false;
+      syncSentryReplay(window.location.pathname); // state may have moved while we were switching
+    });
+}
+
+/** Sentry keeps the visitor's IP address (owner decision). "{{auto}}" asks Sentry to
+ *  take it from the connection; set explicitly because newer SDKs only do that by
+ *  themselves when sendDefaultPii is on, and we keep that off. Nothing else about
+ *  the user is ever attached. */
+const SENTRY_USER = { ip_address: "{{auto}}" } as const;
+
+function startSentry(): void {
+  if (sentryStarted || !SENTRY_DSN) return;
+  sentryStarted = true;
+  const key = SENTRY_DSN.slice("https://".length, SENTRY_DSN.indexOf("@"));
+  const host = window.location.hostname;
+
+  window.sentryOnLoad = () => {
+    const S = window.Sentry;
+    if (!S) return;
+    const integrations: unknown[] = [];
+    if (typeof S.browserTracingIntegration === "function" && SENTRY_TRACES_SAMPLE_RATE > 0) {
+      integrations.push(S.browserTracingIntegration());
+    }
+    if (typeof S.replayIntegration === "function" && (SENTRY_REPLAY_SESSION_RATE > 0 || SENTRY_REPLAY_ON_ERROR_RATE > 0)) {
+      sentryReplay = S.replayIntegration({
+        maskAllText: true,
+        maskAllInputs: true,
+        blockAllMedia: true,
+        // Replays also log console output, request URLs and page URLs. Console can
+        // carry merchant rows from staff screens; URLs can carry tokens and filters.
+        beforeAddRecordingEvent: (ev: ReplayRecordingEventLike) => {
+          const d = ev.data;
+          if (ev.type === 4 && d?.href) d.href = cleanUrl(d.href);
+          if (d?.tag === "breadcrumb" && d.payload?.category === "console") return null;
+          if (d?.tag === "performanceSpan" && d.payload?.description && /^https?:/.test(d.payload.description)) {
+            d.payload.description = cleanUrl(d.payload.description);
+          }
+          return ev;
+        },
+      });
+      integrations.push(sentryReplay);
+    }
+
+    S.init({
+      dsn: SENTRY_DSN,
+      release: typeof __BUILD_ID__ !== "undefined" ? __BUILD_ID__ : undefined,
+      environment: /^(localhost|127\.)|deploy-preview|--/.test(host) ? "preview" : "production",
+      sendDefaultPii: false,
+      integrations,
+      tracesSampleRate: SENTRY_TRACES_SAMPLE_RATE,
+      tracePropagationTargets: [window.location.origin], // never add trace headers to Supabase / third parties
+      replaysSessionSampleRate: 0, // always start in BUFFER mode — see the note above; we switch by hand
+      replaysOnErrorSampleRate: SENTRY_REPLAY_ON_ERROR_RATE,
+      maxBreadcrumbs: 20,
+      allowUrls: [window.location.origin], // third-party scripts and extensions aren't ours to fix
+      ignoreErrors: [/ResizeObserver loop/, /^Script error/, /Load failed|Failed to fetch|NetworkError/],
+      beforeBreadcrumb: (b: SentryBreadcrumbLike) => {
+        // console.* and ui.* crumbs can carry merchant data (logged rows, aria-labels,
+        // typed text) from staff screens — drop them entirely.
+        if (b.category === "console" || b.category?.startsWith("ui.")) return null;
+        if (b.data) {
+          for (const k of ["url", "from", "to"]) {
+            const v = b.data[k];
+            if (typeof v === "string") b.data[k] = cleanUrl(v);
+          }
+        }
+        return b;
+      },
+      beforeSend: (e: SentryEventLike) => {
+        e.user = { ...SENTRY_USER };
+        e.request = { url: cleanUrl(e.request?.url || window.location.href) };
+        e.exception?.values?.forEach((x) => { if (x.value) x.value = tidy(x.value, 300); });
+        if (e.message) e.message = tidy(e.message, 300);
+        e.tags = { ...e.tags, side: "browser", area: isExcludedPath(window.location.pathname) ? "private" : "public" };
+        return e;
+      },
+      // Performance traces: same URL hygiene. Query strings on our own Supabase calls
+      // can hold filters such as an email address; path tokens become "[token]".
+      beforeSendTransaction: (e: SentryEventLike) => {
+        e.user = { ...SENTRY_USER };
+        if (e.request) e.request = { url: cleanUrl(e.request.url || window.location.href) };
+        if (e.transaction?.startsWith("/")) e.transaction = cleanUrl(e.transaction).slice(window.location.origin.length);
+        e.spans?.forEach((span) => {
+          if (span.description) span.description = span.description.replace(/https?:\/\/\S+/g, (u) => cleanUrl(u));
+          const d = span.data;
+          if (!d) return;
+          delete d["http.query"];
+          delete d["http.fragment"];
+          for (const k of ["url", "http.url", "url.full"]) {
+            const v = d[k];
+            if (typeof v === "string") d[k] = cleanUrl(v);
+          }
+        });
+        return e;
+      },
+    });
+    S.setUser?.({ ...SENTRY_USER });
+    syncSentryReplay(window.location.pathname);
+  };
+
+  const s = document.createElement("script");
+  s.async = true;
+  s.crossOrigin = "anonymous";
+  s.src = `https://js.sentry-cdn.com/${key}.min.js`;
+  // With tracing or replay enabled in the project the loader fetches the SDK at once
+  // anyway; forceLoad() makes that true regardless, so traces/replay never wait for
+  // a first error.
+  s.onload = () => { window.Sentry?.forceLoad?.(); };
+  document.head.appendChild(s);
+}
+
+// ── Public API ───────────────────────────────────────────────────────────────
+
+/** Call on every route change (and when consent / staff status changes). */
+export function onRoute(pathname: string): void {
+  if (!MEASURE_CONFIGURED || typeof window === "undefined") return;
+  if (SENTRY_DSN) whenReady(startSentry);
+  if (!ANALYTICS_CONFIGURED) { syncSentryReplay(pathname); return; }
+
+  const ok = applyState(pathname);
+  if (!ok) return;
+  if (started) { sendPageView(); return; }
+  whenReady(() => {
+    // Re-check at fire time: the visitor may have moved or changed their mind.
+    if (!analyticsAllowed(window.location.pathname)) return;
+    startAnalytics();
+    sendPageView();
+  });
+}
+
+/** Record the visitor's answer from the consent banner. */
+export function setConsent(yes: boolean): void {
+  memoryChoice = yes ? "yes" : "no";
+  lsSet(CONSENT_KEY, memoryChoice);
+  promptForced = false;
+  if (!yes) {
+    queue = [];
+    setPaused(true);
+    setGaDisabled(true);
+    // Remove anything GA4 / PostHog already stored in this browser.
+    try {
+      const bare = window.location.hostname.replace(/^www\./, "");
+      document.cookie.split(";").forEach((c) => {
+        const name = c.split("=")[0].trim();
+        if (!/^(_ga|ph_)/.test(name)) return;
+        ["", `; domain=.${bare}`, `; domain=${window.location.hostname}`].forEach((dom) => {
+          document.cookie = `${name}=; path=/; max-age=0${dom}`;
+        });
+      });
+      Object.keys(localStorage).filter((k) => k.startsWith("ph_")).forEach((k) => localStorage.removeItem(k));
+    } catch { /* nothing stored, or storage blocked */ }
+  }
+  onRoute(window.location.pathname);
+  notify();
+}
+
+/** Reopen the banner so a visitor can change their answer (wire to a footer "Privacy choices" link). */
+export function openPrivacyChoices(): void {
+  if (!ANALYTICS_CONFIGURED) return;
+  promptForced = true;
+  notify();
+}
+
+/** Close a reopened banner without changing the stored answer. */
+export function closePrivacyChoices(): void {
+  promptForced = false;
+  notify();
+}
+
+/** Signed-in staff are never counted — sticky for this browser, like the reference's measure-staff flag. */
+export function markStaff(): void {
+  if (!ANALYTICS_CONFIGURED || isStaffBrowser()) return;
+  lsSet(STAFF_KEY, "1");
+  onRoute(window.location.pathname);
+  notify();
+}
+
+/**
+ * Count something that happened. Sent to GA4 and PostHog only when the visitor
+ * has said yes and the current page is measurable; otherwise dropped.
+ * NEVER pass names, emails, phone numbers, SSNs or free text — use fixed labels
+ * (e.g. { form: "apply" }). Strings are masked and cut to 80 chars regardless.
+ */
+export function track(name: string, props?: TrackProps): void {
+  if (!ANALYTICS_CONFIGURED || typeof window === "undefined") return;
+  if (!analyticsAllowed(window.location.pathname)) return;
+  const clean = scrubProps(props);
+  if (started) { send(name, clean); return; }
+  if (queue.length < 40) queue.push([name, clean]); // consented, waiting for the lazy start
+}
+
+// ── Passive click events (same names as the reference) ───────────────────────
+if (typeof window !== "undefined" && ANALYTICS_CONFIGURED) {
+  window.privacyChoices = openPrivacyChoices;
+  document.addEventListener(
+    "click",
+    (e) => {
+      const el = (e.target as Element | null)?.closest?.("[data-track],a[href]");
+      if (!el) return;
+      const name = el.getAttribute("data-track");
+      if (name) { track(name, { what: el.getAttribute("data-what") }); return; }
+      const href = el.getAttribute("href") || "";
+      if (/^tel:/i.test(href)) track("phone_click");
+      else if (/^mailto:/i.test(href)) track("email_click");
+    },
+    true,
+  );
+}
