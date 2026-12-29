@@ -85,6 +85,7 @@ interface SentryEventLike {
   request?: { url?: string; headers?: Record<string, string> };
   exception?: { values?: { value?: string }[] };
   spans?: { description?: string; data?: Record<string, unknown> }[];
+  contexts?: { trace?: { data?: Record<string, unknown> } };
   tags?: Record<string, string>;
 }
 
@@ -590,16 +591,21 @@ function startSentry(): void {
         e.user = { ...SENTRY_USER };
         if (e.request) e.request = { url: cleanUrl(e.request.url || window.location.href) };
         if (e.transaction?.startsWith("/")) e.transaction = cleanUrl(e.transaction).slice(window.location.origin.length);
-        e.spans?.forEach((span) => {
-          if (span.description) span.description = span.description.replace(/https?:\/\/\S+/g, (u) => cleanUrl(u));
-          const d = span.data;
+        // The same keys live in two places: each child span's data AND the page-load
+        // span's own data (contexts.trace.data) — the second carried the full page
+        // address, query string included, until 2026-12-29.
+        const scrubData = (d?: Record<string, unknown>) => {
           if (!d) return;
-          delete d["http.query"];
-          delete d["http.fragment"];
+          for (const k of ["http.query", "http.fragment", "url.query", "url.fragment"]) delete d[k];
           for (const k of ["url", "http.url", "url.full"]) {
             const v = d[k];
             if (typeof v === "string") d[k] = cleanUrl(v);
           }
+        };
+        scrubData(e.contexts?.trace?.data);
+        e.spans?.forEach((span) => {
+          if (span.description) span.description = span.description.replace(/https?:\/\/\S+/g, (u) => cleanUrl(u));
+          scrubData(span.data);
         });
         return e;
       },
