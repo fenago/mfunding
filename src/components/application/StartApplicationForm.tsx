@@ -21,7 +21,7 @@ import { SUPPORT_PHONE, SUPPORT_TEL } from "./MerchantApplicationView";
 
 /** What the host page of an iframe hears. Nothing about the person. */
 export const STARTED_MESSAGE = { type: "mfunding:application-started" } as const;
-export const FINISH_LABEL = "Finish my application now (about 3 minutes)";
+export const FINISH_LABEL = "Finish my application now";
 /** Partner mode (`next`): said under the button, and after a submit that went through. */
 export const NEXT_HEADLINE = "Thanks — taking you to the application now…";
 export const NEXT_LABEL = "Continue to the application";

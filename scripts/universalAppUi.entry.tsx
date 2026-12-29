@@ -291,6 +291,7 @@ export const checks: Check[] = [
     run: () => {
       const link = startForm(START_OUTCOMES[1]);
       expect(link.includes("Got it — we’ll be in touch") && link.includes(FINISH_LABEL), "a new application: the confirmation and the one optional button");
+      expect(FINISH_LABEL === "Finish my application now" && />Finish my application now<\/a>/.test(link) && !/minute/i.test(seen(link)), "the finish button claims a time nobody measured");
       expect(/<a href="https:\/\/example\.com\/application\/test-token" target="_top"/.test(link), "the finish button opens the application in the top window");
       expect(!link.includes("<form") && count(link, /class="sa-btn"/g) === 1, "a new application: the form is gone, one button");
       const existing = startForm({ kind: "existing" });
