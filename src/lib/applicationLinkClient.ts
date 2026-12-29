@@ -25,7 +25,15 @@ const strList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 export type LinkState = "none" | "open" | "completed" | "expired" | "revoked";
-export type Delivery = "confirmed" | "unconfirmed" | "unreadable";
+/**
+ * What GoHighLevel says about the email. Each is a different fact:
+ *   none        the link was never emailed (not a failure, and not "could not check")
+ *   confirmed   delivered
+ *   unconfirmed sent, no delivery word yet
+ *   failed      GoHighLevel says it bounced or was rejected — its reason is in deliveryDetail
+ *   unreadable  we could not check
+ */
+export type Delivery = "none" | "confirmed" | "unconfirmed" | "failed" | "unreadable";
 
 export type LinkInfo = {
   state: LinkState;
@@ -35,15 +43,21 @@ export type LinkInfo = {
   /** null = the server did not say — not zero. */
   openCount: number | null;
   completedAt: string | null;
+  expiresAt: string | null;
 };
 
-export type ServerStep = { stage: string; ready: boolean; blockers: string[]; missingDocs: string[] };
+/** The server answers for qualify / send / sign only. `missing` holds field keys. */
+export type ServerStep = { stage: string; ready: boolean; blockers: string[]; missing: string[] };
 
 export type LinkStatus = {
   link: LinkInfo;
   url: string | null;
   gapCount: number | null;
   delivery: Delivery;
+  /** GoHighLevel's own words about a failed delivery. Quoted as theirs, never reworded. */
+  deliveryDetail: string | null;
+  /** Anything the server wants said alongside the status. */
+  note: string | null;
   /** null = the server sent no steps. */
   steps: ServerStep[] | null;
   /** What is on file for each SSN. A key that is absent means the server did not say. */
@@ -51,14 +65,14 @@ export type LinkStatus = {
 };
 
 export type SendResult =
-  | { ok: true; url: string | null; sentTo: string | null; gapCount: number | null; gapLine: string | null }
+  | { ok: true; url: string | null; sentTo: string | null; gapCount: number | null; gapLine: string | null; reusedLink: boolean; warnings: string[] }
   | { ok: false; reason: string; message: string; missing: string[] };
 
 const LINK_STATES: LinkState[] = ["none", "open", "completed", "expired", "revoked"];
 
 export function parseDelivery(v: unknown): Delivery {
-  const s = isObj(v) ? v.state : v;
-  return s === "confirmed" || s === "unconfirmed" ? s : "unreadable";
+  if (v === null || v === undefined) return "none";
+  return v === "confirmed" || v === "unconfirmed" || v === "failed" ? v : "unreadable";
 }
 
 export function parseLink(v: unknown): LinkInfo | null {
@@ -70,6 +84,7 @@ export function parseLink(v: unknown): LinkInfo | null {
     firstOpenedAt: str(v.firstOpenedAt),
     openCount: numOrNull(v.openCount),
     completedAt: str(v.completedAt),
+    expiresAt: str(v.expiresAt),
   };
 }
 
@@ -78,8 +93,7 @@ function parseSteps(v: unknown): ServerStep[] | null {
   const out: ServerStep[] = [];
   for (const s of v) {
     if (!isObj(s) || typeof s.stage !== "string" || typeof s.ready !== "boolean") return null;
-    const docs = Array.isArray(s.missingDocs) ? s.missingDocs.map((d) => (typeof d === "string" ? d : isObj(d) ? str(d.label) : null)).filter((d): d is string => !!d) : [];
-    out.push({ stage: s.stage, ready: s.ready, blockers: strList(s.blockers), missingDocs: docs });
+    out.push({ stage: s.stage, ready: s.ready, blockers: strList(s.blockers), missing: strList(s.missing) });
   }
   return out;
 }
@@ -89,28 +103,33 @@ export function parseStatus(data: unknown): LinkStatus | null {
   if (!isObj(data) || data.ok === false) return null;
   const link = parseLink(data.link);
   if (!link) return null;
-  // SSN state: looked for where publicApplicationView puts it (`sensitive`), at
-  // the top level or under `view`.
-  const sensitive = isObj(data.sensitive) ? data.sensitive : isObj(data.view) && isObj(data.view.sensitive) ? data.view.sensitive : null;
+  // SSN state: `sensitive` = { owner_ssn: {status, masked}, ... }; {} when there is no application yet.
+  const sensitive = isObj(data.sensitive) ? data.sensitive : null;
   const onFile: LinkStatus["onFile"] = {};
   if (sensitive) for (const key of ["owner_ssn", "owner2_ssn"]) if (key in sensitive) onFile[key] = readOnFile(sensitive[key]);
-  return { link, url: str(data.url), gapCount: numOrNull(data.gapCount), delivery: parseDelivery(data.delivery), steps: parseSteps(data.steps), onFile };
+  return {
+    link, url: str(data.url), gapCount: numOrNull(data.gapCount),
+    delivery: parseDelivery(data.delivery), deliveryDetail: str(data.deliveryDetail), note: str(data.note),
+    steps: parseSteps(data.steps), onFile,
+  };
 }
 
-/** Plain words for a refusal the server names. Anything else is shown as the server worded it. */
+/** Used only when the server names a refusal without a message (it always sends one). */
 export const SEND_REFUSAL: Record<string, string> = {
   not_ready: "Not sent — the qualifying and send answers are not all in yet.",
   lane_required: "Not sent — pick the product first, so the right application goes out.",
-  dnd: "Not sent — this merchant is marked Do Not Contact.",
-  no_email: "Not sent — there is no email address to send it to.",
+  do_not_contact: "Not sent — this merchant is marked Do Not Contact.",
+  dnd_unreadable: "Not sent — we could not check whether this merchant is marked Do Not Contact.",
 };
 
 export function parseSend(data: unknown): SendResult | null {
   if (!isObj(data)) return null;
-  if (data.ok === true) return { ok: true, url: str(data.url), sentTo: str(data.sentTo), gapCount: numOrNull(data.gapCount), gapLine: str(data.gapLine) };
+  if (data.ok === true) {
+    return { ok: true, url: str(data.url), sentTo: str(data.sentTo), gapCount: numOrNull(data.gapCount), gapLine: str(data.gapLine), reusedLink: data.reusedLink === true, warnings: strList(data.warnings) };
+  }
   if (data.ok === false) {
     const reason = str(data.reason) ?? "refused";
-    return { ok: false, reason, message: SEND_REFUSAL[reason] ?? str(data.error) ?? str(data.message) ?? `Not sent (${reason.replace(/_/g, " ")}).`, missing: strList(data.missing) };
+    return { ok: false, reason, message: str(data.message) ?? SEND_REFUSAL[reason] ?? str(data.error) ?? `Not sent (${reason.replace(/_/g, " ")}).`, missing: strList(data.missing) };
   }
   return null;
 }
@@ -151,13 +170,14 @@ export async function sendApplicationLink(dealId: string): Promise<SendResult> {
 
 export async function revokeApplicationLink(dealId: string): Promise<void> {
   const data = await invoke("application-link", { action: "revoke", dealId });
-  if (isObj(data) && data.ok === false) throw new Error(str(data.error) ?? str(data.message) ?? `Not revoked (${String(data.reason ?? "refused").replace(/_/g, " ")}).`);
+  if (isObj(data) && data.ok === false) throw new Error(str(data.message) ?? str(data.error) ?? `Not revoked (${String(data.reason ?? "refused").replace(/_/g, " ")}).`);
 }
 
 // ── The merchant's page ──────────────────────────────────────────────────────
 export type GapInput = "text" | "number" | "money" | "date" | "select" | "yesno" | "phone" | "email" | "state" | "percent";
 export type Gap = { key: string; label: string; input: GapInput; options?: string[]; help?: string };
-export type PageState = "open" | "completed" | "expired" | "revoked" | "invalid";
+/** "unavailable" = the server refused to open it for a reason of its own; its message says why. */
+export type PageState = "open" | "completed" | "expired" | "revoked" | "invalid" | "unavailable";
 export type Primitive = string | number | boolean | null;
 
 export type PageView = {
@@ -174,7 +194,10 @@ export type PageLoad = {
   paper: "advance" | "loan" | null;
   view: PageView;
   gaps: Gap[];
-  needsFullSsn: boolean;
+  /** Keys the server will accept a correction for. */
+  editable: string[];
+  /** The server's own sentence for a link that cannot be opened. */
+  message: string | null;
 };
 
 const INPUTS: GapInput[] = ["text", "number", "money", "date", "select", "yesno", "phone", "email", "state", "percent"];
@@ -214,10 +237,12 @@ export function parseView(v: unknown): PageView {
 }
 
 export function parsePageLoad(data: unknown): PageLoad | null {
-  if (!isObj(data)) return null;
+  if (!isObj(data) || typeof data.ok !== "boolean") return null;
   const raw = str(data.state) ?? (data.ok === false ? str(data.reason) : null);
   const state: PageState | null =
-    raw === "open" || raw === "completed" || raw === "expired" || raw === "revoked" ? raw : raw === "none" || raw === "invalid" || raw === "not_found" ? "invalid" : null;
+    raw === "open" || raw === "completed" || raw === "expired" || raw === "revoked" ? raw
+      : raw === "invalid" || raw === "invalid_link" ? "invalid"
+      : data.ok === false ? "unavailable" : null;
   if (!state) return null;
   return {
     state,
@@ -227,12 +252,16 @@ export function parsePageLoad(data: unknown): PageLoad | null {
     paper: data.paper === "advance" || data.paper === "loan" ? data.paper : null,
     view: parseView(data.view),
     gaps: parseGaps(data.gaps),
-    needsFullSsn: data.needsFullSsn === true,
+    editable: strList(data.editable),
+    message: str(data.message),
   };
 }
 
-export type PageSave = { ok: true; gaps: Gap[] } | { ok: false; message: string };
-export type PageFinish = { ok: true; signingUrl: string | null; emailed: boolean } | { ok: false; reason: string; gaps: Gap[] };
+export type Rejected = { key: string; why: string };
+export type PageSave = { ok: true; gaps: Gap[]; saved: string[]; rejected: Rejected[] } | { ok: false; message: string };
+export type PageFinish =
+  | { ok: true; signingUrl: string | null; emailed: boolean }
+  | { ok: false; reason: string; message: string | null; gaps: Gap[]; staffMissing: string[] };
 
 /** What the page needs from the server. The page takes this as a prop, so it can be drawn and tested without a network. */
 export type ApplicationPageApi = {
@@ -252,8 +281,13 @@ export const applicationPageApi: ApplicationPageApi = {
   async save(token, answers) {
     try {
       const data = await invoke("application-page", { token, action: "save", answers });
-      if (isObj(data) && data.ok === true) return { ok: true, gaps: parseGaps(data.gaps) };
-      return { ok: false, message: (isObj(data) && (str(data.error) ?? str(data.message))) || "That answer was not saved. Please try again." };
+      if (isObj(data) && data.ok === true) {
+        const rejected: Rejected[] = Array.isArray(data.rejected)
+          ? data.rejected.flatMap((r) => (isObj(r) && typeof r.key === "string" ? [{ key: r.key, why: str(r.why) ?? "that answer was not accepted" }] : []))
+          : [];
+        return { ok: true, gaps: parseGaps(data.gaps), saved: strList(data.saved), rejected };
+      }
+      return { ok: false, message: (isObj(data) && (str(data.message) ?? str(data.error))) || "That answer was not saved. Please try again." };
     } catch (e) {
       return { ok: false, message: e instanceof Error ? e.message : "That answer was not saved. Please try again." };
     }
@@ -261,7 +295,9 @@ export const applicationPageApi: ApplicationPageApi = {
   async finish(token) {
     const data = await invoke("application-page", { token, action: "finish", disclosureInitialed: true });
     if (isObj(data) && data.ok === true) return { ok: true, signingUrl: str(data.signingUrl), emailed: data.emailed === true };
-    if (isObj(data) && data.ok === false) return { ok: false, reason: str(data.reason) ?? "refused", gaps: parseGaps(data.gaps) };
+    if (isObj(data) && data.ok === false) {
+      return { ok: false, reason: str(data.reason) ?? "refused", message: str(data.message), gaps: parseGaps(data.gaps), staffMissing: strList(data.staffMissing) };
+    }
     throw new Error(PAGE_DOWN);
   },
 };

@@ -7,8 +7,11 @@
 //   4. off to sign
 //
 // The server decides everything that matters: which questions are still open,
-// what is on file, whether the application can be finished. This page never
-// receives a stored Social Security number, and never puts one back in a box.
+// what is on file, what may be corrected, whether the application can be finished.
+//
+// SSN. This page never asks for a Social Security number: the owner types it on
+// the document itself when they sign. An SSN question from the server is not
+// drawn, and a stored number is never received or shown.
 //
 // WORDS. An advance is a purchase of future receivables — when the server says the
 // paper is "advance", nothing on this page uses a lending word. Every sentence that
@@ -17,7 +20,7 @@
 //
 // The server calls arrive as the `api` prop, so the page can be drawn without a network.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { buildSignableDocument, fieldsFor, maskSsn, PRODUCT_LABELS, type FieldDef, type UProduct } from "@/lib/universalApp";
+import { buildSignableDocument, fieldsFor, PRODUCT_LABELS, type FieldDef, type UProduct } from "@/lib/universalApp";
 import type { ApplicationPageApi, Gap, PageLoad, Primitive } from "@/lib/applicationLinkClient";
 import type { OnFile } from "@/lib/universalAppStorage";
 
@@ -35,15 +38,15 @@ const LENDING_WORD = /\b(loans?|lend(er|ers|ing)?|borrow(er|ers|ing)?)\b/i;
 
 export type Step = "questions" | "review" | "disclose" | "done";
 type Phase = { kind: "loading" } | { kind: "down"; message: string } | { kind: "ready"; page: PageLoad };
-type SaveMark = { kind: "saving" } | { kind: "saved"; note?: string } | { kind: "error"; message: string };
+type SaveMark = { kind: "saving" } | { kind: "saved" } | { kind: "error"; message: string };
 
 /** Never shown back once saved: the SSN, and anything the server itself treats as sensitive. */
 const isSecret = (key: string, sensitive: Record<string, OnFile>) => key.endsWith("_ssn") || key in sensitive;
-/** The merchant may correct these on the review step: the names, and what the signing step asks for. */
-const CORRECTABLE = new Set(["business_legal_name", "owner_first_name", "owner_last_name"]);
+const isSsn = (key: string) => key.endsWith("_ssn");
+export const SSN_LINE = "You'll enter your Social Security number on the document when you sign.";
 const NOT_REVIEWED = new Set(["product_requested", "broker_disclosure_ack", "debt_schedule"]);
-/** Never a question for the merchant: the product is confirmed by staff, the disclosure is its own step. */
-const NOT_ASKED = new Set(["product_requested", "broker_disclosure_ack"]);
+/** Never a question for the merchant: the product is confirmed by staff, the disclosure is its own step, the SSN goes on the document. */
+const notAsked = (key: string) => key === "product_requested" || key === "broker_disclosure_ack" || isSsn(key);
 
 const CARD = "rounded-2xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800";
 const INPUT =
@@ -158,7 +161,8 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
   const [read, setRead] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const [finishNote, setFinishNote] = useState<string | null>(null);
-  const [done, setDone] = useState<{ emailed: boolean } | null>(null);
+  const [done, setDone] = useState<"signing" | "emailed" | "preparing" | null>(null);
+  const finishingRef = useRef(false);
   const typedRef = useRef(typed);
   useEffect(() => {
     typedRef.current = typed;
@@ -172,7 +176,7 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
       setAsked(page.gaps);
       setOpen(page.gaps);
       setAnswers(page.view.answers);
-      setStep(page.gaps.length > 0 || page.needsFullSsn ? "questions" : "review");
+      setStep(page.gaps.some((g) => !notAsked(g.key)) ? "questions" : "review");
     } catch (e) {
       setPhase({ kind: "down", message: e instanceof Error ? e.message : "We couldn't reach your application just now." });
     }
@@ -195,18 +199,13 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
     if (typeof document !== "undefined") document.title = `${w.title} — Momentum Funding`;
   }, [w.title]);
 
-  // The full SSN: asked for when the server wants it, but never a wall when the last four are on file.
-  const ssnOnFile = sensitive.owner_ssn ?? null;
-  const ssnOptional = ssnOnFile?.status === "last4";
-  const questions = useMemo(() => {
-    // A choice the server offers is dropped on advance paper if it uses a lending word.
-    const list = asked.filter((g) => !NOT_ASKED.has(g.key)).map((g) => (g.options ? { ...g, options: g.options.filter((o) => safe(o) !== null) } : g));
-    if (page?.needsFullSsn && !list.some((g) => g.key === "owner_ssn")) {
-      list.push({ key: "owner_ssn", label: "Social Security number (all nine digits)", input: "text" });
-    }
-    return list;
-  }, [asked, page, safe]);
-  const blocking = open.filter((g) => !NOT_ASKED.has(g.key) && !(g.key === "owner_ssn" && ssnOptional));
+  const editable = useMemo(() => new Set(page?.editable ?? []), [page]);
+  // A choice the server offers is dropped on advance paper if it uses a lending word.
+  const questions = useMemo(
+    () => asked.filter((g) => !notAsked(g.key)).map((g) => (g.options ? { ...g, options: g.options.filter((o) => safe(o) !== null) } : g)),
+    [asked, safe],
+  );
+  const blocking = open.filter((g) => !notAsked(g.key));
 
   const commit = useCallback(
     async (gap: Gap, override?: string) => {
@@ -221,12 +220,21 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
         return;
       }
       setOpen(r.gaps);
+      // The server looked at the answer and did not take it: say why, under the box, and keep what was typed.
+      const refused = r.rejected.find((x) => x.key === gap.key);
+      if (refused) {
+        setMarks((m) => ({ ...m, [gap.key]: { kind: "error", message: refused.why } }));
+        return;
+      }
+      if (!r.saved.includes(gap.key)) {
+        setMarks((m) => ({ ...m, [gap.key]: { kind: "error", message: `this can't be changed here — call us at ${SUPPORT_PHONE}` } }));
+        return;
+      }
       if (isSecret(gap.key, sensitive)) {
         // Saved, then gone from the screen.
-        const tail = gap.key.endsWith("_ssn") ? maskSsn(String(value)) : null;
-        setSecretsSaved((s) => ({ ...s, [gap.key]: tail ?? "saved" }));
+        setSecretsSaved((s) => ({ ...s, [gap.key]: "saved" }));
         setTyped((t) => ({ ...t, [gap.key]: "" }));
-        setMarks((m) => ({ ...m, [gap.key]: { kind: "saved", note: tail ?? undefined } }));
+        setMarks((m) => ({ ...m, [gap.key]: { kind: "saved" } }));
       } else {
         setAnswers((a) => ({ ...a, [gap.key]: value }));
         setMarks((m) => ({ ...m, [gap.key]: { kind: "saved" } }));
@@ -236,32 +244,38 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
   );
 
   const finish = async () => {
+    if (finishingRef.current) return; // one finish at a time — a second tap does nothing
+    finishingRef.current = true;
     setFinishing(true);
     setFinishNote(null);
+    const ours = `We need to finish something on our side before you can sign. We'll be in touch — or call us at ${SUPPORT_PHONE}.`;
     try {
       const r = await api.finish(token);
       if (r.ok) {
-        if (r.signingUrl) {
-          setDone({ emailed: false });
-          setStep("done");
-          (onSign ?? ((url: string) => window.location.assign(url)))(r.signingUrl);
-        } else {
-          setDone({ emailed: true });
-          setStep("done");
-        }
+        setDone(r.signingUrl ? "signing" : r.emailed ? "emailed" : "preparing");
+        setStep("done");
+        if (r.signingUrl) (onSign ?? ((url: string) => window.location.assign(url)))(r.signingUrl);
         return;
       }
-      if (r.gaps.length > 0) {
-        setAsked(r.gaps);
-        setOpen(r.gaps);
+      const askable = r.gaps.filter((g) => !notAsked(g.key));
+      if (r.staffMissing.length > 0) {
+        setFinishNote(ours);
+      } else if (askable.length > 0) {
+        setAsked(askable);
+        setOpen(askable);
         setStep("questions");
-        setFinishNote("A few answers are still needed before you can sign.");
+        setFinishNote(safe(r.message) ?? "A few answers are still needed before you can sign.");
+      } else if (r.reason === "incomplete") {
+        // Something is missing that this page does not ask for.
+        setFinishNote(ours);
       } else {
-        setFinishNote(`We couldn't finish your ${w.thing} just now. Please try again, or call us at ${SUPPORT_PHONE}.`);
+        setFinishNote(safe(r.message) ?? `We couldn't finish your ${w.thing} just now. Please try again, or call us at ${SUPPORT_PHONE}.`);
       }
-    } catch {
-      setFinishNote(`We couldn't finish your ${w.thing} just now. Please try again, or call us at ${SUPPORT_PHONE}.`);
+    } catch (e) {
+      const said = e instanceof Error ? safe(e.message) : null;
+      setFinishNote(said ?? `We couldn't finish your ${w.thing} just now. Please try again, or call us at ${SUPPORT_PHONE}.`);
     } finally {
+      finishingRef.current = false;
       setFinishing(false);
     }
   };
@@ -312,6 +326,7 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
   if (page.state === "expired") return problem("This link has expired", "For your security these links only work for a limited time. Call us and we will send you a new one right away.");
   if (page.state === "revoked") return problem("This link is no longer active", "A newer link may have been sent to you — check your email for the most recent one, or call us.");
   if (page.state === "invalid") return problem("We can't find this link", "Check that you opened the whole link from our email. If it still doesn't work, call us and we will send a new one.");
+  if (page.state === "unavailable") return problem("We can't open this online right now", safe(page.message) ?? "Please call us and we will help you finish.", true);
   if (page.state === "completed") {
     return shell(
       <section className={CARD}>
@@ -348,28 +363,24 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
         {questions.map((g) => {
           const secret = isSecret(g.key, sensitive);
           const mark = marks[g.key];
-          const optional = g.key === "owner_ssn" && ssnOptional;
           return (
             <section key={g.key} className={CARD}>
               <label id={`q-${g.key}-label`} htmlFor={`q-${g.key}`} className="block text-base font-bold text-gray-900 dark:text-white">
                 {safe(g.label) ?? "One more detail"}
-                {optional && <span className="ml-2 text-xs font-semibold text-gray-500 dark:text-gray-400">you can skip this for now</span>}
               </label>
               {safe(g.help) && <p className={`mt-1 ${MUTED}`}>{safe(g.help)}</p>}
-              {g.key === "owner_ssn" && ssnOnFile?.status === "last4" && !secretsSaved[g.key] && (
-                <p className={`mt-1 ${MUTED}`}>We have the last four on file ({ssnOnFile.masked ?? "••••"}). The full number is needed before funding.</p>
-              )}
               <div className="mt-2">
                 <AnswerBox gap={g} secret={secret} value={typed[g.key] ?? ""} onChange={(v) => setTyped((t) => ({ ...t, [g.key]: v }))} onCommit={(v) => void commit(g, v)} />
               </div>
               <p className="mt-1.5 min-h-[1.25rem] text-sm" aria-live="polite">
                 {mark?.kind === "saving" && <span className="text-gray-500 dark:text-gray-400">Saving…</span>}
-                {mark?.kind === "saved" && <span className="font-semibold text-emerald-700 dark:text-emerald-300">Saved ✓{mark.note ? ` ${mark.note}` : ""}</span>}
+                {mark?.kind === "saved" && <span className="font-semibold text-emerald-700 dark:text-emerald-300">Saved ✓</span>}
                 {mark?.kind === "error" && <span className="font-semibold text-red-700 dark:text-red-300">Not saved — {mark.message}</span>}
               </p>
             </section>
           );
         })}
+        <p className={MUTED}>{SSN_LINE}</p>
         <button type="button" className={PRIMARY} disabled={blocking.length > 0} onClick={() => setStep("review")}>
           Continue to review
         </button>
@@ -384,7 +395,7 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
 
   // ── 2. Review ──
   if (step === "review") {
-    const lines = defs.filter((f) => !NOT_REVIEWED.has(f.key));
+    const lines = defs.filter((f) => !NOT_REVIEWED.has(f.key) && !isSsn(f.key));
     const sensitiveLine = (f: FieldDef): string | null => {
       if (secretsSaved[f.key]) return secretsSaved[f.key] === "saved" ? "Saved — hidden for your security" : secretsSaved[f.key];
       const s = sensitive[f.key];
@@ -397,7 +408,7 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
         const value = secret ? sensitiveLine(f) : shown(f, answers[f.key] ?? null) || null;
         return { f, secret, value };
       })
-      .filter((r) => r.value !== null || CORRECTABLE.has(r.f.key) || r.f.requiredAt === "sign");
+      .filter((r) => r.value !== null || (!r.secret && editable.has(r.f.key) && r.f.requiredAt === "sign"));
     return shell(
       <>
         {head}
@@ -408,7 +419,7 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
           {rows.length === 0 && <p className={MUTED}>Your answers are saved. You will see them on the document you sign.</p>}
           <dl className="divide-y divide-gray-100 dark:divide-gray-700">
             {rows.map(({ f, secret, value }) => {
-              const can = !secret && (CORRECTABLE.has(f.key) || f.requiredAt === "sign");
+              const can = !secret && editable.has(f.key);
               const gap: Gap = { key: f.key, label: f.label, input: f.input, ...(f.options ? { options: f.options } : {}) };
               const mark = marks[f.key];
               return (
@@ -445,6 +456,7 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
             })}
           </dl>
         </section>
+        <p className={MUTED}>{SSN_LINE}</p>
         <p className={MUTED}>Something else look wrong? Call us at {SUPPORT_PHONE} and we will fix it before you sign.</p>
         <button type="button" className={PRIMARY} onClick={() => setStep("disclose")}>
           Looks right — continue
@@ -486,8 +498,13 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
         </section>
         {finishNote && <p className="rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-sm font-semibold text-red-900 dark:border-red-700 dark:bg-red-900/30 dark:text-red-100">{finishNote}</p>}
         <button type="button" className={PRIMARY} disabled={!read || finishing} onClick={() => void finish()}>
-          {finishing ? "One moment…" : "Continue to sign"}
+          {finishing ? "Preparing your document…" : "Continue to sign"}
         </button>
+        {finishing && (
+          <p className={`text-center ${MUTED}`} aria-live="polite">
+            This can take about 15 seconds. Please keep this page open.
+          </p>
+        )}
         <button type="button" className={`block w-full text-center ${QUIET}`} onClick={() => setStep("review")}>
           Back to review
         </button>
@@ -500,15 +517,20 @@ export default function MerchantApplicationView({ token, api, onSign, initial, i
     <>
       {head}
       <section className={CARD}>
-        {done?.emailed === false ? (
+        {done === "signing" ? (
           <>
             <h2 className="text-lg font-bold text-gray-900 dark:text-white">Taking you to sign…</h2>
-            <p className={`mt-2 ${MUTED}`}>If nothing happens in a few seconds, check your email — the document to sign is there too.</p>
+            <p className={`mt-2 ${MUTED}`}>If nothing happens in a few seconds, call us at {SUPPORT_PHONE}.</p>
           </>
-        ) : (
+        ) : done === "emailed" ? (
           <>
             <h2 className="text-lg font-bold text-gray-900 dark:text-white">We've emailed you the document to sign</h2>
             <p className={`mt-2 ${MUTED}`}>Open the email from Momentum Funding and sign there. It takes about a minute.</p>
+          </>
+        ) : (
+          <>
+            <h2 className="text-lg font-bold text-gray-900 dark:text-white">Your application is complete</h2>
+            <p className={`mt-2 ${MUTED}`}>We're preparing your document and will send it to you shortly.</p>
           </>
         )}
       </section>

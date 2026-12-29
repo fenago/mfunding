@@ -10,9 +10,9 @@
 //   · nothing is simulated: the signature, the documents on file and Product Fit
 //     are read from the server (steps 3–5) or said to be unchecked.
 //
-// SSN. This screen never receives a stored Social Security number. The box is
-// write-only: what is on file is shown as •••-••-1234 from the server's own
-// { status, masked }, with "Replace" to type a new one.
+// SSN. Nobody types a Social Security number here. The owner enters it on the
+// document itself when they sign, so this screen shows a one-line note in place
+// of the box, never reads the stored number, and never writes one.
 //
 // NO POPUPS. Send, Resend, Revoke and "Close without saving" are inline two-step
 // buttons.
@@ -26,11 +26,9 @@ import {
   evaluateFlags,
   fieldsFor,
   fundersFor,
-  maskSsn,
-  merchantGapLine,
+  merchantGapsFor,
   sheetFor,
   signableDocumentFor,
-  ssnStatus,
   stageStatus,
   type Alternative,
   type Answers,
@@ -47,7 +45,7 @@ import { seedApplicationFields, tenureMonths } from "@/lib/applicationSeed";
 import { dealFieldOf } from "@/lib/maskedDeal";
 import { copyFailureMessage, copyText } from "@/lib/merchantLinks";
 import { readLinkStatus, revokeApplicationLink, sendApplicationLink, type LinkStatus, type StatusRead } from "@/lib/applicationLinkClient";
-import { NOT_EDITED_HERE, answersToRowPatch, productFromRow, productPatch, rowToAnswers, withOnFileSsn, type OnFile } from "@/lib/universalAppStorage";
+import { NOT_EDITED_HERE, answersToRowPatch, productFromRow, productPatch, rowToAnswers } from "@/lib/universalAppStorage";
 import { getDealById } from "@/services/dealService";
 import type { DealWithCustomer } from "@/types/deals";
 import { FlagsPanel } from "../applicationPreview/FlagsPanel";
@@ -55,7 +53,7 @@ import { FieldControl, StaffForm } from "../applicationPreview/PreviewForm";
 import { SheetPanel } from "../applicationPreview/SheetPanel";
 import { StageTracker } from "../applicationPreview/StageTracker";
 import { STAGE_ORDER, fieldDomId, sortFlags } from "../applicationPreview/tokens";
-import { BTN, BTN_PRIMARY, CARD, H2, INPUT, MUTED, TwoStepButton } from "../applicationPreview/ui";
+import { BTN, BTN_PRIMARY, CARD, H2, MUTED, TwoStepButton } from "../applicationPreview/ui";
 import { mirrorToRecord, readApplication, saveApplication } from "./applicationStore";
 import { liveSteps } from "./liveSteps";
 
@@ -63,6 +61,7 @@ const PRODUCTS = Object.keys(PRODUCT_LABELS) as UProduct[];
 const PRODUCT_KEY = "product_requested";
 const HIDDEN_FIELDS = new Set<string>([...NOT_EDITED_HERE, "broker_disclosure_ack"]);
 const SSN = (key: string) => key.endsWith("_ssn");
+export const SSN_NOTE = "The owner enters their SSN on the document when they sign";
 
 type Value = Answers[string];
 export type OldOption = { label: string; onOpen: () => void };
@@ -105,11 +104,8 @@ export default function UniversalApplication({ dealId, onClose, onSaved, onSent,
   const [mirrorWarning, setMirrorWarning] = useState<string | null>(null);
   const [status, setStatus] = useState<StatusRead | "loading" | null>(null);
   const [statusAt, setStatusAt] = useState<number | null>(null);
-  // What is on file for an SSN after THIS visit saved one (the server is not re-asked for it).
-  const [savedSsn, setSavedSsn] = useState<Record<string, OnFile>>({});
-  const [replacing, setReplacing] = useState<Record<string, boolean>>({});
   const [sending, setSending] = useState<"send" | "revoke" | null>(null);
-  const [sendNote, setSendNote] = useState<{ tone: "good" | "bad"; text: string; missing?: string[] } | null>(null);
+  const [sendNote, setSendNote] = useState<{ tone: "good" | "bad"; text: string; missing?: string[]; warnings?: string[] } | null>(null);
   const [sentUrl, setSentUrl] = useState<string | null>(null);
   const [copyNote, setCopyNote] = useState<string | null>(null);
   const [closeBlocked, setCloseBlocked] = useState(false);
@@ -250,7 +246,8 @@ export default function UniversalApplication({ dealId, onClose, onSaved, onSent,
     if (dirty.current.size === 0 && !productDirty.current) return true;
 
     const run = (async (): Promise<boolean> => {
-      const keys = [...new Set([...dirty.current, ...pending.current])];
+      // An SSN is never written from this screen.
+      const keys = [...new Set([...dirty.current, ...pending.current])].filter((k) => !SSN(k));
       const creating = appId.current === null;
       const snapshot = { ...answersRef.current };
       const withProduct = productDirty.current ? productRef.current : null;
@@ -286,24 +283,6 @@ export default function UniversalApplication({ dealId, onClose, onSaved, onSent,
           if (answersRef.current[k] === snapshot[k]) dirty.current.delete(k);
         }
         if (withProduct && productRef.current === withProduct) productDirty.current = false;
-
-        // A saved SSN leaves the screen: only its status and last four stay.
-        const ssnSaved = built.written.filter(SSN);
-        if (ssnSaved.length) {
-          const marks: Record<string, OnFile> = {};
-          for (const k of ssnSaved) {
-            const st = ssnStatus(snapshot[k]);
-            if (st !== "missing") marks[k] = { status: st, masked: maskSsn(snapshot[k]) };
-          }
-          setSavedSsn((m) => ({ ...m, ...marks }));
-          setReplacing((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !ssnSaved.includes(k))));
-          setAnswers((a) => {
-            const next = { ...a };
-            for (const k of ssnSaved) if (next[k] === snapshot[k]) delete next[k];
-            answersRef.current = next;
-            return next;
-          });
-        }
 
         // The ask, the use of funds and the revenue also live on the deal / customer.
         const dealPatch: Record<string, unknown> = {};
@@ -386,36 +365,26 @@ export default function UniversalApplication({ dealId, onClose, onSaved, onSent,
     [pickProduct, scheduleSave],
   );
 
-  // ── What is on file for each SSN: this visit's save, else the server's word, else unknown ──
   const linkStatus: LinkStatus | null = status && status !== "loading" && status.kind === "ok" ? status.status : null;
-  const onFile = useMemo(() => {
-    const out: Partial<Record<string, OnFile | null>> = {};
-    for (const key of ["owner_ssn", "owner2_ssn"]) {
-      if (savedSsn[key]) out[key] = savedSsn[key];
-      else if (linkStatus && key in linkStatus.onFile) out[key] = linkStatus.onFile[key] ?? null;
-    }
-    return out;
-  }, [savedSsn, linkStatus]);
   const fresh = phase.kind === "ready" && phase.loaded.fresh;
-  /** undefined = nobody has told us (not "missing"). A fresh application has nothing on file by definition. */
-  const ssnOnFile = useCallback(
-    (key: string): OnFile | null | undefined => (key in onFile ? onFile[key] : fresh ? { status: "missing", masked: null } : undefined),
-    [onFile, fresh],
-  );
 
   // ── Everything below is worked out from the rules library on every change ──
   const d = useMemo(() => {
     if (!product) return null;
-    const ruleAnswers = withOnFileSsn({ ...answers, [PRODUCT_KEY]: PRODUCT_LABELS[product] }, onFile);
+    const ruleAnswers: Answers = { ...answers, [PRODUCT_KEY]: PRODUCT_LABELS[product] };
     const fields = fieldsFor(product).filter((f) => !HIDDEN_FIELDS.has(f.key));
     const funders = fundersFor(product);
     const funder = funders.includes(funderPick) ? funderPick : (funders[0] ?? funderPick);
     const sheet: SheetView | null = sheetFor(funder, product);
-    const flags = sortFlags(evaluateFlags(ruleAnswers, product), funder);
+    // The SSN is the owner's to enter at signing — a flag about it here would ask the rep for something they cannot give.
+    const flags = sortFlags(evaluateFlags(ruleAnswers, product).filter((f) => !(f.fieldKey && SSN(f.fieldKey))), funder);
     const alternatives: Alternative[] = flags.some((f) => f.level === "red") ? alternativesFor(ruleAnswers, product) : [];
     const local = stageStatus(ruleAnswers, {}, product, funder, { productFitRun: false });
-    const hide = (s: StageStatus): StageStatus => ({ ...s, missingFields: s.missingFields.filter((f) => !HIDDEN_FIELDS.has(f.key)) });
-    const statuses = liveSteps(local.map(hide), linkStatus?.steps ?? null, fresh ? "fresh" : status === "loading" || status === null ? "loading" : null);
+    const hide = (s: StageStatus): StageStatus => ({ ...s, missingFields: s.missingFields.filter((f) => !HIDDEN_FIELDS.has(f.key) && !SSN(f.key)) });
+    const labels = new Map(fields.map((f) => [f.key, f.label]));
+    const statuses = liveSteps(local.map(hide), linkStatus?.steps ?? null, fresh ? "fresh" : status === "loading" || status === null ? "loading" : null, (k) => labels.get(k) ?? k);
+    // What the merchant will be asked on their page: the open sign-step lines, less the SSN (typed on the document).
+    const asks = merchantGapsFor(ruleAnswers, product).filter((f) => !SSN(f.key)).length;
     const funderStage = new Map<string, Stage>();
     const blank = stageStatus({}, {}, product, funder, { productFitRun: false });
     for (const st of STAGE_ORDER) {
@@ -423,12 +392,12 @@ export default function UniversalApplication({ dealId, onClose, onSaved, onSent,
     }
     return {
       ruleAnswers, fields, funders, funder, sheet, flags, alternatives, statuses, funderStage,
-      gapLine: merchantGapLine(ruleAnswers, product),
+      gapLine: asks === 0 ? "Nothing left to ask — the merchant reviews and signs" : `The merchant will be asked ${asks} question${asks === 1 ? "" : "s"}, then sign`,
       signable: signableDocumentFor(product),
       canSend: local[0].ready && local[1].ready,
       sendBlocker: [...local[0].blockers, ...local[1].blockers][0] ?? null,
     };
-  }, [product, answers, onFile, funderPick, linkStatus, fresh, status]);
+  }, [product, answers, funderPick, linkStatus, fresh, status]);
 
   const flagsByField = useMemo(() => {
     const m = new Map<string, Flag[]>();
@@ -450,60 +419,10 @@ export default function UniversalApplication({ dealId, onClose, onSaved, onSent,
       const err = fieldErrors[f.key];
       const errLine = err ? <p className="mt-1 text-xs font-semibold text-red-700 dark:text-red-300">Not saved — {err}</p> : null;
       if (SSN(f.key)) {
-        const file = ssnOnFile(f.key);
-        const typed = typeof value === "string" ? value : "";
-        const has = !!file && file.status !== "missing";
-        if (has && !replacing[f.key]) {
-          return (
-            <div id={fieldDomId(f.key)} tabIndex={-1} className="flex flex-wrap items-center gap-2">
-              <span className={file.status === "full" ? CHIP_GOOD : CHIP_WAIT}>
-                {file.masked ?? "on file"} · {file.status === "full" ? "all nine digits ✓" : "last four only"}
-              </span>
-              <button type="button" className={BTN} onClick={() => setReplacing((r) => ({ ...r, [f.key]: true }))}>
-                Replace
-              </button>
-              {file.status === "last4" && <span className={MUTED}>The full number is still wanted.</span>}
-            </div>
-          );
-        }
-        const typedStatus = ssnStatus(typed);
         return (
-          <>
-            <input
-              id={fieldDomId(f.key)}
-              type="password"
-              inputMode="numeric"
-              autoComplete="off"
-              className={INPUT}
-              placeholder="Nine digits, or the last four"
-              value={typed}
-              onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)}
-            />
-            <p className={`mt-1 ${MUTED}`}>
-              {typed !== ""
-                ? typedStatus === "missing"
-                  ? "Not a usable number yet — nine digits, or at least the last four."
-                  : `Typed: ${maskSsn(typed)} · ${typedStatus === "full" ? "all nine digits" : "last four only"} — saves when you leave the box, then it is hidden.`
-                : file === undefined
-                  ? "Could not check whether a number is on file. Typing one here replaces whatever is stored."
-                  : has
-                    ? `Replacing ${file.masked ?? "the number on file"}. Leave it blank to keep what is stored.`
-                    : "Nothing on file."}
-            </p>
-            {has && (
-              <button
-                type="button"
-                className="mt-1 text-xs font-semibold text-ocean-blue underline"
-                onClick={() => {
-                  onChange(undefined);
-                  setReplacing((r) => ({ ...r, [f.key]: false }));
-                }}
-              >
-                Keep the number on file
-              </button>
-            )}
-            {errLine}
-          </>
+          <p id={fieldDomId(f.key)} tabIndex={-1} className="rounded-lg border border-dashed border-gray-300 px-3 py-2 text-sm text-gray-700 dark:border-gray-600 dark:text-gray-300">
+            {SSN_NOTE}.
+          </p>
         );
       }
       const text = value === undefined || value === null ? "" : String(value);
@@ -517,7 +436,7 @@ export default function UniversalApplication({ dealId, onClose, onSaved, onSent,
         </>
       );
     },
-    [fieldErrors, replacing, ssnOnFile],
+    [fieldErrors],
   );
 
   // ── Send · Resend · Revoke ──
@@ -541,7 +460,11 @@ export default function UniversalApplication({ dealId, onClose, onSaved, onSent,
       }
       sentThisVisit.current = true;
       if (r.url) setSentUrl(r.url);
-      setSendNote({ tone: "good", text: `Sent${r.sentTo ? ` to ${r.sentTo}` : ""}. ${r.gapLine ?? ""}`.trim() });
+      setSendNote({
+        tone: "good",
+        text: `Sent${r.sentTo ? ` to ${r.sentTo}` : ""}${r.reusedLink ? " — the same link as before" : ""}. Delivery is not confirmed yet; use “Check again” in a minute.`,
+        warnings: r.warnings,
+      });
       await refreshStatus();
     } catch (e) {
       setSendNote({ tone: "bad", text: `We cannot tell whether it went: ${e instanceof Error ? e.message : String(e)} Use “Check again” before sending a second time.` });
@@ -620,19 +543,27 @@ export default function UniversalApplication({ dealId, onClose, onSaved, onSent,
             ) : (
               <span className={CHIP_WAIT}>Not opened yet</span>
             ))}
-          {link.state === "open" &&
-            (linkStatus?.delivery === "confirmed" ? (
-              <span className={CHIP_GOOD}>Email delivered ✓</span>
-            ) : linkStatus?.delivery === "unconfirmed" ? (
-              <span className={CHIP_WAIT}>Delivery not confirmed yet</span>
-            ) : (
-              <span className={CHIP_UNKNOWN}>Delivery: could not check</span>
-            ))}
+          {link.state === "open" && linkStatus?.delivery === "confirmed" && <span className={CHIP_GOOD}>Email delivered ✓</span>}
+          {link.state === "open" && linkStatus?.delivery === "unconfirmed" && <span className={CHIP_WAIT}>Delivery not confirmed yet</span>}
+          {link.state === "open" && linkStatus?.delivery === "failed" && <span className={CHIP_BAD}>Email bounced or rejected ✗</span>}
+          {link.state === "open" && linkStatus?.delivery === "unreadable" && <span className={CHIP_UNKNOWN}>Delivery: could not check</span>}
+          {link.state === "open" && linkStatus?.delivery === "none" && <span className={CHIP_UNKNOWN}>Not emailed yet</span>}
+          {link.state === "open" && when(link.expiresAt) && <span className={CHIP_UNKNOWN}>expires {when(link.expiresAt)}</span>}
         </div>
       )}
+      {link?.state === "open" && linkStatus?.delivery === "failed" && (
+        <p className="rounded border border-red-300 bg-red-50 px-2 py-1 text-xs text-red-900 dark:border-red-700 dark:bg-red-900/30 dark:text-red-100">
+          <strong>The merchant has probably not received it.</strong>{" "}
+          {linkStatus.deliveryDetail ? <>GoHighLevel says: “{linkStatus.deliveryDetail}”</> : "GoHighLevel reported the failure without a reason."} Fix the email address, then resend — or copy the link and text it.
+        </p>
+      )}
+      {linkStatus?.note && <p className={MUTED}>{linkStatus.note}</p>}
       {sendNote && (
         <div className={`rounded border px-2 py-1 text-xs font-semibold ${sendNote.tone === "good" ? "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-100" : "border-red-300 bg-red-50 text-red-900 dark:border-red-700 dark:bg-red-900/30 dark:text-red-100"}`}>
           <p>{sendNote.text}</p>
+          {sendNote.warnings?.map((w) => (
+            <p key={w} className="mt-1 font-normal">{w}</p>
+          ))}
           {sendNote.missing && sendNote.missing.length > 0 && (
             <ul className="mt-1 list-disc pl-4 font-normal">
               {sendNote.missing.map((m) => (
@@ -678,7 +609,7 @@ export default function UniversalApplication({ dealId, onClose, onSaved, onSent,
 
   const signSlot = d && (
     <p className="mt-2 text-xs text-gray-800 dark:text-gray-200">
-      The merchant signs <strong>the {d.signable === "advance" ? "advance" : "loan"} application</strong>. It carries the tax ID, the owner's details and the broker disclosure.
+      The merchant signs <strong>the {d.signable === "advance" ? "advance" : "loan"} application</strong>. It carries the tax ID, the owner's details and the broker disclosure. {SSN_NOTE}.
     </p>
   );
 

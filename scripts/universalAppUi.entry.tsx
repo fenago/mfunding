@@ -9,7 +9,9 @@ import AppSendButtons from "@/components/admin/AppSendButtons";
 import { ApplicationDoor, OldSendOptions } from "@/components/admin/application/ApplicationDoor";
 import { useApplicationSendMode } from "@/hooks/useApplicationSendMode";
 import { fieldsFor, PRODUCT_LABELS, type FieldDef, type UProduct } from "@/lib/universalApp";
-import type { ApplicationPageApi, Gap, PageLoad, Primitive } from "@/lib/applicationLinkClient";
+import { parseDelivery, parsePageLoad, parseSend, parseStatus, type ApplicationPageApi, type Gap, type PageLoad, type Primitive } from "@/lib/applicationLinkClient";
+import { liveSteps, AFTER_SIGNING, NOT_CHECKED } from "@/components/admin/application/liveSteps";
+import { stageStatus } from "@/lib/universalApp";
 
 const html = (el: ReactElement) => renderToStaticMarkup(el);
 const LENDING = /loan|lend|borrow/i;
@@ -46,9 +48,10 @@ function pageFor(product: UProduct, paper: PageLoad["paper"], over: Partial<Page
     product,
     productLabel: PRODUCT_LABELS[product],
     paper,
-    view: { answers, sensitive: { owner_ssn: { status: "last4", masked: "•••-••-4321" } } },
+    view: { answers, sensitive: { owner_ssn: { status: "last4", masked: "•••-••-4321" }, ein: { status: "full", masked: "••-•••6789" } } },
     gaps,
-    needsFullSsn: true,
+    editable: ["business_legal_name", "owner_first_name", "owner_last_name", "business_dba"],
+    message: null,
     ...over,
   };
 }
@@ -86,7 +89,7 @@ export const checks: Check[] = [
   {
     name: "advance page: no lending word on the link-problem and finished states",
     run: () => {
-      for (const state of ["expired", "revoked", "invalid", "completed"] as const) {
+      for (const state of ["expired", "revoked", "invalid", "unavailable", "completed"] as const) {
         const out = draw(pageFor("advance", "advance", { state }));
         expect(!LENDING.test(out), `state "${state}" says a lending word: ${around(out, LENDING)}`);
         expect(state === "completed" || out.includes("(754) 233-3461"), `state "${state}" does not show our phone number`);
@@ -116,14 +119,18 @@ export const checks: Check[] = [
     },
   },
   {
-    name: "merchant page: the SSN is never put back on screen, and the draft disclosure wording is not printed",
+    name: "merchant page: the SSN is never asked for or shown; the draft disclosure wording is not printed",
     run: () => {
+      // Every field is a gap here, owner_ssn included — the server still lists it.
       for (const step of STEPS) {
         const out = draw(pageFor("advance", "advance"), step);
-        expect(!/value="[^"]*4321/.test(out), `step ${step} put the SSN in a box`);
+        expect(!out.includes("4321"), `step ${step} shows the stored SSN`);
+        expect(!/Owner SSN|q-owner_ssn/.test(out), `step ${step} asks for the SSN`);
       }
+      const q = draw(pageFor("advance", "advance"));
+      expect(q.includes("on the document when you sign"), "the page says where the SSN is entered");
       const review = draw(pageFor("advance", "advance"), "review");
-      expect(review.includes("•••-••-4321"), "the review shows the masked number");
+      expect(review.includes("••-•••6789"), "the review shows the masked tax ID");
       const d = draw(pageFor("advance", "advance"), "disclose");
       expect(d.includes("You will review and initial the broker compensation disclosure in the document you sign"), "the pointer line is shown");
       expect(d.includes("I have read this"), "the tick is shown");
@@ -132,14 +139,22 @@ export const checks: Check[] = [
     },
   },
   {
-    name: "merchant page: last four on file does not wall the merchant; a missing answer does",
+    name: "merchant page: an SSN gap alone does not wall the merchant; a real open question does",
     run: () => {
-      const ssnOnly = pageFor("advance", "advance", { gaps: [] });
-      const a = draw(ssnOnly);
-      expect(a.includes("Social Security number"), "the full number is asked for");
-      expect(!/<button[^>]* disabled=""[^>]*>Continue to review/.test(a), "Continue should be available with only the full SSN outstanding");
+      const ssnOnly = draw(pageFor("advance", "advance", { gaps: [{ key: "owner_ssn", label: "Owner SSN", input: "text" }] }));
+      expect(!/<button[^>]* disabled=""[^>]*>Continue to review/.test(ssnOnly), "Continue should be available when only the SSN is outstanding");
       const b = draw(pageFor("advance", "advance", { gaps: [{ key: "business_dba", label: "Trade name", input: "text" }] }));
       expect(/<button[^>]* disabled=""[^>]*>Continue to review/.test(b), "Continue should wait for an open question");
+    },
+  },
+  {
+    name: "merchant page: only what the server says is editable gets a Change button",
+    run: () => {
+      const review = draw(pageFor("advance", "advance"), "review");
+      const changes = (review.match(/>Change</g) ?? []).length;
+      expect(changes === 4, `expected 4 Change buttons (the editable list), drew ${changes}`);
+      const none = draw(pageFor("advance", "advance", { editable: [] }), "review");
+      expect(!/>Change<|>Add</.test(none), "with nothing editable there should be no Change button");
     },
   },
   {
@@ -179,5 +194,50 @@ export const checks: Check[] = [
   {
     name: "before the setting has been read, every screen is in legacy mode",
     run: () => expect(html(<ModeProbe />) === "<span>legacy</span>", "the default is not legacy"),
+  },
+  {
+    name: "delivery: never-emailed, bounced and could-not-check are three different answers",
+    run: () => {
+      expect(parseDelivery(null) === "none", "null means never emailed, not unreadable");
+      expect(parseDelivery("failed") === "failed", "failed is its own state");
+      expect(parseDelivery("confirmed") === "confirmed" && parseDelivery("unconfirmed") === "unconfirmed", "the two sent states");
+      expect(parseDelivery("something new") === "unreadable" && parseDelivery({ state: "confirmed" }) === "unreadable", "anything unknown is could-not-check");
+      const st = parseStatus({ ok: true, link: { state: "open", sentAt: "2026-12-29T15:00:00Z", sentTo: "owner@example.com" }, url: "https://example.com/a", gapCount: 2, delivery: "failed", deliveryDetail: "550 mailbox unavailable", sensitive: {}, steps: [{ stage: "sign", ready: false, missing: ["ein", "owner_ssn"], blockers: [] }] });
+      expect(st?.delivery === "failed" && st.deliveryDetail === "550 mailbox unavailable", "the bounce reason is kept word for word");
+      expect(st?.steps?.[0].missing.join() === "ein,owner_ssn", "the server's missing keys are read");
+      expect(parseStatus({ ok: false, reason: "unreadable", message: "x" }) === null, "a refused status is not a status");
+    },
+  },
+  {
+    name: "a refusal shows the server's own message; page states come from reason or state",
+    run: () => {
+      const r = parseSend({ ok: false, reason: "email_failed", message: "The email could not be sent to owner@example.com.", attempted_email: "owner@example.com" });
+      expect(r && !r.ok && r.message === "The email could not be sent to owner@example.com.", "send refusal message");
+      const nr = parseSend({ ok: false, reason: "not_ready", message: "Not ready.", missing: ["owner_email"] });
+      expect(nr && !nr.ok && nr.missing.join() === "owner_email", "missing list is kept");
+      expect(parsePageLoad({ ok: false, reason: "invalid_link", state: "invalid", message: "m" })?.state === "invalid", "bad token");
+      expect(parsePageLoad({ ok: false, reason: "expired", state: "expired", message: "m" })?.state === "expired", "expired");
+      const lane = parsePageLoad({ ok: false, reason: "lane_required", message: "Your application isn't ready to open yet." });
+      expect(lane?.state === "unavailable" && lane.message === "Your application isn't ready to open yet.", "a refusal with no state is shown with its message");
+      const done = parsePageLoad({ ok: true, state: "completed", view: null, gaps: [] });
+      expect(done?.state === "completed" && Object.keys(done.view.answers).length === 0, "a completed link has no view");
+      expect(parsePageLoad({ nonsense: true }) === null, "an answer that is not one is not guessed at");
+    },
+  },
+  {
+    name: "step cards: Sign is the server's word; Submit and Fund are never worked out on this screen",
+    run: () => {
+      const local = stageStatus({}, {}, "advance", "one_west", { productFitRun: false });
+      const cards = liveSteps(local, [{ stage: "sign", ready: false, missing: ["ein", "owner_ssn"], blockers: ["Not signed yet."] }], null, (k) => (k === "ein" ? "Tax ID" : k));
+      const sign = cards.find((c) => c.stage === "sign")!;
+      expect(sign.blockers.includes("Not signed yet.") && sign.blockers.some((b) => b.includes("Tax ID")), "sign shows the server's blockers and the missing answers by label");
+      expect(!sign.blockers.join(" ").includes("owner_ssn") && !/SSN/i.test(sign.blockers.join(" ")), "the SSN is not listed as something to chase");
+      for (const st of ["submit", "fund"] as const) {
+        const c = cards.find((x) => x.stage === st)!;
+        expect(c.blockers.length === 1 && c.blockers[0] === AFTER_SIGNING && c.missingDocs.length === 0 && c.missingFields.length === 0, `${st} made a claim about documents it cannot see`);
+      }
+      const blind = liveSteps(local, null, null).find((c) => c.stage === "sign")!;
+      expect(blind.blockers[0] === NOT_CHECKED && !blind.ready, "with no server answer, Sign says it could not check");
+    },
   },
 ];

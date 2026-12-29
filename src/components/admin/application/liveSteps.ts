@@ -1,30 +1,38 @@
 // The five step cards of the LIVE application.
 //
 // Steps 1 and 2 (Qualify, Send) depend only on the answers, so they are worked out
-// here, live, as the rep types. Steps 3 to 5 also depend on things only the server
-// can see — the signature, the documents on file, Product Fit — so those come from
-// the server's own steps. When the server's steps are not available the cards say
-// so: this screen never works out "not signed" or "no statements" for itself.
-import type { DocDef, Stage, StageStatus } from "@/lib/universalApp";
+// here, live, as the rep types. Step 3 (Sign) is the server's: only it can see the
+// signature. Steps 4 and 5 (Submit, Fund) are not checked by this screen at all —
+// they depend on the documents on file and Product Fit, which are worked on the
+// deal — so the cards say so. This screen never works out "not signed" or "no
+// statements" for itself.
+import type { Stage, StageStatus } from "@/lib/universalApp";
 import type { ServerStep } from "@/lib/applicationLinkClient";
 
-export const SERVER_STAGES: Stage[] = ["sign", "submit", "fund"];
-export const NOT_CHECKED = "Could not check this step — the signature, the documents on file and Product Fit are read from the server. Use “Check again”.";
+export const NOT_CHECKED = "Could not check this step — the signature is read from the server. Use “Check again”.";
 export const NOT_SAVED_YET = "Nothing has been saved or sent yet.";
 export const CHECKING = "Checking what is on file…";
+export const AFTER_SIGNING = "Not checked on this screen — statements, documents and Product Fit are worked on the deal once the merchant has signed.";
+
+const LATER: Stage[] = ["submit", "fund"];
 
 /**
  * `server` — the steps from the last status read; null when there is none.
  * `why`    — "fresh": no application has been saved yet, so there is nothing for the server to know;
  *            "loading": the read is still running; null: the read is done (and `server` is its answer, or null if it failed).
+ * `labelFor` — a field's label, for the keys the server lists as missing.
  */
-export function liveSteps(local: StageStatus[], server: ServerStep[] | null, why: "fresh" | "loading" | null): StageStatus[] {
+export function liveSteps(local: StageStatus[], server: ServerStep[] | null, why: "fresh" | "loading" | null, labelFor: (key: string) => string = (k) => k): StageStatus[] {
   return local.map((s) => {
-    if (!SERVER_STAGES.includes(s.stage)) return s;
-    if (why) return { ...s, ready: false, blockers: [why === "fresh" ? NOT_SAVED_YET : CHECKING], missingDocs: [], overridden: false };
-    const theirs = server?.find((x) => x.stage === s.stage);
-    if (!theirs) return { ...s, ready: false, blockers: [NOT_CHECKED], missingDocs: [], overridden: false };
-    const missingDocs: DocDef[] = theirs.missingDocs.map((label, i) => ({ key: `server-${s.stage}-${i}`, label, requiredAt: s.stage, source: "" }));
-    return { ...s, ready: theirs.ready, blockers: theirs.blockers, missingDocs, overridden: false };
+    const blank = { ...s, ready: false, missingFields: [], missingDocs: [], overridden: false };
+    if (LATER.includes(s.stage)) return { ...blank, blockers: [AFTER_SIGNING] };
+    if (s.stage !== "sign") return s;
+    if (why) return { ...blank, blockers: [why === "fresh" ? NOT_SAVED_YET : CHECKING] };
+    const theirs = server?.find((x) => x.stage === "sign");
+    if (!theirs) return { ...blank, blockers: [NOT_CHECKED] };
+    const missing = theirs.missing.filter((k) => !k.endsWith("_ssn")); // typed by the owner on the document itself
+    const blockers = [...theirs.blockers];
+    if (missing.length > 0) blockers.push(`The merchant still has to answer: ${missing.map(labelFor).join(", ")}.`);
+    return { ...blank, ready: theirs.ready, blockers };
   });
 }
