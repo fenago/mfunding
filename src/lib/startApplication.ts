@@ -58,29 +58,16 @@ export function formatPhoneTyped(raw: string): string {
   return `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`;
 }
 
-/**
- * The server will not start an application without a whole number of months in
- * business, so the form asks it as one select. Each choice sends the LOWEST month
- * count it can mean — the application never claims more time in business than the
- * visitor said. The exact figure is asked again on the full application.
- */
-export const TENURE_CHOICES: { label: string; months: number }[] = [
-  { label: "Under 6 months", months: 3 },
-  { label: "6–12 months", months: 6 },
-  { label: "1–2 years", months: 12 },
-  { label: "2+ years", months: 24 },
-];
-
 export type StartAnswers = {
   first: string; last: string; business: string; phone: string; email: string;
-  amount: string; revenue: string; tenure: string; consent: boolean;
+  amount: string; revenue: string; consent: boolean;
 };
-export const EMPTY_START: StartAnswers = { first: "", last: "", business: "", phone: "", email: "", amount: "", revenue: "", tenure: "", consent: false };
+export const EMPTY_START: StartAnswers = { first: "", last: "", business: "", phone: "", email: "", amount: "", revenue: "", consent: false };
 
 /** The server's field names — the ones it sends back in `invalid`. */
 export type StartField =
   | "owner_first_name" | "owner_last_name" | "business_legal_name" | "owner_phone" | "owner_email"
-  | "amount_requested" | "monthly_revenue" | "time_in_business_months" | "consent";
+  | "amount_requested" | "monthly_revenue" | "consent";
 
 export const START_FIELD_HINT: Record<StartField, string> = {
   owner_first_name: "enter your first name",
@@ -90,7 +77,6 @@ export const START_FIELD_HINT: Record<StartField, string> = {
   owner_email: "enter a valid email",
   amount_requested: "enter an amount of $1,000 or more",
   monthly_revenue: "enter a monthly amount",
-  time_in_business_months: "pick one",
   consent: "please tick the box to continue",
 };
 
@@ -109,12 +95,11 @@ export function checkStart(a: StartAnswers): StartField[] {
   if (amount === null || amount < 1_000 || amount > 25_000_000) bad.push("amount_requested");
   const revenue = moneyNumber(a.revenue);
   if (revenue === null || revenue > 100_000_000) bad.push("monthly_revenue");
-  if (!TENURE_CHOICES.some((t) => String(t.months) === a.tenure)) bad.push("time_in_business_months");
   if (!a.consent) bad.push("consent");
   return bad;
 }
 
-/** The body of the `start` call. `trap` is the hidden box a person never fills in. */
+/** The body of the `start` call. Months in business is not asked here, so it is not sent — the full application asks it. `trap` is the hidden box a person never fills in. */
 export function startBody(a: StartAnswers, product: StartProduct, campaign: string | null, trap: string): Record<string, Primitive> {
   return {
     product,
@@ -126,7 +111,6 @@ export function startBody(a: StartAnswers, product: StartProduct, campaign: stri
     owner_email: a.email.trim(),
     amount_requested: moneyNumber(a.amount),
     monthly_revenue: moneyNumber(a.revenue),
-    time_in_business_months: a.tenure === "" ? null : Number(a.tenure),
     consent: a.consent,
     company_url: trap,
   };

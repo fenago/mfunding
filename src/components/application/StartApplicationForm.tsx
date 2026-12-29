@@ -1,5 +1,4 @@
-// The short public start form: six answers (plus how long in business, which the
-// server will not start without), one tick, one button. The visitor is in the
+// The short public start form: six answers, one tick, one button. The visitor is in the
 // system the moment it is accepted; going on to the full application is their choice.
 //
 // WORDS. `product` is fixed by the page and never asked. For an advance — and by
@@ -15,7 +14,7 @@ import TcpaConsent from "@/components/ui/TcpaConsent";
 import { recordConsent } from "@/lib/consent";
 import { startApplication, START_EXISTING, type StartResult } from "@/lib/applicationLinkClient";
 import {
-  checkStart, composeCampaign, EMPTY_START, formatMoneyTyped, formatPhoneTyped, startBody, START_FIELD_HINT, START_WORDS, TENURE_CHOICES,
+  checkStart, composeCampaign, EMPTY_START, formatMoneyTyped, formatPhoneTyped, startBody, START_FIELD_HINT, START_WORDS,
   type StartAnswers, type StartField, type StartProduct,
 } from "@/lib/startApplication";
 import { SUPPORT_PHONE, SUPPORT_TEL } from "./MerchantApplicationView";
@@ -157,11 +156,6 @@ export default function StartApplicationForm({ product = "advance", campaign = n
           <div className="sa-money"><span aria-hidden>$</span>
             <input id="sa-revenue" className={cls("monthly_revenue")} inputMode="numeric" value={a.revenue} onChange={(e) => set("revenue", formatMoneyTyped(e.target.value), "monthly_revenue")} placeholder="40,000" autoComplete="off" />
           </div>)}
-        {q("tenure", "How long in business?", ["time_in_business_months"],
-          <select id="sa-tenure" className={cls("time_in_business_months")} value={a.tenure} onChange={(e) => set("tenure", e.target.value, "time_in_business_months")}>
-            <option value="">Select…</option>
-            {TENURE_CHOICES.map((t) => <option key={t.months} value={t.months}>{t.label}</option>)}
-          </select>)}
 
         {/* Not for people: off screen, out of the tab order, hidden from screen readers. */}
         <div className="sa-trap" aria-hidden="true">
@@ -209,8 +203,6 @@ const SA_CSS = `
   background:var(--sa-field);color:var(--sa-tx);font-size:16px;font-family:inherit;outline:none;appearance:none;-webkit-appearance:none}
 .sa-input:focus{border-color:var(--sa-go);box-shadow:0 0 0 3px rgba(22,217,146,.18)}
 .sa-input-bad{border-color:var(--sa-red)}
-select.sa-input{background-image:linear-gradient(45deg,transparent 50%,var(--sa-muted) 50%),linear-gradient(135deg,var(--sa-muted) 50%,transparent 50%);
-  background-position:calc(100% - 20px) 22px,calc(100% - 14px) 22px;background-size:6px 6px;background-repeat:no-repeat;padding-right:38px}
 .sa-two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .sa-money{position:relative}
 .sa-money>span{position:absolute;left:14px;top:50%;transform:translateY(-50%);font-size:16px;color:var(--sa-muted);pointer-events:none}
