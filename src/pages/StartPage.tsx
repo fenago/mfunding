@@ -12,9 +12,11 @@ import { OS_CSS, useOSFonts } from "@/components/landing/os/OSKit";
  *   <iframe src="https://mfunding.net/start?product=advance&campaign=SYN-RT-2026-001">
  *
  * `product` (one of the five, else an advance) and `campaign` come from the query
- * string. `next=1west` makes it a partner page: after the six answers the visitor
- * is sent on to our co-branded 1 West application (a fixed address — the query
- * string can name it, never supply it). The host page hears two messages, neither with anything about the person:
+ * string. `next=1west` or `next=giggle` makes it a partner page: after the six
+ * answers the visitor is sent on to that partner's application (a fixed address
+ * in START_NEXT — the query string can name it, never supply it).
+ *
+ * The host page hears two messages, neither with anything about the person:
  *   { type: "mfunding:application-started" }        fire the conversion event
  *   { type: "mfunding:start-height", height }       size the iframe to the form
  *

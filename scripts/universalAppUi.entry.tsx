@@ -16,10 +16,10 @@ import { MemoryRouter } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider } from "@/lib/theme-context";
 import StartPage from "@/pages/StartPage";
-import StartApplicationForm, { FINISH_LABEL, NEXT_HEADLINE, NEXT_LABEL, PARTNER_LINE, type StartOutcome } from "@/components/application/StartApplicationForm";
+import StartApplicationForm, { FINISH_LABEL, NEXT_HEADLINE, NEXT_LABEL, type StartOutcome } from "@/components/application/StartApplicationForm";
 import ApplyPage from "@/pages/ApplyPage";
 import { START_EXISTING } from "@/lib/applicationLinkClient";
-import { checkStart, composeCampaign, EMPTY_START, formatMoneyTyped, formatPhoneTyped, nextFromQuery, productFromQuery, startBody, START_NEXT, START_NEXT_CAMPAIGN, START_PRODUCTS, type StartProduct } from "@/lib/startApplication";
+import { checkStart, composeCampaign, EMPTY_START, formatMoneyTyped, formatPhoneTyped, nextFromQuery, partnerLine, productFromQuery, startBody, START_NEXT, START_NEXT_CAMPAIGN, START_PRODUCTS, type StartNext, type StartProduct } from "@/lib/startApplication";
 
 const html = (el: ReactElement) => renderToStaticMarkup(el);
 const LENDING = /loan|lend|borrow/i;
@@ -98,7 +98,7 @@ const applyPage = (mode?: "legacy" | "both" | "universal", url = "/apply") => ht
 const seen = (markup: string) => markup.replace(/<(style|script)[^>]*>[\s\S]*?<\/\1>/g, " ").replace(/<[^>]+>/g, " ");
 const count = (s: string, re: RegExp) => (s.match(re) ?? []).length;
 
-const partnerForm = (outcome?: StartOutcome, product?: StartProduct) => html(<StartApplicationForm next="1west" product={product} initialOutcome={outcome} />);
+const partnerForm = (outcome?: StartOutcome, product?: StartProduct, next: StartNext = "1west") => html(<StartApplicationForm next={next} product={product} initialOutcome={outcome} />);
 const startPage = (url: string) => html(<MemoryRouter initialEntries={[url]}><StartPage /></MemoryRouter>);
 
 export const checks: Check[] = [
@@ -112,7 +112,7 @@ export const checks: Check[] = [
         }
         const form = partnerForm(undefined, product);
         expect(form.includes("Start your funding request"), "the partner heading is the neutral one");
-        expect(seen(form).includes("After you submit, you&#x27;ll continue to an application provided by our funding partner, 1 West.") && PARTNER_LINE.endsWith("1 West."), "the partner line is under the button");
+        expect(seen(form).includes("After you submit, you&#x27;ll continue to an application provided by our funding partner, 1 West.") && partnerLine("1west").endsWith("1 West."), "the partner line is under the button");
         expect(form.indexOf("sa-partner\"") > form.indexOf("<button"), "the partner line comes after the button");
       }
       const page = startPage("/start?next=1west&product=term_loan");
@@ -138,12 +138,48 @@ export const checks: Check[] = [
     },
   },
   {
+    name: "gig page (next=giggle): the tracked address exactly, its own words and labels, no lending word, nothing of the visitor's added",
+    run: () => {
+      const dest = START_NEXT.giggle;
+      expect(dest === "https://flash.gigglefinance.com/frontend/home?flash_channel_id=679&flash_campaign_id=128&plid=146720", `the tracked address was changed: ${dest}`);
+      expect(Object.keys(START_NEXT).join() === "1west,giggle", "the named destinations");
+      const asHtml = dest.replace(/&/g, "&amp;");
+      for (const product of [undefined, "term_loan"] as const) {
+        for (const o of START_OUTCOMES) {
+          const out = partnerForm(o, product, "giggle");
+          expect(!LENDING.test(out), `gig form (${product ?? "default"}, ${o?.kind ?? "form"}) says a lending word: ${around(out, LENDING)}`);
+        }
+      }
+      const form = partnerForm(undefined, undefined, "giggle");
+      const read = seen(form);
+      expect(read.includes("Funding for self-employed and gig workers"), "the gig heading");
+      expect(read.includes("Business or trade name (your own name is fine)") && !/>Business name</.test(form), "the business question is relabelled");
+      expect(read.includes("Monthly income deposited") && !read.includes("Monthly revenue"), "the revenue question is relabelled");
+      expect(read.includes("After you submit, you&#x27;ll continue to an application provided by our funding partner, Giggle Finance.") && !read.includes("1 West"), "the gig partner line");
+      expect(count(form, /data-question=/g) === 6, "still six questions");
+      expect(!/credit|approv|\b24\b|\b48\b|same day|\brate|up to|\$\d/i.test(read.replace(/express written consent[\s\S]*?Terms/, "")), "a claim about amounts, speed, credit or approval");
+      for (const o of [START_OUTCOMES[1], START_OUTCOMES[2]]) {
+        const out = partnerForm(o, undefined, "giggle");
+        expect(out.includes(`<a href="${asHtml}" target="_top"`) && out.includes(NEXT_LABEL) && out.includes("Giggle Finance"), `${o!.kind}: no continue link to the tracked address`);
+        expect(count(out, /href="https?:/g) === 1 && !out.includes(FINISH_LABEL) && !out.includes("<form"), `${o!.kind}: something other than the one link is offered`);
+      }
+      expect(partnerForm(START_OUTCOMES[5], undefined, "giggle").includes("<form") && !partnerForm(START_OUTCOMES[5], undefined, "giggle").includes(asHtml), "a failed send does not forward");
+      // The 1 West page keeps the usual labels, and its address has nothing after it.
+      const west = partnerForm();
+      expect(/>Business name</.test(west) && seen(west).includes("Monthly revenue") && !west.includes("Giggle"), "the relabels leaked into the 1 West page");
+      const page = startPage("/start?next=giggle&utm_source=fb&campaign=X&product=sba");
+      expect(page.includes("Giggle Finance") && !LENDING.test(page) && !page.includes("gigglefinance.com"), "the /start page in gig mode");
+      expect(composeCampaign(null, "", START_NEXT_CAMPAIGN.giggle) === "lp-gig", "the gig campaign when none is given");
+    },
+  },
+  {
     name: "partner page: only the named key is honoured — an address in the query string is ignored",
     run: () => {
       expect(nextFromQuery("?next=1west") === "1west", "the named key");
-      for (const bad of ["?next=https://evil.example", "?next=//evil.example", "?next=1WEST", "?next=", "?next=constructor", "?next=__proto__", ""]) expect(nextFromQuery(bad) === null, `"${bad}" was honoured`);
+      expect(nextFromQuery("?next=giggle") === "giggle", "the second named key");
+      for (const bad of ["?next=https://evil.example", "?next=//evil.example", "?next=1WEST", "?next=Giggle", "?next=gigglefinance", "?next=https://flash.gigglefinance.com/frontend/home", "?next=", "?next=constructor", "?next=__proto__", ""]) expect(nextFromQuery(bad) === null, `"${bad}" was honoured`);
       const evil = startPage("/start?next=https%3A%2F%2Fevil.example");
-      expect(!/evil\.example|1 West|1west/.test(evil) && evil.includes("Send my request"), "an address as next changed the page");
+      expect(!/evil\.example|1 West|1west|Giggle/.test(evil) && evil.includes("Send my request"), "an address as next changed the page");
       expect(composeCampaign(null, "", START_NEXT_CAMPAIGN["1west"]) === "lp-1west-partner", "the partner campaign when none is given");
       expect(composeCampaign(null, "?campaign=LP-9", "lp-1west-partner") === "LP-9" && composeCampaign(null, "?utm_source=fb", "lp-1west-partner") === "lp-1west-partner | utm fb", "a given campaign wins; utm values still follow");
     },

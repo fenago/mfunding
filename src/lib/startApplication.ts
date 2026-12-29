@@ -30,9 +30,28 @@ export const START_WORDS: Record<StartProduct, { heading: string }> = {
  * address is used exactly as written: nothing is added to it, so nothing about
  * the visitor or the campaign leaves with them.
  */
-export const START_NEXT = { "1west": "https://mfunding.1west.com/intro" } as const;
+export const START_NEXT = {
+  "1west": "https://mfunding.1west.com/intro",
+  // Every parameter stays exactly as written — `plid` is the only thing that credits us.
+  giggle: "https://flash.gigglefinance.com/frontend/home?flash_channel_id=679&flash_campaign_id=128&plid=146720",
+} as const;
 export type StartNext = keyof typeof START_NEXT;
-export const START_NEXT_CAMPAIGN: Record<StartNext, string> = { "1west": "lp-1west-partner" };
+export const START_NEXT_CAMPAIGN: Record<StartNext, string> = { "1west": "lp-1west-partner", giggle: "lp-gig" };
+/**
+ * The words of each partner page. Both are advances to the visitor's eye: no
+ * lending word, and no claim about amounts, speed, credit or approval. A label
+ * left out is the form's usual one.
+ */
+export const START_NEXT_WORDS: Record<StartNext, { partner: string; heading: string; business?: string; revenue?: string }> = {
+  "1west": { partner: "1 West", heading: "Start your funding request" },
+  giggle: {
+    partner: "Giggle Finance",
+    heading: "Funding for self-employed and gig workers",
+    business: "Business or trade name (your own name is fine)",
+    revenue: "Monthly income deposited",
+  },
+};
+export const partnerLine = (next: StartNext) => `After you submit, you'll continue to an application provided by our funding partner, ${START_NEXT_WORDS[next].partner}.`;
 export function nextFromQuery(search: string): StartNext | null {
   const n = new URLSearchParams(search).get("next");
   return n !== null && Object.prototype.hasOwnProperty.call(START_NEXT, n) ? (n as StartNext) : null;

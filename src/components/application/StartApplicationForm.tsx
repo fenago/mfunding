@@ -14,7 +14,7 @@ import TcpaConsent from "@/components/ui/TcpaConsent";
 import { recordConsent } from "@/lib/consent";
 import { startApplication, START_EXISTING, type StartResult } from "@/lib/applicationLinkClient";
 import {
-  checkStart, composeCampaign, EMPTY_START, formatMoneyTyped, formatPhoneTyped, startBody, START_FIELD_HINT, START_NEXT, START_NEXT_CAMPAIGN, START_WORDS,
+  checkStart, composeCampaign, EMPTY_START, formatMoneyTyped, formatPhoneTyped, startBody, START_FIELD_HINT, partnerLine, START_NEXT, START_NEXT_CAMPAIGN, START_NEXT_WORDS, START_WORDS,
   type StartAnswers, type StartField, type StartNext, type StartProduct,
 } from "@/lib/startApplication";
 import { SUPPORT_PHONE, SUPPORT_TEL } from "./MerchantApplicationView";
@@ -23,7 +23,6 @@ import { SUPPORT_PHONE, SUPPORT_TEL } from "./MerchantApplicationView";
 export const STARTED_MESSAGE = { type: "mfunding:application-started" } as const;
 export const FINISH_LABEL = "Finish my application now (about 3 minutes)";
 /** Partner mode (`next`): said under the button, and after a submit that went through. */
-export const PARTNER_LINE = "After you submit, you'll continue to an application provided by our funding partner, 1 West.";
 export const NEXT_HEADLINE = "Thanks — taking you to the application now…";
 export const NEXT_LABEL = "Continue to the application";
 const NEXT_AFTER_MS = 1500;
@@ -63,6 +62,7 @@ function tellHost() {
 export default function StartApplicationForm({ product: asked = "advance", campaign = null, heading, subheading, next = null, start = startApplication, initialOutcome }: Props) {
   const product: StartProduct = next ? "advance" : asked;
   const onward = next ? START_NEXT[next] : null;
+  const words = next ? START_NEXT_WORDS[next] : null;
   const [a, setA] = useState<StartAnswers>(EMPTY_START);
   const [trap, setTrap] = useState("");
   const [sending, setSending] = useState(false);
@@ -129,7 +129,7 @@ export default function StartApplicationForm({ product: asked = "advance", campa
         <style>{SA_CSS}</style>
         <div className="sa-card sa-done" role="status">
           <h2 className="sa-h">{NEXT_HEADLINE}</h2>
-          <p className="sa-sub">We have your details. The next step is an application provided by our funding partner, 1 West.</p>
+          <p className="sa-sub">We have your details. The next step is an application provided by our funding partner, {words?.partner}.</p>
           <a href={onward} target="_top" rel="noopener" className="sa-btn">{NEXT_LABEL}</a>
         </div>
       </div>
@@ -177,7 +177,7 @@ export default function StartApplicationForm({ product: asked = "advance", campa
     <div className="sa-root" data-start-state={outcome?.kind ?? "form"}>
       <style>{SA_CSS}</style>
       <form className="sa-card" onSubmit={submit} noValidate>
-        <h2 className="sa-h">{heading ?? START_WORDS[product].heading}</h2>
+        <h2 className="sa-h">{heading ?? words?.heading ?? START_WORDS[product].heading}</h2>
         <p className="sa-sub">{subheading ?? <>A few quick answers and we&rsquo;ll take it from there. <strong>No upfront fees.</strong></>}</p>
 
         {q("name", "Your name", ["owner_first_name", "owner_last_name"],
@@ -185,7 +185,7 @@ export default function StartApplicationForm({ product: asked = "advance", campa
             <input id="sa-name" className={cls("owner_first_name")} value={a.first} onChange={(e) => set("first", e.target.value, "owner_first_name")} placeholder="First" aria-label="First name" autoComplete="given-name" maxLength={120} />
             <input className={cls("owner_last_name")} value={a.last} onChange={(e) => set("last", e.target.value, "owner_last_name")} placeholder="Last" aria-label="Last name" autoComplete="family-name" maxLength={120} />
           </div>)}
-        {q("business", "Business name", ["business_legal_name"],
+        {q("business", words?.business ?? "Business name", ["business_legal_name"],
           <input id="sa-business" className={cls("business_legal_name")} value={a.business} onChange={(e) => set("business", e.target.value, "business_legal_name")} autoComplete="organization" maxLength={120} />)}
         {q("mobile", "Mobile number", ["owner_phone"],
           <input id="sa-mobile" className={cls("owner_phone")} type="tel" inputMode="tel" value={a.phone} onChange={(e) => set("phone", formatPhoneTyped(e.target.value), "owner_phone")} placeholder="(555) 555-5555" autoComplete="tel-national" />)}
@@ -195,7 +195,7 @@ export default function StartApplicationForm({ product: asked = "advance", campa
           <div className="sa-money"><span aria-hidden>$</span>
             <input id="sa-amount" className={cls("amount_requested")} inputMode="numeric" value={a.amount} onChange={(e) => set("amount", formatMoneyTyped(e.target.value), "amount_requested")} placeholder="50,000" autoComplete="off" />
           </div>)}
-        {q("revenue", "Monthly revenue", ["monthly_revenue"],
+        {q("revenue", words?.revenue ?? "Monthly revenue", ["monthly_revenue"],
           <div className="sa-money"><span aria-hidden>$</span>
             <input id="sa-revenue" className={cls("monthly_revenue")} inputMode="numeric" value={a.revenue} onChange={(e) => set("revenue", formatMoneyTyped(e.target.value), "monthly_revenue")} placeholder="40,000" autoComplete="off" />
           </div>)}
@@ -218,7 +218,7 @@ export default function StartApplicationForm({ product: asked = "advance", campa
         <button type="submit" className="sa-btn" disabled={sending}>
           {sending ? "Sending…" : outcome?.kind === "network" ? "Try again" : "Send my request"}
         </button>
-        {onward && <p className="sa-fine sa-partner">{PARTNER_LINE}</p>}
+        {next && <p className="sa-fine sa-partner">{partnerLine(next)}</p>}
       </form>
     </div>
   );
