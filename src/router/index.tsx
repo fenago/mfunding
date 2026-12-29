@@ -105,6 +105,7 @@ const UccMachineGuidePage = lazyWithReload(() => import("../pages/admin/UccMachi
 const SetterGuidePage = lazyWithReload(() => import("../pages/admin/SetterGuidePage.tsx"));
 const CallScriptPage = lazyWithReload(() => import("../pages/admin/CallScriptPage.tsx"));
 const CampaignsPage = lazyWithReload(() => import("../pages/admin/CampaignsPage.tsx"));
+const CampaignScorecardPage = lazyWithReload(() => import("../pages/admin/CampaignScorecardPage.tsx"));
 const LeadBudgetCalculatorPage = lazyWithReload(() => import("../pages/admin/LeadBudgetCalculatorPage.tsx"));
 const FunderDirectoryPage = lazyWithReload(() => import("../pages/admin/FunderDirectoryPage.tsx"));
 const FunderMatrixPage = lazyWithReload(() => import("../pages/admin/FunderMatrixPage.tsx"));
@@ -540,6 +541,14 @@ export const routes: RouteObject[] = [
                 path: "campaigns",
                 element: <AdminOnlyProtectedRoute />,
                 children: [{ index: true, element: <CampaignsPage /> }],
+              },
+              // Campaign Scorecard — every campaign against ONE funnel with cost per
+              // lead / profit per lead headline (admin + super_admin; the RPC gates
+              // on is_admin_or_super in its body).
+              {
+                path: "scorecard",
+                element: <AdminOnlyProtectedRoute />,
+                children: [{ index: true, element: <CampaignScorecardPage /> }],
               },
               // Lead-buying budget calculator (super_admin only)
               {

@@ -224,6 +224,7 @@ const navGroups: NavGroup[] = [
       { name: "Cold Email Planner", path: "/admin/cold-email", icon: RocketLaunchIcon, roles: ADMIN },
       { name: "Lead Import", path: "/admin/lead-import", icon: ArrowUpTrayIcon, roles: ADMIN },
       { name: "Campaigns", path: "/admin/campaigns", icon: MegaphoneIcon, roles: ADMIN },
+      { name: "Campaign Scorecard", path: "/admin/scorecard", icon: ChartBarSquareIcon, roles: ADMIN },
       { name: "Sequences", path: "/admin/sequences", icon: ArrowPathRoundedSquareIcon, roles: OPS },
       { name: "Lead Tools", path: "/admin/lead-tools", icon: WrenchScrewdriverIcon, roles: OPS },
       { name: "Referrals", path: "/admin/referrals", icon: UserPlusIcon, roles: ADMIN },

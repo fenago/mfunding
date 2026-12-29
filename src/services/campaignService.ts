@@ -81,9 +81,21 @@ export interface Campaign {
   // Which slice of the Lead Machine this campaign was minted from. Written by the
   // creator in the push panel; see DIAL_SOURCE_SHAPE below.
   dial_source: Record<string, unknown>;
+  // Campaign Scorecard (migration 20261229a). Optional so existing create flows
+  // that build a full CampaignInput keep compiling; the DB defaults them.
+  servicing_mode?: ServicingMode;
+  points?: number;
+  utm_source?: string | null;
+  utm_medium?: string | null;
+  utm_campaign?: string | null;
+  utm_content?: string | null;
+  attribution_tag?: string | null;
   created_at: string;
   updated_at: string;
 }
+
+/** broker = full fee, co_broker = 50%, referral = 25% (shares editable in scorecard_settings). */
+export type ServicingMode = "broker" | "co_broker" | "referral";
 
 export type CampaignInput = Omit<Campaign, "id" | "code" | "created_at" | "updated_at">;
 
