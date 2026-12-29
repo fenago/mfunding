@@ -891,6 +891,37 @@ Deno.test("start: a filled honeypot looks like success and creates nothing", asy
   } finally { net.restore(); }
 });
 
+Deno.test("start: months in business is optional — left out or blank it stays null (never 0); given, it is still checked", async () => {
+  for (const blank of [undefined, null, "", "   "]) {
+    const db = stubDb(emptyBook());
+    const net = stubFetch(GHL_START);
+    try {
+      const body: Row = { ...START, time_in_business_months: blank };
+      if (blank === undefined) delete body.time_in_business_months;
+      const r = await page(db, body);
+      assertEquals(r.body.ok, true, `${JSON.stringify(blank)}: ${JSON.stringify(r.body)}`);
+      assertEquals(typeof r.body.url, "string");
+      assertEquals(db.tables.mca_applications.length, 1);
+      assertEquals(db.tables.mca_applications[0].time_in_business_months ?? null, null, "a blank became a number");
+    } finally { net.restore(); }
+  }
+  for (const bad of [3.5, -1, "soon", 5000, true, {}]) {
+    const db = stubDb(emptyBook());
+    const net = stubFetch(GHL_START);
+    try {
+      const r = await page(db, { ...START, time_in_business_months: bad } as Row);
+      assertEquals([r.body.ok, r.body.reason, r.body.invalid], [false, "invalid", ["time_in_business_months"]], JSON.stringify(bad));
+      assertEquals(db.writes.length, 0);
+    } finally { net.restore(); }
+  }
+  const db = stubDb(emptyBook());
+  const net = stubFetch(GHL_START);
+  try {
+    await page(db, { ...START, time_in_business_months: "0" });
+    assertEquals(db.tables.mca_applications[0].time_in_business_months, 0, "a real zero is an answer and is kept");
+  } finally { net.restore(); }
+});
+
 Deno.test("start: strict validation — each bad field is named and nothing is created", async () => {
   const bad: Array<[Row, string]> = [
     [{ product: "mca" }, "product"], [{ product: "asset_backed" }, "product"],

@@ -694,8 +694,12 @@ async function start(deps: PageDeps, body: Row, ip: string, now: Date): Promise<
   if (amount === null) invalid.push("amount_requested");
   const revenue = numberIn(body.monthly_revenue, 0, 100_000_000);
   if (revenue === null) invalid.push("monthly_revenue");
-  const months = numberIn(body.time_in_business_months, 0, 2_400, true);
-  if (months === null) invalid.push("time_in_business_months");
+  // Optional (owner, 2026-12-29: the public form asks six questions). Left out or
+  // blank, the column stays null — never 0, which would read as "not open yet" —
+  // and the staff Qualify step still asks for it. Given, it is checked as before.
+  const hasMonths = body.time_in_business_months !== undefined && body.time_in_business_months !== null && str(body.time_in_business_months) !== "";
+  const months = hasMonths ? numberIn(body.time_in_business_months, 0, 2_400, true) : null;
+  if (hasMonths && months === null) invalid.push("time_in_business_months");
   const hasScore = body.credit_score_self_reported !== undefined && body.credit_score_self_reported !== null && str(body.credit_score_self_reported) !== "";
   const score = hasScore ? numberIn(body.credit_score_self_reported, 300, 850, true) : null;
   if (hasScore && score === null) invalid.push("credit_score_self_reported");
