@@ -56,6 +56,8 @@ import { STAGE_ORDER, fieldDomId, sortFlags } from "../applicationPreview/tokens
 import { BTN, BTN_PRIMARY, CARD, H2, MUTED, TwoStepButton } from "../applicationPreview/ui";
 import { mirrorToRecord, readApplication, saveApplication } from "./applicationStore";
 import { liveSteps } from "./liveSteps";
+import { statementsRequestLine } from "./statementsRequest";
+import useApplicationSignatures from "@/hooks/useApplicationSignatures";
 
 const PRODUCTS = Object.keys(PRODUCT_LABELS) as UProduct[];
 const PRODUCT_KEY = "product_requested";
@@ -381,6 +383,8 @@ export default function UniversalApplication({ dealId, onClose, onSaved, onSent,
     [pickProduct, scheduleSave],
   );
 
+  const signatureIds = useMemo(() => [dealId], [dealId]);
+  const signatures = useApplicationSignatures(signatureIds);
   const linkStatus: LinkStatus | null = status && status !== "loading" && status.kind === "ok" ? status.status : null;
   const fresh = phase.kind === "ready" && phase.loaded.fresh;
 
@@ -622,10 +626,27 @@ export default function UniversalApplication({ dealId, onClose, onSaved, onSent,
     </div>
   );
 
+  // "Not requested yet" is only said once the signature has been READ BACK as signed.
+  // Unknown or unreadable is not signed, so nothing is said on a guess.
+  const stLine = statementsRequestLine(linkStatus?.statementsRequest ?? null, signatures.signatureFor(dealId).kind === "signed", when);
+  const ST_TONE = { good: "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-100", wait: "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-100", bad: "border-red-300 bg-red-50 text-red-900 dark:border-red-700 dark:bg-red-900/30 dark:text-red-100", unknown: "border-gray-300 bg-gray-100 text-gray-800 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100" } as const;
   const signSlot = d && (
-    <p className="mt-2 text-xs text-gray-800 dark:text-gray-200">
-      The merchant signs <strong>the {d.signable === "advance" ? "advance" : "loan"} application</strong>. It carries the tax ID, the owner's details and the broker disclosure. {SSN_NOTE}.
-    </p>
+    <div className="mt-2 space-y-2">
+      <p className="text-xs text-gray-800 dark:text-gray-200">
+        The merchant signs <strong>the {d.signable === "advance" ? "advance" : "loan"} application</strong>. It carries the tax ID, the owner's details and the broker disclosure. {SSN_NOTE}.
+      </p>
+      {stLine && (
+        <p className={`rounded border px-2 py-1 text-xs font-semibold ${ST_TONE[stLine.tone]}`}>
+          {stLine.tone === "bad" ? "✗ " : stLine.tone === "good" ? "✓ " : ""}
+          {stLine.text}
+          {stLine.quote && (
+            <span className="mt-0.5 block font-normal">
+              {stLine.quoteSource}: “{stLine.quote}”
+            </span>
+          )}
+        </p>
+      )}
+    </div>
   );
 
   const title = deal?.customer?.business_name?.trim() || (typeof answers.business_legal_name === "string" ? answers.business_legal_name : "") || "Application";

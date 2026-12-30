@@ -14,6 +14,7 @@ import { fieldsFor, PRODUCT_LABELS, type FieldDef, type UProduct } from "@/lib/u
 import { confirmSigned, CONFIRM_AT_MS, forgetToken, looksLikeToken, recallToken, rememberToken, REMEMBERED_TOKEN_KEY, mergeSignFacts, parseDelivery, parsePageLoad, parseSend, parseSignFacts, signState, parseStart, parseStatus, type ApplicationPageApi, type Gap, type PageLoad, type Primitive } from "@/lib/applicationLinkClient";
 import { liveSteps, AFTER_SIGNING, NOT_CHECKED } from "@/components/admin/application/liveSteps";
 import { stageStatus } from "@/lib/universalApp";
+import { parseStatementsRequest, statementsRequestLine, type StatementsRequest } from "@/components/admin/application/statementsRequest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { readFileSync } from "node:fs";
 import ConsentBanner from "@/components/ConsentBanner";
@@ -795,6 +796,57 @@ export const checks: Check[] = [
       // A credit name can never reach advance paper, and an unknown product falls back to the server's own label.
       expect(!draw(pageFor("term_loan", "advance")).includes("Momentum Term"), "a credit name on advance paper");
       expect(draw({ ...pageFor("advance", "neutral"), product: "something_new", productLabel: "Something new" }).includes("Test Co LLC · Something new"), "an unknown product lost the server's label");
+    },
+  },
+  {
+    name: "statements request: one line, and only what was read back is claimed",
+    run: () => {
+      const fmt = (iso: string | null) => (iso ? "Dec 29, 3:00 PM" : null);
+      const base: StatementsRequest = { state: "sent", at: "2026-12-29T15:00:00Z", source: "edge", sentTo: "owner@example.com", delivery: "confirmed", deliveryDetail: "GoHighLevel email record status: delivered.", detail: "Sent to owner@example.com." };
+      const line = (over: Partial<StatementsRequest>, signed = true) => statementsRequestLine({ ...base, ...over }, signed, fmt);
+
+      const ok = line({});
+      expect(ok?.text === "Bank statements requested — sent to owner@example.com Dec 29, 3:00 PM · delivered" && ok.tone === "good", `sent+confirmed: ${ok?.text}`);
+      const un = line({ delivery: "unconfirmed" });
+      expect(un?.text.endsWith("· delivery not confirmed") && un.tone === "wait" && !/· delivered/.test(un.text), `unconfirmed must not say delivered: ${un?.text}`);
+      const bounced = line({ delivery: "failed", deliveryDetail: "GoHighLevel email record status: bounced — GoHighLevel's reason: “550 mailbox unavailable”." });
+      expect(bounced?.tone === "bad" && bounced.text.endsWith("· delivery failed") && bounced.quote?.includes("550 mailbox unavailable"), `failed delivery: ${JSON.stringify(bounced)}`);
+      for (const d of ["unreadable", null, "something new"]) {
+        const l = line({ delivery: d });
+        expect(l?.text.endsWith("· could not check delivery") && l.tone === "unknown" && !/· delivered/.test(l.text), `delivery ${d} must read as could-not-check: ${l?.text}`);
+      }
+      const noEmail = line({ sentTo: null, at: null });
+      expect(noEmail?.text === "Bank statements requested · delivered", `missing address/time are left out, not invented: ${noEmail?.text}`);
+
+      const ghl = line({ state: "found_existing", source: "ghl_existing", sentTo: null });
+      expect(ghl?.text === "Bank statements requested by the GoHighLevel email Dec 29, 3:00 PM · delivered", `found_existing: ${ghl?.text}`);
+      const skipped = line({ state: "skipped", delivery: null });
+      expect(skipped?.text === "Statements already on file — no request sent" && skipped.tone === "good", `skipped: ${skipped?.text}`);
+      const failed = line({ state: "failed", delivery: null, detail: "GoHighLevel refused the email (HTTP 422)." });
+      expect(failed?.tone === "bad" && failed.text === "Statements request NOT sent" && failed.quote === "GoHighLevel refused the email (HTTP 422).", `failed: ${JSON.stringify(failed)}`);
+      const claimed = line({ state: "claimed", delivery: null });
+      expect(claimed?.tone === "wait" && /being sent/.test(claimed.text) && !/delivered|sent to/.test(claimed.text), `claimed is not a send: ${claimed?.text}`);
+
+      const unreadable = line({ state: "unreadable", delivery: null, detail: "Could not read the statements request: timeout" }, false);
+      expect(unreadable?.text === "Could not read whether statements were requested" && unreadable.tone === "unknown" && unreadable.quote?.includes("timeout"), `unreadable: ${JSON.stringify(unreadable)}`);
+      expect(!/not requested/i.test(unreadable!.text), "unreadable must never read as not requested");
+      const odd = line({ state: "brand_new_state", delivery: null });
+      expect(odd?.text === "Could not read whether statements were requested", "a state this screen does not know is could-not-read, not a guess");
+
+      expect(line({ state: "none", delivery: null }, false) === null, "nothing before the signature");
+      const after = line({ state: "none", delivery: null }, true);
+      expect(after?.text === "Bank statements: not requested yet" && after.tone === "wait", `none after signature: ${after?.text}`);
+      expect(statementsRequestLine(null, true, fmt) === null, "an older server that sends nothing shows nothing");
+    },
+  },
+  {
+    name: "statements request: read additively from the status answer",
+    run: () => {
+      const st = { ok: true, link: { state: "open" }, delivery: null };
+      expect(parseStatus(st)?.statementsRequest === null, "absent → null");
+      const got = parseStatus({ ...st, statementsRequest: { state: "sent", at: "2026-12-29T15:00:00Z", source: "edge", sentTo: "owner@example.com", delivery: "confirmed", deliveryDetail: "d", detail: "x" } })?.statementsRequest;
+      expect(got?.state === "sent" && got.sentTo === "owner@example.com" && got.delivery === "confirmed", "present → parsed");
+      expect(parseStatementsRequest("nope") === null && parseStatementsRequest({ at: "x" }) === null, "not an object with a state → null");
     },
   },
 ];

@@ -16,6 +16,7 @@
 import supabase from "@/supabase";
 import { parseEdgeError } from "./edgeError";
 import { readOnFile, type OnFile } from "./universalAppStorage";
+import { parseStatementsRequest, type StatementsRequest } from "@/components/admin/application/statementsRequest";
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
@@ -58,6 +59,8 @@ export type LinkStatus = {
   deliveryDetail: string | null;
   /** Anything the server wants said alongside the status. */
   note: string | null;
+  /** The automatic bank-statements request. null = the server did not say (an older server) — show nothing. */
+  statementsRequest: StatementsRequest | null;
   /** null = the server sent no steps. */
   steps: ServerStep[] | null;
 };
@@ -104,6 +107,7 @@ export function parseStatus(data: unknown): LinkStatus | null {
   return {
     link, url: str(data.url), gapCount: numOrNull(data.gapCount),
     delivery: parseDelivery(data.delivery), deliveryDetail: str(data.deliveryDetail), note: str(data.note),
+    statementsRequest: parseStatementsRequest(data.statementsRequest),
     steps: parseSteps(data.steps),
   };
 }
