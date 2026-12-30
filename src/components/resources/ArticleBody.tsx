@@ -7,6 +7,11 @@
 //     (javascript:, data:, …) is printed as plain text with no link
 //   · external links open in a new tab with rel="noopener noreferrer"
 //   · the page keeps ONE <h1> (the title): a "# heading" in a body renders as <h2>
+//   · pictures: ![alt](/guides/name-480x640.svg "optional caption") on a line of its own
+//     becomes a <figure>. The alt text is required, the address must be a same-site
+//     path or https, and anything else prints nothing at all. The size is read from the
+//     end of the file name (-<width>x<height>) so the page keeps the space free before
+//     the picture loads; a name without a size gets a fixed 3:2 box.
 //
 // Old plain-text bodies still read correctly: blank lines make paragraphs, a single
 // newline is kept as a line break, and indented lines are NOT turned into code blocks.
@@ -50,9 +55,77 @@ function ArticleLink({ href, children }: { href?: string; children?: ReactNode }
   return <a href={url}>{children}</a>; // mailto:, tel:, #anchor, relative
 }
 
+// ─── pictures ─────────────────────────────────────────────────────────────────
+
+/** A picture address we allow: a same-site path ("/guides/x.svg") or https. Else "". */
+export function safeImageUrl(raw: string | null | undefined): string {
+  const url = safeUrl(raw);
+  if (/^https:\/\//i.test(url)) return url;
+  if (url.startsWith("/") && !url.startsWith("//") && !url.includes("\\")) return url;
+  return "";
+}
+
+/** The size written at the end of a file name: "/guides/chart-480x640.svg" → 480 × 640. */
+export function imageSize(url: string): { width: number; height: number } | null {
+  const m = url.split(/[?#]/)[0].match(/-(\d{2,4})x(\d{2,4})\.(?:svg|png|jpe?g|webp|avif|gif)$/i);
+  if (!m) return null;
+  const width = Number(m[1]);
+  const height = Number(m[2]);
+  return width > 0 && height > 0 ? { width, height } : null;
+}
+
+function ArticleImage({ src, alt, title, block }: { src?: string; alt?: string; title?: string; block: boolean }) {
+  const url = safeImageUrl(src);
+  const text = (alt ?? "").trim();
+  // No address we allow, or no description of the picture: print nothing.
+  if (!url || !text) return null;
+  const size = imageSize(url);
+  const img = size ? (
+    <img className="osart-img" src={url} alt={text} loading="lazy" decoding="async" width={size.width} height={size.height} />
+  ) : (
+    <img className="osart-img osart-img-box" src={url} alt={text} loading="lazy" decoding="async" />
+  );
+  // A picture in the middle of a sentence stays inline (a <figure> may not sit inside a <p>).
+  if (!block) {
+    return <img className="osart-img-inline" src={url} alt={text} loading="lazy" decoding="async" width={size?.width} height={size?.height} />;
+  }
+  const caption = (title ?? "").trim();
+  return (
+    <figure className="osart-figure" style={size ? { maxWidth: Math.round(size.width * 1.25) } : undefined}>
+      {img}
+      {caption && <figcaption className="osart-caption">{caption}</figcaption>}
+    </figure>
+  );
+}
+
 // ─── remark plugins (tiny, local) ─────────────────────────────────────────────
 
-interface MdNode { type: string; value?: string; children?: MdNode[] }
+interface MdNode {
+  type: string;
+  value?: string;
+  children?: MdNode[];
+  data?: { hProperties?: Record<string, unknown> };
+}
+
+/** A picture on a line of its own leaves its paragraph and is marked as a figure. */
+function remarkFigures() {
+  const walk = (node: MdNode) => {
+    if (!node.children) return;
+    node.children = node.children.map((child) => {
+      if (child.type === "paragraph" && child.children) {
+        const real = child.children.filter((c) => !(c.type === "text" && !(c.value ?? "").trim()) && c.type !== "break");
+        if (real.length === 1 && real[0].type === "image") {
+          const image = real[0];
+          image.data = { ...image.data, hProperties: { ...image.data?.hProperties, "data-figure": "1" } };
+          return image;
+        }
+      }
+      walk(child);
+      return child;
+    });
+  };
+  return (tree: MdNode) => walk(tree);
+}
 
 /** Keep a single newline inside a paragraph as a line break, so plain-text bodies keep their lines. */
 function remarkKeepLineBreaks() {
@@ -82,7 +155,7 @@ function remarkNoIndentedCode(this: { data: () => Record<string, unknown> }) {
   list.push({ disable: { null: ["codeIndented"] } });
 }
 
-const REMARK_PLUGINS = [remarkGfm, remarkNoIndentedCode, remarkKeepLineBreaks] as ComponentProps<typeof Markdown>["remarkPlugins"];
+const REMARK_PLUGINS = [remarkGfm, remarkNoIndentedCode, remarkFigures, remarkKeepLineBreaks] as ComponentProps<typeof Markdown>["remarkPlugins"];
 
 // ─── elements ─────────────────────────────────────────────────────────────────
 
@@ -95,9 +168,9 @@ const COMPONENTS: Components = {
   h5: ({ children }) => <h4 className="osart-h4">{children}</h4>,
   h6: ({ children }) => <h4 className="osart-h4">{children}</h4>,
   a: ({ href, children }) => <ArticleLink href={href}>{children}</ArticleLink>,
-  img: ({ src, alt }) => {
-    const url = safeUrl(typeof src === "string" ? src : "");
-    return url ? <img className="osart-img" src={url} alt={alt ?? ""} loading="lazy" /> : <span>{alt}</span>;
+  img: (props) => {
+    const p = props as { src?: unknown; alt?: string; title?: string; "data-figure"?: string };
+    return <ArticleImage src={typeof p.src === "string" ? p.src : ""} alt={p.alt} title={p.title} block={p["data-figure"] === "1"} />;
   },
   // Wide tables scroll sideways inside their own box instead of stretching the page on a phone.
   table: ({ children }) => (
@@ -123,7 +196,8 @@ export default function ArticleBody({ body }: { body: string }) {
 /** Markdown marks removed, so the string is the words a reader sees. */
 function plainText(md: string): string {
   return md
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    // A picture's description is not text printed on the page: leave it out.
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/^\s*>\s?/gm, "")
     .replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/gm, "")
@@ -179,7 +253,9 @@ export function extractFaqs(body: string): { question: string; answer: string }[
 /** Every link address written in the body, as router paths where same-site ("/apply", "tel:…", "https://…"). */
 export function bodyLinks(body: string): string[] {
   const out: string[] = [];
-  for (const m of body.matchAll(/\]\(\s*<?([^)\s>]+)/g)) {
+  // Links only: a picture's address ("![…](…)") is not somewhere the reader can go.
+  const links = body.replace(/!\[[^\]]*\]\([^)]*\)/g, " ");
+  for (const m of links.matchAll(/\]\(\s*<?([^)\s>]+)/g)) {
     const url = safeUrl(m[1]);
     if (url) out.push(internalPath(url) ?? url);
   }

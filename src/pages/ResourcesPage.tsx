@@ -10,6 +10,7 @@ import OSFooter from "../components/landing/os/OSFooter";
 import { listPublishedPosts, type BlogPost } from "../services/blogService";
 import SEO from "../components/seo/SEO";
 import { getPrerenderData } from "../lib/prerenderData";
+import { safeImageUrl } from "../components/resources/ArticleBody";
 
 export default function ResourcesPage() {
   useOSFonts();
@@ -59,11 +60,15 @@ export default function ResourcesPage() {
           <div className="osres-note os-mono">No articles filed yet — check back soon.</div>
         ) : (
           <div className="osres-grid" role="list">
-            {posts.map((p, i) => (
+            {posts.map((p, i) => {
+              // A same-site path or https only, as in the article itself.
+              const cover = safeImageUrl(p.cover_image_url);
+              return (
               <Link key={p.id} to={`/resources/${p.slug}`} className="osres-card" role="listitem">
-                {p.cover_image_url && (
+                {cover && (
                   <span className="osres-cover">
-                    <img src={p.cover_image_url} alt={p.title} loading="lazy" width={640} height={360} />
+                    {/* The card's title is printed right below, so the cover is decorative here. */}
+                    <img src={cover} alt="" loading="lazy" decoding="async" width={1200} height={630} />
                   </span>
                 )}
                 <span className="osres-body">
@@ -81,7 +86,8 @@ export default function ResourcesPage() {
                   </span>
                 </span>
               </Link>
-            ))}
+              );
+            })}
           </div>
         )}
       </OSSection>
@@ -116,7 +122,7 @@ const CSS = `
 .osres-card:hover{border-color:rgba(22,217,146,.35);transform:translateY(-3px)}
 .osres-card:hover::before{opacity:1}
 
-.osres-cover{display:block;position:relative;aspect-ratio:16/9;overflow:hidden;background:var(--panel2)}
+.osres-cover{display:block;position:relative;aspect-ratio:1200/630;overflow:hidden;background:var(--panel2);border-bottom:1px solid var(--hair)}
 .osres-cover img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .3s}
 .osres-card:hover .osres-cover img{transform:scale(1.04)}
 
