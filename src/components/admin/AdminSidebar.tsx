@@ -142,18 +142,120 @@ const CLOSER_LENS_PATHS = new Set<string>([
 // whitelist in canSee(), and all role gating are unchanged by the regroup.
 const navGroups: NavGroup[] = [
   {
-    // Daily — the everyday work surface. A pure setter (role "closer") sees their
-    // whole world in this one group (Playbook, Texts, Setter Perf, Setter Guide,
-    // Calendar, Cheat Sheet, My Profile); everyone else gets the full set.
+    // Daily — the floor's everyday work surface. Everything a pure setter sees lives here.
     title: "Daily",
     items: [
       { name: "Revenue Playbook", path: "/admin/playbooks", icon: MapIcon, roles: OPS },
+      // Processor — whole-pipeline daily workspace. Visibility is NOT role-based:
+      // it's gated in canSee() on isProcessor OR isSuperAdmin only (see below).
+      { name: "Processor", path: "/admin/processor", icon: QueueListIcon, roles: OPS },
+      { name: "Calendar", path: "/admin/calendar", icon: CalendarDaysIcon, roles: OPS },
+      { name: "Deals", path: "/admin/deals", icon: DocumentTextIcon, roles: OPS },
+      // Dashboard — managers only; the closer lens lands on the Revenue Playbook.
+      { name: "Dashboard", path: "/admin", icon: HomeIcon, roles: ADMIN },
+      // Call Script — the Easy Financing Script, the company's PRIMARY call
+      // script. Read live mid-call, so it sits next to the Setter Guide and
+      // carries the same pure-setter canSee exception.
+      { name: "Call Script", path: "/admin/call-script", icon: ChatBubbleBottomCenterTextIcon, roles: OPS },
+      // Funder Cheat Sheet — which funder gets the deal in front of you. OPS
+      // (closers included) + lens: the reference they work off on every submission.
+      { name: "Funder Cheat Sheet", path: "/admin/cheat-sheet", icon: PuzzlePieceIcon, roles: OPS },
+      // Product Lines — what we sell. Sits next to the cheat sheet on purpose:
+      // a closer picks the PRODUCT first and the funder second.
+      { name: "Product Lines", path: "/admin/products", icon: Squares2X2Icon, roles: OPS },
+      // Setter Performance — the dial-floor scorecard (reads WAVV). OPS + lens.
+      { name: "Setter Performance", path: "/admin/setter-performance", icon: ChartBarSquareIcon, roles: OPS },
+      // Campaign Scorecard — every campaign against one funnel (CPL + profit/lead).
+      // Owner request 12/29: EVERYBODY sees it (incl. pure setters via canSee).
+      // Read-only below super_admin; the RPCs return campaign totals only.
+      { name: "Campaign Scorecard", path: "/admin/scorecard", icon: PresentationChartBarIcon, roles: OPS },
+      // Setter Guide — day-one onboarding read; pure setters reach it via a canSee
+      // exception (the one doc they must open before their first live call).
+      { name: "Setter Guide", path: "/admin/setter-guide", icon: LifebuoyIcon, roles: OPS },
       // Ask — the general read-only chat over the whole business (setters,
       // submissions, product fit, funders). admin + super_admin ONLY: canSee()
       // gates it on the exact role, because `employee` is folded into "admin"
       // for nav purposes and must NOT see it. The route + the edge function
       // enforce the same audience.
       { name: "Ask", path: "/admin/ask", icon: SparklesIcon, roles: ADMIN },
+      // My Profile — self-service name/address/1099 edit. Kept in Daily so a pure
+      // setter sees a single clean group; also reachable from the user card below.
+      { name: "My Profile", path: "/admin/my-profile", icon: UserCircleIcon, roles: OPS },
+    ],
+  },
+  {
+    // Growth — is the site found, what people search for, campaigns, outreach and lead vendors (owner regroup 2026-12-29).
+    title: "Growth",
+    items: [
+      { name: "Site Performance", path: "/admin/site-performance", icon: PresentationChartLineIcon, roles: ADMIN },
+      { name: "Keywords", path: "/admin/keywords", icon: DocumentMagnifyingGlassIcon, roles: ADMIN },
+      { name: "Campaigns", path: "/admin/campaigns", icon: MegaphoneIcon, roles: ADMIN },
+      { name: "Email (Instantly)", path: "/admin/email", icon: EnvelopeIcon, roles: ADMIN },
+      { name: "Cold Email Planner", path: "/admin/cold-email", icon: RocketLaunchIcon, roles: ADMIN },
+      // Blog editor. SUPER to match its route guard (the menu used to offer it to roles the route refuses).
+      { name: "Resources (blog)", path: "/admin/resources", icon: BookOpenIcon, roles: SUPER },
+      { name: "Lead Tools", path: "/admin/lead-tools", icon: WrenchScrewdriverIcon, roles: OPS },
+      { name: "Marketing Vendors", path: "/admin/marketing", icon: MegaphoneIcon, roles: SUPER },
+      { name: "Vendor Scorecard", path: "/admin/marketing/scorecard", icon: ChartBarSquareIcon, roles: SUPER },
+      { name: "Live Transfer Leads", path: "/admin/marketing/live-transfers", icon: PhoneArrowUpRightIcon, roles: SUPER },
+      { name: "Lead Lists & Data", path: "/admin/marketing/lead-lists", icon: WrenchScrewdriverIcon, roles: SUPER },
+      // Text Message Administration (bridge health / message log / opt-out audit)
+      // — removed from the menu with the inbox above, per "not for anybody".
+      // Still reachable at /admin/text-messages/admin.
+      { name: "Lead Sources", path: "/admin/lead-sources", icon: SignalIcon, roles: SUPER },
+      // One entry for both partners — the page has a Synergy | Lead Tycoons switcher,
+      // and isActive() prefix-matches so /admin/lead-partner/lead-tycoons stays highlighted.
+      { name: "Lead Partners", path: "/admin/lead-partner", icon: BuildingOffice2Icon, roles: ADMIN },
+      { name: "Budget Planner", path: "/admin/lead-budget", icon: CalculatorIcon, roles: SUPER },
+      { name: "Live Transfer ROI", path: "/admin/live-transfer-roi", icon: PhoneArrowUpRightIcon, roles: SUPER },
+    ],
+  },
+  {
+    // Deals & Merchants — the active-deal work surface.
+    title: "Deals & Merchants",
+    items: [
+      { name: "Customers", path: "/admin/customers", icon: UsersIcon, roles: OPS },
+      { name: "Comms", path: "/admin/comms", icon: ChatBubbleLeftRightIcon, roles: OPS },
+      { name: "Doc Review", path: "/admin/documents", icon: DocumentMagnifyingGlassIcon, roles: OPS },
+      // Funder instructions — OPS (closers included) because the person who
+      // sends submissions is a closer, and this queue has to be in front of her.
+      { name: "Funder Instructions", path: "/admin/funder-instructions", icon: EnvelopeOpenIcon, roles: OPS },
+      // Product Fit — which line is best for a deal, from its bank statements.
+      // Admin-only: it reads verified underwriting metrics (money wall).
+      { name: "Product Fit", path: "/admin/product-fit", icon: ScaleIcon, roles: ADMIN },
+      // Application preview — the universal application, as a PREVIEW that sends
+      // and saves nothing. Admin-only until the owner has tested it.
+      { name: "Application preview", path: "/admin/application-preview", icon: BeakerIcon, roles: ADMIN },
+      { name: "Old Application Links", path: "/admin/application-links", icon: DocumentTextIcon, roles: ADMIN },
+      { name: "Renewals", path: "/admin/renewals", icon: ArrowPathIcon, roles: OPS },
+    ],
+  },
+  {
+    // Funders — the funder relationships and how they perform.
+    title: "Funders",
+    items: [
+      { name: "Lenders", path: "/admin/lenders", icon: BuildingLibraryIcon, roles: ADMIN },
+      { name: "Lender Catalog", path: "/admin/lender-catalog", icon: RectangleStackIcon, roles: ADMIN },
+      { name: "Funder Directory", path: "/admin/funder-directory", icon: BuildingLibraryIcon, roles: ADMIN },
+      { name: "Funder Contacts", path: "/admin/funder-contacts", icon: UserGroupIcon, roles: ADMIN },
+      { name: "Funder Approval Matrix", path: "/admin/funder-matrix", icon: TableCellsIcon, roles: ADMIN },
+      // SUPER to match the /admin/analytics route guard.
+      { name: "Funder Performance", path: "/admin/analytics/lenders", icon: BuildingLibraryIcon, roles: SUPER },
+    ],
+  },
+  {
+    // Lists & Dialing — where dial lists are built, cleaned and pushed to the floor.
+    title: "Lists & Dialing",
+    items: [
+      // Lead Machine — purchased-list pipeline (upload CSV → filter → tag → push to
+      // VibeReach for the dialer). Feeds the same dial floor as the UCC Harvester.
+      { name: "Lead Machine", path: "/admin/lead-machine", icon: DocumentArrowUpIcon, roles: ADMIN },
+      // UCC Harvester — the outbound UCC lead engine dashboard (operational
+      // console; its explainer is "UCC Harvester — Guide" below).
+      { name: "UCC Harvester", path: "/admin/ph-ucc", icon: RectangleStackIcon, roles: ADMIN },
+      // UCC Harvester — Guide — the sibling explainer (Source → Match → Build →
+      // Skip-Trace → Activate). OPS reference material every staff role reads.
+      { name: "UCC Harvester — Guide", path: "/admin/ucc-machine-guide", icon: CircleStackIcon, roles: OPS },
       // ── TEXT MESSAGES: REMOVED FROM THE MENU (owner, 2026-09-22) ──────────
       // "Please remove text messaging from the menu. I don't want to show it for
       // anybody." Both the inbox and the System → Text Message Administration
@@ -170,159 +272,72 @@ const navGroups: NavGroup[] = [
       // Data Hygiene — smart lists + skip-trace / enrich / phone validation before
       // a book hits the floor. ADMIN (managers); also visible through the lens.
       { name: "Data Hygiene", path: "/admin/data-hygiene", icon: CircleStackIcon, roles: ADMIN },
-      // Setter Performance — the dial-floor scorecard (reads WAVV). OPS + lens.
-      { name: "Setter Performance", path: "/admin/setter-performance", icon: ChartBarSquareIcon, roles: OPS },
-      // Setter Guide — day-one onboarding read; pure setters reach it via a canSee
-      // exception (the one doc they must open before their first live call).
-      { name: "Setter Guide", path: "/admin/setter-guide", icon: LifebuoyIcon, roles: OPS },
-      // Campaign Scorecard — every campaign against one funnel (CPL + profit/lead).
-      // Owner request 12/29: EVERYBODY sees it (incl. pure setters via canSee).
-      // Read-only below super_admin; the RPCs return campaign totals only.
-      { name: "Campaign Scorecard", path: "/admin/scorecard", icon: PresentationChartBarIcon, roles: OPS },
-      // Call Script — the Easy Financing Script, the company's PRIMARY call
-      // script. Read live mid-call, so it sits next to the Setter Guide and
-      // carries the same pure-setter canSee exception.
-      { name: "Call Script", path: "/admin/call-script", icon: ChatBubbleBottomCenterTextIcon, roles: OPS },
-      { name: "Calendar", path: "/admin/calendar", icon: CalendarDaysIcon, roles: OPS },
-      // Processor — whole-pipeline daily workspace. Visibility is NOT role-based:
-      // it's gated in canSee() on isProcessor OR isSuperAdmin only (see below).
-      { name: "Processor", path: "/admin/processor", icon: QueueListIcon, roles: OPS },
-      { name: "Deals", path: "/admin/deals", icon: DocumentTextIcon, roles: OPS },
-      // Funder Cheat Sheet — which funder gets the deal in front of you. OPS
-      // (closers included) + lens: the reference they work off on every submission.
-      { name: "Funder Cheat Sheet", path: "/admin/cheat-sheet", icon: PuzzlePieceIcon, roles: OPS },
-      // Product Lines — what we sell. Sits next to the cheat sheet on purpose:
-      // a closer picks the PRODUCT first and the funder second.
-      { name: "Product Lines", path: "/admin/products", icon: Squares2X2Icon, roles: OPS },
-      // Application preview — the universal application, as a PREVIEW that sends
-      // and saves nothing. Admin-only until the owner has tested it.
-      { name: "Application preview", path: "/admin/application-preview", icon: BeakerIcon, roles: ADMIN },
-      // Product Fit — which line is best for a deal, from its bank statements.
-      // Admin-only: it reads verified underwriting metrics (money wall).
-      { name: "Product Fit", path: "/admin/product-fit", icon: ScaleIcon, roles: ADMIN },
-      // My Profile — self-service name/address/1099 edit. Kept in Daily so a pure
-      // setter sees a single clean group; also reachable from the user card below.
-      { name: "My Profile", path: "/admin/my-profile", icon: UserCircleIcon, roles: OPS },
-    ],
-  },
-  {
-    // Lead Gen — every lead-sourcing console + tool (import / campaign / outreach).
-    title: "Lead Gen",
-    items: [
-      // PH Setters — the outbound-setter console. ADMIN + super; admins with a
-      // closer row see it through the lens.
-      { name: "PH Setters", path: "/admin/ph-setters", icon: PhoneArrowUpRightIcon, roles: ADMIN },
-      // UCC Harvester — the outbound UCC lead engine dashboard (operational
-      // console; its explainer is "UCC Harvester — Guide" below).
-      { name: "UCC Harvester", path: "/admin/ph-ucc", icon: RectangleStackIcon, roles: ADMIN },
-      // Lead Machine — purchased-list pipeline (upload CSV → filter → tag → push to
-      // VibeReach for the dialer). Feeds the same dial floor as the UCC Harvester.
-      { name: "Lead Machine", path: "/admin/lead-machine", icon: DocumentArrowUpIcon, roles: ADMIN },
       // Dialing Machine — the lists→dialer one-pager. OPS: rewritten for
       // VibeReach + WAVV, so setters can read it again.
       { name: "Dialing Machine", path: "/admin/dialing-machine", icon: ShareIcon, roles: OPS },
-      // UCC Harvester — Guide — the sibling explainer (Source → Match → Build →
-      // Skip-Trace → Activate). OPS reference material every staff role reads.
-      { name: "UCC Harvester — Guide", path: "/admin/ucc-machine-guide", icon: CircleStackIcon, roles: OPS },
-      // One entry for both partners — the page has a Synergy | Lead Tycoons switcher,
-      // and isActive() prefix-matches so /admin/lead-partner/lead-tycoons stays highlighted.
-      { name: "Lead Partners", path: "/admin/lead-partner", icon: BuildingOffice2Icon, roles: ADMIN },
-      { name: "Email (Instantly)", path: "/admin/email", icon: EnvelopeIcon, roles: ADMIN },
-      { name: "Cold Email Planner", path: "/admin/cold-email", icon: RocketLaunchIcon, roles: ADMIN },
-      { name: "Lead Import", path: "/admin/lead-import", icon: ArrowUpTrayIcon, roles: ADMIN },
-      { name: "Campaigns", path: "/admin/campaigns", icon: MegaphoneIcon, roles: ADMIN },
-      { name: "Sequences", path: "/admin/sequences", icon: ArrowPathRoundedSquareIcon, roles: OPS },
-      { name: "Lead Tools", path: "/admin/lead-tools", icon: WrenchScrewdriverIcon, roles: OPS },
-      { name: "Referrals", path: "/admin/referrals", icon: UserPlusIcon, roles: ADMIN },
     ],
   },
   {
-    // Funder Network — the funder relationships (ADMIN manage these even with a
-    // closer row; pure closers never see them via the roles array).
-    title: "Funder Network",
+    // Money — revenue, commissions, payroll and the economics.
+    title: "Money",
     items: [
-      { name: "Lenders", path: "/admin/lenders", icon: BuildingLibraryIcon, roles: ADMIN },
-      { name: "Lender Catalog", path: "/admin/lender-catalog", icon: RectangleStackIcon, roles: ADMIN },
-      { name: "Funder Directory", path: "/admin/funder-directory", icon: BuildingLibraryIcon, roles: ADMIN },
-      { name: "Funder Approval Matrix", path: "/admin/funder-matrix", icon: TableCellsIcon, roles: ADMIN },
-      { name: "Funder Contacts", path: "/admin/funder-contacts", icon: UserGroupIcon, roles: ADMIN },
-    ],
-  },
-  {
-    // Pipeline & Comms — the active-deal work surface.
-    title: "Pipeline & Comms",
-    items: [
-      { name: "Customers", path: "/admin/customers", icon: UsersIcon, roles: OPS },
-      { name: "Comms", path: "/admin/comms", icon: ChatBubbleLeftRightIcon, roles: OPS },
-      { name: "Doc Review", path: "/admin/documents", icon: DocumentMagnifyingGlassIcon, roles: OPS },
-      // Funder instructions — OPS (closers included) because the person who
-      // sends submissions is a closer, and this queue has to be in front of her.
-      { name: "Funder Instructions", path: "/admin/funder-instructions", icon: EnvelopeOpenIcon, roles: OPS },
-      { name: "Renewals", path: "/admin/renewals", icon: ArrowPathIcon, roles: OPS },
-      { name: "Task Board", path: "/admin/todos", icon: ClipboardDocumentListIcon, roles: ADMIN },
-      // Closer Documents — OPS + lens: a closer opens this to read/e-sign their OWN
-      // docs; the manager view (every closer's status) renders only for admin/super.
-      { name: "Closer Documents", path: "/admin/closer-docs", icon: DocumentTextIcon, roles: OPS },
-    ],
-  },
-  {
-    // Insights — dashboards, analytics + all money/commission reporting.
-    title: "Insights",
-    items: [
-      // Dashboard — managers only; the closer lens lands on the Revenue Playbook.
-      { name: "Dashboard", path: "/admin", icon: HomeIcon, roles: ADMIN },
-      { name: "Analytics", path: "/admin/analytics", icon: ChartBarSquareIcon, roles: SUPER },
-      { name: "Funder Performance", path: "/admin/analytics/lenders", icon: BuildingLibraryIcon, roles: ADMIN },
-      { name: "Real-Time", path: "/admin/analytics/realtime", icon: SignalIcon, roles: SUPER },
-      { name: "Unit Economics (MCA)", path: "/admin/unit-economics", icon: CalculatorIcon, roles: SUPER },
-      { name: "Unit Economics (VCF)", path: "/admin/unit-economics-vcf", icon: CalculatorIcon, roles: SUPER },
-      { name: "Live Transfer ROI", path: "/admin/live-transfer-roi", icon: PhoneArrowUpRightIcon, roles: SUPER },
       // Owner-only: pipeline + funded commission, measured funnel conversion vs target.
       { name: "Revenue & Commission", path: "/admin/revenue", icon: ReceiptPercentIcon, roles: SUPER },
       { name: "Commissions", path: "/admin/commissions", icon: BanknotesIcon, roles: SUPER },
+      // Owner-only: the weekly payroll run — hours, hourly rates, what's been paid.
+      { name: "Time & Pay", path: "/admin/time-pay", icon: ClockIcon, roles: SUPER },
       // Personal money views (OPS + lens): a closer checks their own book/comp.
       { name: "My Earnings", path: "/admin/my-earnings", icon: BanknotesIcon, roles: OPS },
       { name: "Closer Comp", path: "/admin/closer-comp", icon: ReceiptPercentIcon, roles: OPS },
+      { name: "Analytics", path: "/admin/analytics", icon: ChartBarSquareIcon, roles: SUPER },
+      { name: "Real-Time", path: "/admin/analytics/realtime", icon: SignalIcon, roles: SUPER },
+      { name: "Unit Economics (MCA)", path: "/admin/unit-economics", icon: CalculatorIcon, roles: SUPER },
+      { name: "Unit Economics (VCF)", path: "/admin/unit-economics-vcf", icon: CalculatorIcon, roles: SUPER },
     ],
   },
   {
-    // System — super-admin config, team/network admin, marketing-vendor admin, and
-    // the reference/training library. (Resources/Documentation/Strategy are OPS and
-    // in the lens; R&D is ADMIN + lens — the rest are super-admin only.)
-    title: "System",
+    // Team & Reference — people, their papers, and the reading material.
+    title: "Team & Reference",
     items: [
-      { name: "System Health", path: "/admin/system", icon: HeartIcon, roles: ADMIN },
-      { name: "Site Performance", path: "/admin/site-performance", icon: PresentationChartLineIcon, roles: ADMIN },
-      { name: "Keywords", path: "/admin/keywords", icon: DocumentMagnifyingGlassIcon, roles: ADMIN },
-      { name: "Settings", path: "/admin/settings", icon: Cog6ToothIcon, roles: SUPER },
-      { name: "Platform Config", path: "/admin/platform-config", icon: Cog6ToothIcon, roles: SUPER },
-      { name: "Integrations", path: "/admin/settings/integrations", icon: ArrowsRightLeftIcon, roles: SUPER },
-      { name: "Underwriting Settings", path: "/admin/underwriting-settings", icon: AdjustmentsHorizontalIcon, roles: SUPER },
-      { name: "Plaid", path: "/admin/plaid", icon: BanknotesIcon, roles: SUPER },
       { name: "Users", path: "/admin/users", icon: UsersIcon, roles: SUPER },
-      { name: "Compliance", path: "/admin/compliance", icon: ShieldExclamationIcon, roles: SUPER },
-      { name: "GHL Sync Log", path: "/admin/sync-log", icon: SignalIcon, roles: SUPER },
-      { name: "Old Application Links", path: "/admin/application-links", icon: DocumentTextIcon, roles: ADMIN },
-      // Text Message Administration (bridge health / message log / opt-out audit)
-      // — removed from the menu with the inbox above, per "not for anybody".
-      // Still reachable at /admin/text-messages/admin.
-      { name: "Lead Sources", path: "/admin/lead-sources", icon: SignalIcon, roles: SUPER },
-      { name: "Marketing Vendors", path: "/admin/marketing", icon: MegaphoneIcon, roles: SUPER },
-      { name: "Vendor Scorecard", path: "/admin/marketing/scorecard", icon: ChartBarSquareIcon, roles: SUPER },
-      { name: "Live Transfer Leads", path: "/admin/marketing/live-transfers", icon: PhoneArrowUpRightIcon, roles: SUPER },
-      { name: "Lead Lists & Data", path: "/admin/marketing/lead-lists", icon: WrenchScrewdriverIcon, roles: SUPER },
-      { name: "Budget Planner", path: "/admin/lead-budget", icon: CalculatorIcon, roles: SUPER },
-      { name: "Business Model", path: "/admin/bmc", icon: RectangleGroupIcon, roles: SUPER },
       { name: "Closers", path: "/admin/closers", icon: UserGroupIcon, roles: SUPER },
-      { name: "Sub-ISOs", path: "/admin/sub-isos", icon: BuildingOffice2Icon, roles: SUPER },
-      // Owner-only: the weekly payroll run — hours, hourly rates, what's been paid.
-      { name: "Time & Pay", path: "/admin/time-pay", icon: ClockIcon, roles: SUPER },
-      { name: "Resources", path: "/admin/resources", icon: BookOpenIcon, roles: OPS },
+      // Closer Documents — OPS + lens: a closer opens this to read/e-sign their OWN
+      // docs; the manager view (every closer's status) renders only for admin/super.
+      { name: "Closer Documents", path: "/admin/closer-docs", icon: DocumentTextIcon, roles: OPS },
+      { name: "Task Board", path: "/admin/todos", icon: ClipboardDocumentListIcon, roles: ADMIN },
       // Documentation — every staff role reads it. OPS also covers `employee`,
       // which is mapped onto the "admin" NavRole below.
       { name: "Documentation", path: "/admin/docs", icon: AcademicCapIcon, roles: OPS },
       // Strategy — sales doctrine. Closers NEED it, so OPS + in the lens.
       { name: "Strategy", path: "/admin/strategy", icon: LightBulbIcon, roles: OPS },
+    ],
+  },
+  {
+    // System — health, integrations and configuration.
+    title: "System",
+    items: [
+      { name: "System Health", path: "/admin/system", icon: HeartIcon, roles: ADMIN },
+      { name: "GHL Sync Log", path: "/admin/sync-log", icon: SignalIcon, roles: SUPER },
+      { name: "Integrations", path: "/admin/settings/integrations", icon: ArrowsRightLeftIcon, roles: SUPER },
+      { name: "Plaid", path: "/admin/plaid", icon: BanknotesIcon, roles: SUPER },
+      { name: "Settings", path: "/admin/settings", icon: Cog6ToothIcon, roles: SUPER },
+      { name: "Platform Config", path: "/admin/platform-config", icon: Cog6ToothIcon, roles: SUPER },
+      { name: "Underwriting Settings", path: "/admin/underwriting-settings", icon: AdjustmentsHorizontalIcon, roles: SUPER },
+      { name: "Compliance", path: "/admin/compliance", icon: ShieldExclamationIcon, roles: SUPER },
+    ],
+  },
+  {
+    // Archive — pages with no data or no current use (audit 2026-12-29: empty tables, superseded tools, static plans). Hidden nowhere else; nothing is deleted and every route still works.
+    title: "Archive",
+    items: [
+      { name: "Lead Import", path: "/admin/lead-import", icon: ArrowUpTrayIcon, roles: ADMIN },
+      { name: "Sequences", path: "/admin/sequences", icon: ArrowPathRoundedSquareIcon, roles: OPS },
+      // PH Setters — the outbound-setter console. ADMIN + super; admins with a
+      // closer row see it through the lens.
+      { name: "PH Setters", path: "/admin/ph-setters", icon: PhoneArrowUpRightIcon, roles: ADMIN },
+      { name: "Referrals", path: "/admin/referrals", icon: UserPlusIcon, roles: ADMIN },
+      { name: "Sub-ISOs", path: "/admin/sub-isos", icon: BuildingOffice2Icon, roles: SUPER },
+      { name: "Business Model", path: "/admin/bmc", icon: RectangleGroupIcon, roles: SUPER },
       // R&D — the owner's strategic build-out game plan. ADMIN + lens.
       { name: "R&D", path: "/admin/rnd", icon: BeakerIcon, roles: ADMIN },
     ],
@@ -341,14 +356,16 @@ export default function AdminSidebar() {
   // A saved preference always wins over this default.
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(() => {
     const defaultCollapsed: Record<string, boolean> = {
-      "Lead Gen": true,
-      "Funder Network": true,
-      "Pipeline & Comms": true,
-      Insights: true,
+      "Deals & Merchants": true,
+      Funders: true,
+      "Lists & Dialing": true,
+      Money: true,
+      "Team & Reference": true,
       System: true,
+      Archive: true,
     };
     try {
-      const saved = localStorage.getItem("adminSidebarGroups");
+      const saved = localStorage.getItem("adminSidebarGroups.v2");
       return saved ? (JSON.parse(saved) as Record<string, boolean>) : defaultCollapsed;
     } catch {
       return defaultCollapsed;
@@ -383,7 +400,7 @@ export default function AdminSidebar() {
   }, [isCollapsed]);
 
   useEffect(() => {
-    localStorage.setItem("adminSidebarGroups", JSON.stringify(collapsedGroups));
+    localStorage.setItem("adminSidebarGroups.v2", JSON.stringify(collapsedGroups));
   }, [collapsedGroups]);
 
   const handleSignOut = async () => {
