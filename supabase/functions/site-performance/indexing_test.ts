@@ -12,7 +12,8 @@ import type { ProviderError, Secrets, ToolResult } from "./tools.ts";
 const BING_KEY = "0123456789abcdef0123456789abcdef";
 // The real pauses (1.5 s before every Bing call, 8 s after a throttle) are not waited out here.
 const REAL_PACING = { ...bingPacing };
-const fastPacing = () => Object.assign(bingPacing, REAL_PACING, { pauseMs: 0, backoffMs: 0 });
+// The per-reading page caps are lifted here so the ordering tests see every page; the cap has its own test below.
+const fastPacing = () => Object.assign(bingPacing, REAL_PACING, { pauseMs: 0, backoffMs: 0, urlInfoPerRun: 999, trafficPerRun: 999 });
 fastPacing();
 const U = (p: string) => `https://mfunding.net${p}`;
 

@@ -446,7 +446,12 @@ const BING_URL_CODES = [7, 8, 11];
 /** Bing's pacing. Mutable so the tests do not have to wait; nothing else changes it. */
 export const bingPacing = {
   /** Pause before every Bing call. Bing answered ThrottleHost after ~16 calls made three at a time (live, 2026-12-29). */
-  pauseMs: 1500,
+  pauseMs: 4000,
+  /** Pages asked per reading. LIVE, 2026-12-29: even one call every 1.5 s drew ThrottleHost after about six
+   *  GetUrlInfo calls, two hours after the previous Bing use. So each reading asks a few pages and the rest wait
+   *  their turn (stalest first); reaching this cap is the plan, not an error. */
+  urlInfoPerRun: 6,
+  trafficPerRun: 3,
   /** Wait this long after a throttle answer, then ask the same thing once more. */
   backoffMs: 8000,
   /** After a throttle, pauses grow to at most this. */
@@ -562,7 +567,7 @@ async function askBing(s: Secrets, key: string, site: string, rows: IndexingRow[
   let reached = 0;
   let failures = 0;
   for (const row of queue) {
-    if (abort || outOfTime()) break;
+    if (abort || outOfTime() || reached >= bingPacing.urlInfoPerRun) break;
     reached++;
     const at = new Date().toISOString();
     try {
@@ -589,7 +594,7 @@ async function askBing(s: Secrets, key: string, site: string, rows: IndexingRow[
     .sort((a, b) => (a.bing.traffic_at ? Date.parse(a.bing.traffic_at) : 0) - (b.bing.traffic_at ? Date.parse(b.bing.traffic_at) : 0));
   let trafficReached = 0;
   for (const row of wanting) {
-    if (abort || outOfTime()) break;
+    if (abort || outOfTime() || trafficReached >= bingPacing.trafficPerRun) break;
     trafficReached++;
     const at = new Date().toISOString();
     let traffic: BingUrl["traffic"];
