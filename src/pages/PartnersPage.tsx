@@ -13,6 +13,7 @@ import { OS_CSS, useOSFonts, OSSection, Eyebrow, Display, Lede } from "../compon
 import OSNav from "../components/landing/os/OSNav";
 import OSFooter from "../components/landing/os/OSFooter";
 import supabase from "../supabase";
+import { trackLead } from "../lib/measure";
 import { PARTNER_TYPES, type PartnerPath } from "../services/referralService";
 
 const PATH_OPTIONS: { value: PartnerPath; label: string }[] = [
@@ -100,6 +101,7 @@ export default function PartnersPage() {
       if (error) throw new Error(error.message);
       if ((data as { error?: string })?.error) throw new Error((data as { error: string }).error);
       setSubmitted(true);
+      trackLead("partners", "partner_signup");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong. Please try again.");
     } finally {

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ChartBarSquareIcon,
@@ -7,6 +7,7 @@ import {
 } from "@heroicons/react/24/outline";
 import SEO from "../../components/seo/SEO";
 import supabase from "../../supabase";
+import { trackLead, trackToolComplete } from "../../lib/measure";
 import {
   AssessLayout,
   AssessHero,
@@ -65,6 +66,11 @@ export default function CashFlowGapAnalyzerPage() {
 
   const onResults = step >= 3;
 
+  // The result screen came up (before the contact form): a softer signal than a lead.
+  useEffect(() => {
+    if (onResults) trackToolComplete("cash_flow_gap_analyzer");
+  }, [onResults]);
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
@@ -87,6 +93,7 @@ export default function CashFlowGapAnalyzerPage() {
       if (error) throw new Error(error.message);
       if ((data as { error?: string })?.error) throw new Error((data as { error: string }).error);
       setUnlocked(true);
+      trackLead("assessment", "assess_cash_flow_gap");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong. Please try again.");
     } finally {

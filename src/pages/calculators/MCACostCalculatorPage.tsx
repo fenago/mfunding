@@ -8,6 +8,7 @@ import {
 } from "@heroicons/react/24/outline";
 import SEO from "../../components/seo/SEO";
 import supabase from "../../supabase";
+import { trackLead, trackToolComplete } from "../../lib/measure";
 import { OSSection } from "../../components/landing/os/OSKit";
 import {
   ToolShell,
@@ -89,6 +90,8 @@ export default function MCACostCalculatorPage() {
       if (submitError) throw new Error(submitError.message);
       if ((data as { error?: string })?.error) throw new Error((data as { error: string }).error);
       setUnlocked(true);
+      trackLead("calculator", "calc_advance_cost");
+      trackToolComplete("advance_cost_calculator"); // the result is only shown once the form is accepted
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong. Please try again.");
     } finally {

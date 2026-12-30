@@ -65,7 +65,7 @@ export default function BusinessLoansHubPage() {
       <OSSection tone="ink">
         <div className="hub-hero">
           <Eyebrow>BUSINESS FUNDING · 6 PRODUCTS</Eyebrow>
-          <Display>
+          <Display as="h1">
             FUNDING THAT FITS<br /><span className="os-go">YOUR SITUATION.</span>
           </Display>
           <Lede>

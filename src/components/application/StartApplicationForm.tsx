@@ -12,6 +12,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import TcpaConsent from "@/components/ui/TcpaConsent";
 import { recordConsent } from "@/lib/consent";
+import { isStartPath, trackLead } from "@/lib/measure";
 import { startApplication, START_EXISTING, type StartResult } from "@/lib/applicationLinkClient";
 import {
   checkStart, composeCampaign, EMPTY_START, formatMoneyTyped, formatPhoneTyped, startBody, START_FIELD_HINT, NO_FEE_LINE, partnerAfterLine, partnerLine, START_NEXT, START_NEXT_CAMPAIGN, START_NEXT_WORDS, START_WORDS,
@@ -98,6 +99,8 @@ export default function StartApplicationForm({ product: asked = "advance", campa
       setOutcome(r);
       if (r.kind === "invalid") setBad(new Set(r.fields));
       if (r.kind === "link") tellHost();
+      // A new application was accepted (not "existing", not the hidden-box trap). Fixed labels only.
+      if (r.kind === "link" && trap === "") trackLead(isStartPath(page) ? "start" : "apply", "start_application");
     } catch {
       setOutcome({ kind: "network" });
     } finally {

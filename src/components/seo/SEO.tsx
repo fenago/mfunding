@@ -110,7 +110,7 @@ export const SignUpPageSEO = () => (
   <SEO
     title="Create Your Account"
     description="Create a free Momentum Funding account to start your business funding application. Check your rate in minutes with no credit impact."
-    keywords="apply for business funding, MCA application, business loan application"
+    keywords="apply for business funding, MCA application, business funding application"
   />
 );
 

@@ -28,7 +28,7 @@ export default function RealEstateHubPage() {
       <OSSection tone="ink">
         <div className="re-hero">
           <Eyebrow>COMMERCIAL REAL ESTATE</Eyebrow>
-          <Display>
+          <Display as="h1">
             FINANCING THAT CLOSES<br /><span className="os-go">WHEN YOU NEED IT.</span>
           </Display>
           <Lede>

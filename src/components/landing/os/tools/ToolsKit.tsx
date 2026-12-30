@@ -50,7 +50,7 @@ export function ToolHero({
     <OSSection tone="ink">
       <div className="ost-herobox">
         <Eyebrow>{eyebrow}</Eyebrow>
-        <Display>{title}</Display>
+        <Display as="h1">{title}</Display>
         <Lede>{lede}</Lede>
       </div>
     </OSSection>

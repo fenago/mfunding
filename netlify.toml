@@ -23,11 +23,41 @@
   status = 301
   force = true
 
+# ── Prerendered pages (scripts/prerender.mjs) ───────────────────────────────
+# `npm run build` writes a real HTML file for every public information page:
+# dist/about.html, dist/business-loans/term-loans.html, … Netlify serves a file
+# that exists before it looks at any non-forced rule below, so "/about" answers
+# with dist/about.html and its own title, text and canonical. Routes with no
+# file (/admin, /portal, /auth, emailed deep links …) still fall through to the
+# rules below and get the plain app shell, dist/index.html.
+#
+# The home page is the one exception, because dist/index.html must stay the
+# plain shell that every app route is rewritten to. Its static copy is
+# dist/prerendered-home.html, and the two forced rules here pick the file for "/":
+#   1. the merchant portal host keeps the plain shell (its "/" is the portal,
+#      never the marketing page);
+#   2. every other host gets the prerendered home page.
+# ORDER MATTERS — Netlify takes the first match. Both need force = true: a file
+# (index.html) exists at "/", and without force a file always wins over a rule.
+[[redirects]]
+  from = "https://my.mfunding.net/"
+  to = "/index.html"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/"
+  to = "/prerendered-home.html"
+  status = 200
+  force = true
+
 # ── SPA routes ───────────────────────────────────────────────────────────────
 # One 200 rewrite per route in src/router/index.tsx. Netlify takes the FIRST
 # matching rule, and (because none of these is forced) a real file in dist/
-# always wins over a rule — so "/", /assets/*, /robots.txt, /sitemap.xml,
-# /programs/*.html etc. are served as files and never reach this list.
+# always wins over a rule — so /assets/*, /robots.txt, /sitemap.xml,
+# /programs/*.html and every prerendered page (see above) are served as files
+# and never reach this list. For a prerendered route the rule below is only the
+# fallback: it answers 200 with the shell if that page's file is ever missing.
 #
 # ADDING A ROUTE TO THE ROUTER? ADD IT HERE TOO. A route missing from this list
 # still renders (the 404 rule below serves index.html), but it answers HTTP 404,
@@ -100,6 +130,13 @@
   to = "/index.html"
   status = 200
 
+# The merchant's own application link (token in the path). It was missing from
+# this list, so it answered HTTP 404 while still drawing the page.
+[[redirects]]
+  from = "/application/:token"
+  to = "/index.html"
+  status = 200
+
 
 # Public marketing pages
 [[redirects]]
@@ -129,6 +166,14 @@
 
 [[redirects]]
   from = "/optin"
+  to = "/index.html"
+  status = 200
+
+# The embeddable start form. Normally served from dist/start.html (its own
+# <head>, empty body); this is the fallback and was missing, so /start used to
+# answer HTTP 404.
+[[redirects]]
+  from = "/start"
   to = "/index.html"
   status = 200
 

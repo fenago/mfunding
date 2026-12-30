@@ -66,7 +66,7 @@ export default function AboutPage() {
       <OSSection tone="ink">
         <div className="ab-herohead">
           <Eyebrow>ABOUT MOMENTUM</Eyebrow>
-          <Display>
+          <Display as="h1">
             BUILT FOR THE BUSINESSES THAT<br />
             <span className="os-go">KEEP AMERICA RUNNING.</span>
           </Display>
