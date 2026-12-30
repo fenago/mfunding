@@ -134,7 +134,7 @@ const CLOSER_LENS_PATHS = new Set<string>([
   "/admin/ucc-machine-guide", // 🔗 How the UCC Harvester Works — the sibling one-pager, every staff role
   "/admin/scorecard", // 📊 Campaign Scorecard — owner 12/29: every staff role sees it (read-only below super_admin)
   "/admin/setter-guide", // 🛟 Setter Onboarding Guide — day-one read, every staff role (and pure setters, see canSee)
-  "/admin/call-script", // 📞 Easy Financing Script — the primary call script, read live (and pure setters, see canSee)
+  "/admin/call-script", // 📞 Call Script — the one setter call script (src/data/setterCallScripts.tsx), read live (and pure setters, see canSee)
 ]);
 
 // NOTE: Grouping / order / collapsibility only. Every item keeps its exact
@@ -153,9 +153,10 @@ const navGroups: NavGroup[] = [
       { name: "Deals", path: "/admin/deals", icon: DocumentTextIcon, roles: OPS },
       // Dashboard — managers only; the closer lens lands on the Revenue Playbook.
       { name: "Dashboard", path: "/admin", icon: HomeIcon, roles: ADMIN },
-      // Call Script — the Easy Financing Script, the company's PRIMARY call
-      // script. Read live mid-call, so it sits next to the Setter Guide and
-      // carries the same pure-setter canSee exception.
+      // Call Script — the one setter call script (the outcome-ladder scripts in
+      // src/data/setterCallScripts.tsx; the Easy Financing transcription was
+      // retired 2026-12-29). Read live mid-call, so it sits next to the Setter
+      // Guide and carries the same pure-setter canSee exception.
       { name: "Call Script", path: "/admin/call-script", icon: ChatBubbleBottomCenterTextIcon, roles: OPS },
       // Funder Cheat Sheet — which funder gets the deal in front of you. OPS
       // (closers included) + lens: the reference they work off on every submission.
@@ -521,7 +522,7 @@ export default function AdminSidebar() {
       item.path !== "/admin/setter-guide" &&
       // Campaign Scorecard — owner 12/29: everybody sees how each campaign performs.
       item.path !== "/admin/scorecard" &&
-      // Call Script — the Easy Financing Script. A setter reads it live on every
+      // Call Script — the one setter call script. A setter reads it live on every
       // call, so it's on the setter's short list alongside the Setter Guide.
       item.path !== "/admin/call-script" &&
       item.path !== "/admin/cheat-sheet" &&

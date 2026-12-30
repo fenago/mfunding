@@ -58,6 +58,7 @@ import PortalAccessChip from "../../components/admin/PortalAccessChip";
 import PortalInviteButton from "../../components/admin/PortalInviteButton";
 import { DealDocumentsButton } from "../../components/admin/DealDocumentsModal";
 import TextMerchantPanel from "../../components/admin/TextMerchantPanel";
+import { SMS_AVAILABLE } from "../../lib/smsAvailability";
 import PlaybookTextSend from "../../components/admin/PlaybookTextSend";
 import AdHocSendMenu from "../../components/admin/AdHocSendMenu";
 import MerchantLinks from "../../components/admin/MerchantLinksMenu";
@@ -3017,7 +3018,9 @@ function ConnectBankBarChip({ dealId, customerId }: { dealId: string; customerId
       type="button"
       onClick={copy}
       disabled={busy}
-      title="Mint a secure Connect-Bank link and copy it — text it to the merchant. One ~60-second connect verifies revenue AND pulls their last ~6 months of bank statements straight from the bank (where the bank supports it), so there are no statement PDFs to chase."
+      title={`Mint a secure Connect-Bank link and copy it — ${
+        SMS_AVAILABLE ? "text it to the merchant" : "paste it into an email to the merchant"
+      }. One ~60-second connect verifies revenue AND pulls their last ~6 months of bank statements straight from the bank (where the bank supports it), so there are no statement PDFs to chase.`}
       className={`inline-flex items-center gap-1 text-[12px] font-medium px-2 py-0.5 rounded-full border transition-colors disabled:opacity-60 ${
         err
           ? "border-red-400 text-red-600 dark:text-red-400"

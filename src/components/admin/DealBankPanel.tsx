@@ -7,6 +7,7 @@ import {
 import supabase from "../../supabase";
 import { parseEdgeError } from "../../lib/edgeError";
 import { mintAndCopyConnectBankLink } from "../../lib/connectBank";
+import { SMS_AVAILABLE } from "../../lib/smsAvailability";
 import { getDealPlaidItem } from "../../services/portalService";
 import type { PlaidItem, PlaidItemStatus, PlaidStatementsStatus } from "../../services/portalService";
 
@@ -63,7 +64,7 @@ export default function DealBankPanel({ dealId, customerId }: Props) {
     setNote(null);
     try {
       await mintAndCopyConnectBankLink(dealId);
-      setNote({ ok: true, text: "🔗 Connect-Bank link copied — text it; they verify revenue in ~60s." });
+      setNote({ ok: true, text: `🔗 Connect-Bank link copied — ${SMS_AVAILABLE ? "text it" : "paste it into an email"}; they verify revenue in ~60s.` });
     } catch (e) {
       setNote({ ok: false, text: e instanceof Error ? e.message : "Could not create a Connect-Bank link." });
     } finally {
@@ -150,7 +151,7 @@ export default function DealBankPanel({ dealId, customerId }: Props) {
             <BuildingLibraryIcon className="w-6 h-6 text-gray-400 flex-shrink-0" />
             <span>
               <span className="font-medium text-gray-700 dark:text-gray-300">No bank connected yet.</span>{" "}
-              Copy the Connect-Bank link and text it to the merchant — a 60-second link that verifies
+              Copy the Connect-Bank link and {SMS_AVAILABLE ? "text" : "email"} it to the merchant — a 60-second link that verifies
               their revenue (no statements to chase).
             </span>
           </div>
@@ -159,7 +160,9 @@ export default function DealBankPanel({ dealId, customerId }: Props) {
             onClick={copyConnectLink}
             disabled={minting}
             className="inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 rounded-lg hover:bg-emerald-50 dark:hover:bg-emerald-900/20 disabled:opacity-50 disabled:cursor-not-allowed"
-            title="Mint a secure Connect-Bank link and copy it — text it to the merchant. One ~60-second connect verifies revenue AND pulls their last ~6 months of bank statements from the bank (where the bank supports it)."
+            title={`Mint a secure Connect-Bank link and copy it — ${
+              SMS_AVAILABLE ? "text it to the merchant" : "paste it into an email to the merchant"
+            }. One ~60-second connect verifies revenue AND pulls their last ~6 months of bank statements from the bank (where the bank supports it).`}
           >
             <BanknotesIcon className="w-4 h-4" />
             {minting ? "Creating link…" : "🔗 Copy connect link — revenue + statements"}

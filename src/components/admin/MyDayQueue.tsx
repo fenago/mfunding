@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BoltIcon, ArrowPathIcon, ChevronDownIcon, PhoneIcon, MagnifyingGlassIcon, XMarkIcon, StarIcon as StarOutline } from "@heroicons/react/24/outline";
 import { StarIcon as StarSolid } from "@heroicons/react/24/solid";
+import { isLinkVerdict, LINK_QUEUE_CARD } from "../../lib/applicationSendVerdict";
 import { getOpenDealsForQueue, updateDealStatus, fetchHandoffStates, fetchSendEvidence, fetchDialOrigins, originKeyToLeadSource, setHandoffDropFlag, STIPS_PENDING_STATUSES, type QueueDeal, type HandoffState } from "../../services/dealService";
 import { useUserProfile } from "../../context/UserProfileContext";
 import { useDealPins } from "../../hooks/useDealPins";
@@ -398,9 +399,20 @@ export function classify(deal: QueueDeal, now: number): Urgency | null {
   // nothing was actually sent, the clock is measuring the wrong thing entirely and
   // the case below issues the real instruction ("send the application") instead of
   // chasing stips for a document the merchant never received.
-  if (deal.status in staleCol && !(deal.status === "application_sent" && deal.send_evidence === "never_sent")) {
+  //
+  // An application that went out as a LINK has no stips to chase until the
+  // merchant finishes it, so its 3-day card says what is actually stuck (the
+  // link verdict's own sentence) — and where the link verdict is not a chase at
+  // all (a dead link, a link never emailed, a link read that failed) the clock
+  // is skipped the same way it is for never_sent.
+  const linkCard = deal.status === "application_sent" && isLinkVerdict(deal.send_evidence) ? LINK_QUEUE_CARD[deal.send_evidence] : null;
+  const skipStaleClock = deal.status === "application_sent" && (deal.send_evidence === "never_sent" || (linkCard !== null && !linkCard.chase));
+  if (deal.status in staleCol && !skipStaleClock) {
     const ts = deal[staleCol[deal.status]] as string | null;
     if (ts && now - Date.parse(ts) > 3 * DAY) {
+      if (linkCard) {
+        return { rank: 4, badge: "⏰ Application stale", why: `No movement in 3+ days. ${linkCard.why}`, since: ts, tone: "red" };
+      }
       return { rank: 4, badge: "⏰ Docs stale", why: "No movement in 3+ days — chase the stips.", since: ts, tone: "red" };
     }
   }
@@ -453,6 +465,13 @@ export function classify(deal: QueueDeal, now: number): Urgency | null {
     // `send_evidence` is the ONE definition (deal_send_evidence(), shared with the
     // eight badge surfaces) — never a local rule. undefined = nobody asked.
     case "application_sent": {
+      // The application went out as a LINK (or the link record could not be
+      // read). No e-sign document exists until the merchant finishes, so the
+      // document verdict alone would say "never sent" and issue a re-send.
+      // src/lib/applicationSendVerdict.ts owns these sentences.
+      if (linkCard) {
+        return { rank: 7, badge: linkCard.badge, why: linkCard.why, tone: linkCard.tone, since };
+      }
       switch (deal.send_evidence) {
         // Nothing was sent. The work isn't chasing a signature, it's SENDING the
         // application — a different action, so it gets a different card rather
@@ -1330,7 +1349,10 @@ export default function MyDayQueue({ onPick }: { onPick: (d: QueueDeal) => void 
         }
         // Did a document ACTUALLY reach the merchant? Only deals sitting at
         // application_sent can produce the "chase the signature" instruction, so
-        // only they are worth asking about — one RPC, scoped to those ids.
+        // only they are worth asking about — scoped to those ids, and two reads
+        // for the lot: the document verdict and the application LINK (a link
+        // send has no document until the merchant finishes, so the document
+        // verdict alone would say "never sent" about an application that is out).
         //
         // MERGED ONTO THE DEALS, not held beside them, so classify() stays a pure
         // function of a deal and keeps its exported-for-tests shape.

@@ -49,6 +49,13 @@ export interface LinkRecord {
   completed_at: string | null;
   document_id: string | null;
   created_at: string | null;
+  /**
+   * Does our record hold an email send for this link? Only set by
+   * deal_application_link_status(), which withholds the ADDRESS from a reader
+   * who cannot read the application itself — so the address can be null while
+   * the send is real. Absent (a direct table read) = judge it from the address.
+   */
+  emailed?: boolean | null;
 }
 
 export const LINK_COLUMNS =
@@ -98,7 +105,7 @@ export function linkBoardFromRecords(rows: LinkRecord[], now: number = Date.now(
   const dead: LinkFacts["dead"] = pick.completed_at ? null : pick.revoked_at ? "cancelled" : isDead(pick) ? "expired" : null;
   return {
     kind: "link",
-    sentAt: pick.sent_at && pick.sent_to_email ? pick.sent_at : null,
+    sentAt: pick.sent_at && (pick.emailed ?? !!pick.sent_to_email) ? pick.sent_at : null,
     sentTo: pick.sent_to_email,
     openedAt: pick.first_opened_at,
     openCount: Number(pick.open_count) || 0,
@@ -122,6 +129,42 @@ export function linkBoardsByDeal(rows: LinkRecord[], dealIds: string[], now: num
   }
   const out = new Map<string, LinkBoard>();
   for (const id of dealIds) out.set(id, linkBoardFromRecords(grouped.get(id) ?? [], now));
+  return out;
+}
+
+/**
+ * Rows of public.deal_application_link_status(uuid[]) → one answer per deal.
+ *
+ * That function returns AT LEAST ONE ROW for every deal it answered for
+ * (has_link = false when the deal has no link, otherwise one row per link). So:
+ *   · a deal with a has_link=false row  → "none"  — read, and there is no link
+ *   · a deal with link rows             → folded like any other set of links
+ *   · a deal asked about with NO row    → "unreadable" — it was not answered for
+ *     (the reader may not see that deal). Never "none".
+ * Returns null when the answer is not a list of rows at all — the whole read is
+ * then unreadable, and the caller says so for every deal.
+ */
+export function linkBoardsFromStatusRows(data: unknown, dealIds: string[], now: number = Date.now()): Map<string, LinkBoard> | null {
+  if (!Array.isArray(data)) return null;
+  const answered = new Set<string>();
+  const links: LinkRecord[] = [];
+  for (const raw of data) {
+    if (!raw || typeof raw !== "object") return null;
+    const r = raw as Partial<LinkRecord> & { has_link?: unknown };
+    if (typeof r.deal_id !== "string" || typeof r.has_link !== "boolean") return null;
+    answered.add(r.deal_id);
+    if (r.has_link) links.push(r as LinkRecord);
+  }
+  const folded = linkBoardsByDeal(links, dealIds, now);
+  const out = new Map<string, LinkBoard>();
+  for (const id of dealIds) {
+    out.set(
+      id,
+      answered.has(id)
+        ? (folded.get(id) as LinkBoard)
+        : { kind: "unreadable", why: "the application-link read did not answer for this deal" },
+    );
+  }
   return out;
 }
 

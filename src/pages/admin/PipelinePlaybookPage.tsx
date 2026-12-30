@@ -19,6 +19,7 @@ import {
 import PipelineFlow from '../../components/shared/PipelineFlow';
 import { PIPELINES, type PipelineDef } from '../../data/pipelines';
 import PageGuide from '../../components/admin/PageGuide';
+import { SMS_AVAILABLE } from '../../lib/smsAvailability';
 
 /* ------------------------------------------------------------------ */
 /* Owner taxonomy — who advances the deal at each stage               */
@@ -97,7 +98,7 @@ const MCA_DETAILS: Record<string, StageDetail> = {
   },
   bank_statements: {
     whatHappens:
-      'Collect the 3 most recent business bank statements (or a Plaid bank connection — Plaid is optional, manual upload is the default). This is the single biggest drop-off point, so the 14-day chase (Sequence A) is the highest-priority automation in the system.',
+      'Collect the last 4 months of business bank statements (or a Plaid bank connection — Plaid is optional, manual upload is the default). This is the single biggest drop-off point, so the 14-day chase (Sequence A) is the highest-priority automation in the system.',
     owners: ['va', 'closer', 'automation', 'merchant'],
     sla: '14-day cadence — Day 0 (x2), Day 1 call+SMS, Day 2, Day 4 call+VM, Day 7 urgency, Day 10 email, Day 14 breakup. Stop the instant statements arrive.',
     advances: 'Statements (or Plaid data) received → moves to Submitted to Funders.',
@@ -293,9 +294,14 @@ const MCA_TRANSFER_ENTRY: Record<string, StageDetail> = {
   },
   contacted: {
     whatHappens:
-      'Happens LIVE on the same transferred call. Run the 60-second script: confirm they own [Business Name], ask the 3 quick qualifiers (time in business, monthly revenue, use of funds), then text the application link BEFORE hanging up and confirm their cell out loud. Log the deal as Contacted with lead_source = live_transfer and the vendor name.',
+      'Happens LIVE on the same transferred call. Run the 60-second script: confirm they own [Business Name], ask the 3 quick qualifiers (time in business, monthly revenue, use of funds), then ' +
+      // Company texting is off (src/lib/smsAvailability.ts) → the link goes by email.
+      (SMS_AVAILABLE
+        ? 'text the application link BEFORE hanging up and confirm their cell out loud'
+        : 'email the application link BEFORE hanging up and confirm their email address out loud') +
+      '. Log the deal as Contacted with lead_source = live_transfer and the vendor name.',
     owners: ['closer'],
-    sla: 'All on the transfer call. App link texted within 60 seconds of the call.',
+    sla: `All on the transfer call. App link ${SMS_AVAILABLE ? 'texted' : 'emailed'} within 60 seconds of the call.`,
     advances: 'App link sent + qualifiers captured → moves to Qualifying.',
     automation: 'MCA 02 — No Answer Nurture (if no app in 2h)',
     callout: { tone: 'recover', text: 'No app started by +2h → 7-day No-Answer Nurture (Sequence B). Goes dark → breakup → Nurture.' },

@@ -12,6 +12,7 @@ import {
 } from "@heroicons/react/24/outline";
 import supabase from "@/supabase";
 import TextMerchantPanel from "@/components/admin/TextMerchantPanel";
+import { SMS_AVAILABLE } from "@/lib/smsAvailability";
 import StageHistogram, { type CountsState } from "@/components/admin/processor/StageHistogram";
 import { MCA_PIPELINE, VCF_PIPELINE } from "@/data/pipelines";
 import { DEAL_STATUS_CONFIG, type DealStatus, type DealWithCustomer } from "@/types/deals";
@@ -324,7 +325,7 @@ export default function ProcessorBoard({
       <>
       <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
         Every deal on the board, across all setters — click a stage to work its merchants:
-        text them, open the record, load one into the console above, and see exactly what's
+        {SMS_AVAILABLE ? "text them" : "email them"}, open the record, load one into the console above, and see exactly what's
         missing before you chase.
       </p>
 

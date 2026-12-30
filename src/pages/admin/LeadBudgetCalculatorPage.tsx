@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { SMS_AVAILABLE } from "@/lib/smsAvailability";
 import {
   CalculatorIcon,
   ArrowPathIcon,
@@ -90,7 +91,7 @@ const BASE_CHANNELS: Omit<Channel, "alloc">[] = [
   {
     key: "aged_leads",
     name: "Aged Leads (data)",
-    blurb: "Cold aged records for dialing/SMS/email. Cheapest volume, lowest intent. Only works if you have the labor to dial it.",
+    blurb: `Cold aged records for ${SMS_AVAILABLE ? "dialing/SMS/email" : "dialing and email"}. Cheapest volume, lowest intent. Only works if you have the labor to dial it.`,
     unitLabel: "records",
     costPerUnit: 0.05,
     closeRate: 0.03,

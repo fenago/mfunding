@@ -1,6 +1,9 @@
 import supabase from "../supabase";
 import { mustWrite, tryWrite } from "@/supabase/writes";
 import { parseEdgeError } from "../lib/edgeError";
+import { readLinkBoards } from "../hooks/useApplicationLinkBoards";
+import type { LinkBoard } from "../lib/applicationLinkBoard";
+import { sendVerdictWithLink } from "../lib/applicationSendVerdict";
 import type {
   Deal,
   DealWithCustomer,
@@ -121,7 +124,10 @@ export interface QueueDeal extends DealWithCustomer {
    * Did a document ACTUALLY go to this merchant — read back from GHL, not inferred
    * from `application_sent_at`. Sourced from `deal_application_status().send_evidence`
    * via `fetchSendEvidence()`; the four verdicts are the ones `deal_send_evidence()`
-   * defines: has_evidence / never_sent / unknown_stale / unknown_unreadable.
+   * defines: has_evidence / never_sent / unknown_stale / unknown_unreadable —
+   * plus the `link_*` verdicts of src/lib/applicationSendVerdict.ts for a deal
+   * whose application went out as a link (no document exists until the merchant
+   * finishes, so the document verdict alone would say never_sent).
    *
    * ⚠ OPTIONAL WITH NO DEFAULT, and `undefined` is NOT `"unknown_*"`. Absent means
    * "this queue hasn't asked" → legacy ranking, unchanged. A verdict means we asked.
@@ -144,14 +150,6 @@ export interface QueueDeal extends DealWithCustomer {
   traced_origin?: string | null;
 }
 
-/**
- * Send evidence for a set of deals, keyed by deal id.
- *
- * Best-effort BY DESIGN: on failure this returns an EMPTY map, so every caller
- * reads `undefined` — "we didn't ask" — rather than a verdict. It must never
- * manufacture `never_sent` out of its own failure, because downstream that becomes
- * an instruction to a setter about a merchant.
- */
 /** RPC origin key -> deals.lead_source key, so sourceMeta()/SOURCE_MAP stays the
  *  single owner of every label and tone. `list:ucc` and `ucc_list` are the same
  *  lead in two life stages and must read identically on a card. */
@@ -184,16 +182,38 @@ export async function fetchDialOrigins(contactIds: string[]): Promise<Map<string
   return out;
 }
 
+/**
+ * Send evidence for a set of deals, keyed by deal id — the DOCUMENT verdict
+ * (deal_application_status) and the application LINK (one batched read of
+ * deal_application_link_status), combined by sendVerdictWithLink().
+ *
+ * Two requests for the whole queue, never one per deal.
+ *
+ * A failed DOCUMENT read returns an EMPTY map (every caller reads `undefined` —
+ * "we didn't ask"). A failed LINK read does not: it turns each `never_sent` into
+ * `link_unreadable`, because a link send leaves no document until the merchant
+ * finishes, and "never sent" may only be said when the link read came back and
+ * says there is no link.
+ */
 export async function fetchSendEvidence(dealIds: string[]): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   if (dealIds.length === 0) return out;
-  const { data, error } = await supabase.rpc("deal_application_status", { p_deal_ids: dealIds });
+  const [{ data, error }, links] = await Promise.all([
+    supabase.rpc("deal_application_status", { p_deal_ids: dealIds }),
+    readLinkBoards(dealIds),
+  ]);
   if (error) {
     console.error("Error fetching send evidence:", error);
     return out;
   }
-  for (const r of (data as { deal_id: string; send_evidence: string | null }[] | null) ?? []) {
-    if (r.send_evidence) out.set(r.deal_id, r.send_evidence);
+  type Row = { deal_id: string; send_evidence: string | null; app_sent_at: string | null; born_at_application_sent: boolean | null };
+  for (const r of (data as Row[] | null) ?? []) {
+    if (!r.send_evidence) continue;
+    const board: LinkBoard =
+      links.kind === "ready" ? links.byDeal.get(r.deal_id) ?? { kind: "checking" } : links;
+    // A phantom stamp is not a send, so it is not an old-flow send to compare the link against.
+    const oldSentAt = r.born_at_application_sent ? null : r.app_sent_at;
+    out.set(r.deal_id, sendVerdictWithLink(r.send_evidence, board, oldSentAt));
   }
   return out;
 }

@@ -672,8 +672,10 @@ export const routes: RouteObject[] = [
                 path: "setter-guide",
                 element: <SetterGuidePage />,
               },
-              // Easy Financing Script — the company's PRIMARY call script, read
-              // live on the phone. Same audience + same no-extra-guard treatment
+              // Call Script — the one setter call script (the outcome-ladder
+              // scripts in src/data/setterCallScripts.tsx, the same source the
+              // Setter Guide renders; the Easy Financing transcription was retired
+              // 2026-12-29), read live on the phone. Same audience + same no-extra-guard treatment
               // as the Setter Guide above: AdminProtectedRoute's isStaff check
               // (closer + employee + admin + super_admin) is exactly the audience;
               // merchants (role `user`) are bounced to "/".

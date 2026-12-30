@@ -13,6 +13,7 @@ import supabase from "../../supabase";
 import { getSetting } from "../../services/platformService";
 import { parseEdgeError } from "../../lib/edgeError";
 import { mintAndCopyConnectBankLink } from "../../lib/connectBank";
+import { SMS_AVAILABLE } from "../../lib/smsAvailability";
 import { readDocsStatus, duplicateContactNote, type GhlDocsStatus } from "../../lib/ghlDocs";
 // The upload-link URL rule and the clipboard write both live in one place now
 // (shared with MerchantLinksMenu on the Processor and Setter Ops surfaces) —
@@ -302,7 +303,7 @@ export default function AdHocSendMenu({ dealId, merchantEmail, ghlContactId, mod
       await mintAndCopyConnectBankLink(dealId);
       finish({
         ok: true,
-        text: "🔗 Connect-Bank link copied — text it; ~60s to verify revenue AND pull their last 6 months of bank statements.",
+        text: `🔗 Connect-Bank link copied — ${SMS_AVAILABLE ? "text it" : "paste it into an email"}; ~60s to verify revenue AND pull their last 6 months of bank statements.`,
       });
     } catch (e) {
       finish({ ok: false, text: e instanceof Error ? e.message : "Could not create a Connect-Bank link." });
@@ -437,7 +438,7 @@ export default function AdHocSendMenu({ dealId, merchantEmail, ghlContactId, mod
                 onClick={() =>
                   void copyAndFlash(
                     uploadLinkFor(uploadFormUrl, merchantEmail),
-                    "📤 Upload link copied — text it; their files land on this contact automatically.",
+                    `📤 Upload link copied — ${SMS_AVAILABLE ? "text it" : "paste it into an email"}; their files land on this contact automatically.`,
                   )
                 }
                 className={itemCls}
@@ -461,7 +462,9 @@ export default function AdHocSendMenu({ dealId, merchantEmail, ghlContactId, mod
             disabled={!!busy}
             onClick={() => void copyConnectBankLink()}
             className={itemCls}
-            title="Mints a secure /connect-bank link and copies it — text it to the merchant. One 60-second connect verifies revenue and pulls their last ~6 months of bank statements straight from the bank (where the bank supports it), so you don't have to chase PDFs."
+            title={`Mints a secure /connect-bank link and copies it — ${
+              SMS_AVAILABLE ? "text it to the merchant" : "paste it into an email to the merchant"
+            }. One 60-second connect verifies revenue and pulls their last ~6 months of bank statements straight from the bank (where the bank supports it), so you don't have to chase PDFs.`}
           >
             {busy === "connect-bank" ? "Creating link…" : "🔗 Copy their Connect-Bank link — verify revenue + pull 6 mo statements"}
           </button>

@@ -3,6 +3,7 @@
 
 import type { DealWithCustomer } from "@/types/deals";
 import { applicationCompleteness } from "@/lib/applicationCompleteness";
+import { SMS_AVAILABLE } from "@/lib/smsAvailability";
 import { PARKED_STATUSES } from "@/types/deals";
 import { dateKeyET } from "@/utils/time";
 
@@ -248,7 +249,8 @@ export function nextAction(r: PipelineRow): { label: string; tone: NextTone } {
       };
     }
     case "needs_stmts":
-      return { label: "Get bank statements — call/text the merchant", tone: "stmts" };
+      // Company texting is off (src/lib/smsAvailability.ts) → the chase is a call or an email.
+      return { label: `Get bank statements — call/${SMS_AVAILABLE ? "text" : "email"} the merchant`, tone: "stmts" };
     case "ready_qa":
       return qaPassed(r)
         ? { label: "Mark ready to submit", tone: "ready" }

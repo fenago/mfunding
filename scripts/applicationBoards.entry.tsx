@@ -8,6 +8,8 @@ import type { ApplicationQueueRow } from "@/lib/applicationQueueRow";
 import { REQUIRED_APPLICATION_FIELDS } from "@/lib/applicationCompleteness";
 import type { SignatureState } from "@/lib/applicationSignature";
 import { linkBadge, linkBoardFromRecords, linkBoardsByDeal, linkGoverns, type LinkBoard, type LinkRecord } from "@/lib/applicationLinkBoard";
+import { classify } from "@/components/admin/MyDayQueue";
+import type { QueueDeal } from "@/services/dealService";
 
 interface Check { name: string; run: () => void | Promise<void> }
 const expect = (ok: unknown, msg: string) => { if (!ok) throw new Error(msg); };
@@ -250,6 +252,43 @@ export const checks: Check[] = [
           expect(JSON.stringify(older) === JSON.stringify(base), "a link older than the last old-style send changes nothing");
         }
       }
+    },
+  },
+  // ── My Day: the card is an INSTRUCTION, so it has to match what was sent ──
+  {
+    name: "my day: a link send is never turned into 'send the application'",
+    run: () => {
+      const NOW_MS = Date.parse("2026-12-30T12:00:00Z");
+      const deal = (over: Record<string, unknown>) =>
+        ({ id: "deal-1", status: "application_sent", created_at: "2026-12-29T20:00:00Z", updated_at: "2026-12-29T23:42:45Z",
+           application_sent_at: "2026-12-29T23:42:45Z", submissions: [], ...over }) as unknown as QueueDeal;
+      const card = (over: Record<string, unknown>) => classify(deal(over), NOW_MS);
+
+      // No link: the two old cards, word for word.
+      expect(card({ send_evidence: "never_sent" })?.badge === "📤 Send the application", "never_sent with no link keeps the send card");
+      expect(card({ send_evidence: "has_evidence" })?.badge === "✍️ Chase the signed app", "a document read back keeps the chase card");
+      expect(card({})?.badge === "✍️ Chase the signed app", "nobody asked → the legacy card, unchanged");
+
+      // A link out: chase THAT, do not re-send.
+      for (const v of ["link_emailed", "link_opened", "link_finished"]) {
+        const c = card({ send_evidence: v });
+        expect(c && !/Send the application/.test(c.badge) && /^Our record:/.test(c.why), `${v}: a chase card that names our record, got ${c?.badge}`);
+      }
+      // The link record could not be read: neither instruction.
+      const unread = card({ send_evidence: "link_unreadable" });
+      expect(unread?.badge === "❓ Application: could not read", `link_unreadable must say could not read, got ${unread?.badge}`);
+      expect(!/send it before chasing|nudge them to sign/i.test(unread?.why ?? ""), "could-not-read must not issue the send or the chase instruction");
+
+      // Three days on: a link that is out is stale on ITS step, not on stips …
+      const old = { application_sent_at: "2026-12-26T00:00:00Z" };
+      const staleLink = card({ ...old, send_evidence: "link_opened" });
+      expect(staleLink?.badge === "⏰ Application stale" && !/stips/.test(staleLink.why), `a stale link card must not say chase the stips, got ${staleLink?.badge}: ${staleLink?.why}`);
+      // … an unreadable or dead link starts no chase clock at all …
+      expect(card({ ...old, send_evidence: "link_unreadable" })?.badge === "❓ Application: could not read", "an unread link starts no stale clock");
+      expect(card({ ...old, send_evidence: "link_dead" })?.badge === "📤 Send a new application link", "a dead link starts no stale clock");
+      // … and the old flow is untouched.
+      expect(card({ ...old, send_evidence: "has_evidence" })?.badge === "⏰ Docs stale", "old flow: stale docs card unchanged");
+      expect(card({ ...old, send_evidence: "never_sent" })?.badge === "📤 Send the application", "old flow: never_sent still skips the stale clock");
     },
   },
 ];

@@ -8,6 +8,7 @@ import {
 } from "@heroicons/react/24/outline";
 import supabase from "../../../supabase";
 import PageGuide from "../../../components/admin/PageGuide";
+import { SMS_AVAILABLE } from "../../../lib/smsAvailability";
 
 interface ListPricingEntry {
   type?: string;
@@ -94,7 +95,13 @@ export default function LeadListsPage() {
           title="Lead Lists & Data"
           storageKey="lead-lists"
           what="Vendors that sell data lists — aged, UCC, email, trigger, B2B — for cold outreach and nurture."
-          value="Cheap, high-volume fuel for dialing/SMS/email campaigns when you can't afford live transfers."
+          value={
+            // Company texting is off (src/lib/smsAvailability.ts): a list is worked
+            // by dialing it in WAVV and by email, not by text campaigns.
+            SMS_AVAILABLE
+              ? "Cheap, high-volume fuel for dialing/SMS/email campaigns when you can't afford live transfers."
+              : "Cheap, high-volume fuel for WAVV dialing and email campaigns when you can't afford live transfers."
+          }
           howToUse={[
             "Compare each vendor's list types and per-record pricing.",
             "Start with UCC/aged for the best intent-to-cost ratio.",

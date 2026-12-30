@@ -53,6 +53,7 @@ import { useEffect, useRef, useState } from "react";
 import { DocumentTextIcon, InboxArrowDownIcon } from "@heroicons/react/24/outline";
 import supabase from "../../supabase";
 import { getSetting } from "../../services/platformService";
+import { SMS_AVAILABLE } from "../../lib/smsAvailability";
 import { readDocsStatus, type GhlDoc, type GhlDocsStatus } from "../../lib/ghlDocs";
 import {
   applicationFromDocs,
@@ -303,7 +304,7 @@ export default function MerchantLinks({
       await copyAndSay(
         uploadLinkFor(uploadFormUrl, email),
         uploadLinkIsAttributed(email)
-          ? "📤 Copied their bank-statement upload link — text it; their files land on this contact automatically."
+          ? `📤 Copied their bank-statement upload link — ${SMS_AVAILABLE ? "text it" : "paste it into an email"}; their files land on this contact automatically.`
           : "📤 Copied the upload link — but there's no email on file, so it can't be prefilled and their files will arrive unattached.",
       );
     } finally {

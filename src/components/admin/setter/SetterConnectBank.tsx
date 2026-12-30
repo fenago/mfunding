@@ -9,8 +9,8 @@
 //     the deal's Documents tab for the full Plaid panel.
 //   · NOT CONNECTED → a button that mints the tokenized /connect-bank/<token> link
 //     and copies it to the clipboard (non-destructive copy → no armed two-step).
-//     A hint reminds the setter the same link can be dropped into a Text from the
-//     comms panel (that path already exists).
+//     A hint reminds the setter where the link goes: an email from the comms
+//     panel while company texting is off (SMS_AVAILABLE), a Text when it is on.
 //
 // Standalone by contract: takes only { deal, onRefresh }, never re-fetches the
 // deal, reuses the EXPORTED hook + helper.
@@ -19,6 +19,7 @@ import { Link } from "react-router-dom";
 import type { DealWithCustomer } from "@/types/deals";
 import { useDealPlaidItem } from "@/hooks/useDealPlaidItem";
 import { mintAndCopyConnectBankLink } from "@/lib/connectBank";
+import { SMS_AVAILABLE } from "@/lib/smsAvailability";
 
 interface Props {
   deal: DealWithCustomer;
@@ -73,7 +74,9 @@ export default function SetterConnectBank({ deal, onRefresh }: Props) {
         type="button"
         onClick={copy}
         disabled={busy}
-        title="Mint a secure Connect-Bank link and copy it — text it to the merchant. One ~60-second connect verifies revenue AND pulls their last ~6 months of bank statements straight from the bank (where the bank supports it), so there are no statement PDFs to chase."
+        title={`Mint a secure Connect-Bank link and copy it — ${
+          SMS_AVAILABLE ? "text it to the merchant" : "paste it into an email to the merchant"
+        }. One ~60-second connect verifies revenue AND pulls their last ~6 months of bank statements straight from the bank (where the bank supports it), so there are no statement PDFs to chase.`}
         className={`inline-flex w-fit items-center gap-1 text-[12px] font-medium px-2 py-0.5 rounded-full border transition-colors disabled:opacity-60 ${
           err
             ? "border-red-400 text-red-600 dark:text-red-400"
@@ -94,7 +97,11 @@ export default function SetterConnectBank({ deal, onRefresh }: Props) {
         <span className="text-[10px] text-red-600 dark:text-red-400">{err}</span>
       ) : (
         <span className="text-[10px] text-gray-400 dark:text-gray-500">
-          Copies a secure link to paste into a text — or drop it straight into a Text from the comms panel.
+          {/* Company texting is off (src/lib/smsAvailability.ts) — the Text panel
+              this hint pointed at is not shown, so it names the email route. */}
+          {SMS_AVAILABLE
+            ? "Copies a secure link to paste into a text — or drop it straight into a Text from the comms panel."
+            : "Copies a secure link — paste it into an email with “Email merchant” in the comms panel."}
         </span>
       )}
     </div>
