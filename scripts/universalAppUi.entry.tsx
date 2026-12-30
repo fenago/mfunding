@@ -111,7 +111,7 @@ const seen = (markup: string) => markup.replace(/<(style|script)[^>]*>[\s\S]*?<\
 const count = (s: string, re: RegExp) => (s.match(re) ?? []).length;
 
 const partnerForm = (outcome?: StartOutcome, product?: StartProduct, next: StartNext = "1west") => html(<StartApplicationForm next={next} product={product} initialOutcome={outcome} />);
-const startPage = (url: string) => html(<MemoryRouter initialEntries={[url]}><StartPage /></MemoryRouter>);
+const startPage = (url: string) => html(<HelmetProvider><MemoryRouter initialEntries={[url]}><StartPage /></MemoryRouter></HelmetProvider>);
 
 const SIGN_URL = "https://link.example.com/documents/v1/test-reference?locale=en-US";
 const afterFinish = (product: UProduct, paper: PageLoad["paper"], f: { signingUrl: string | null; emailed: boolean }) =>
@@ -304,14 +304,24 @@ export const checks: Check[] = [
   {
     name: "/start: nothing floats over the form — the consent card is under it when opened directly, and absent when framed",
     run: () => {
-      const page = startPage("/start");
+      // The card is never written into build-time HTML (no browser there), so render
+      // the way a browser opened directly on the page would: with a window.
+      const g = globalThis as { window?: unknown };
+      const had = "window" in g, was = g.window;
+      let page = "", floating = "";
+      try {
+        g.window = { self: 1, top: 1 };
+        page = startPage("/start");
+        floating = html(<MemoryRouter><ConsentBanner pathname="/" /></MemoryRouter>);
+      } finally {
+        if (had) g.window = was; else delete g.window;
+      }
       const card = page.indexOf('data-consent-banner="in-flow"');
       expect(card > page.indexOf("Send my request") && page.indexOf("Send my request") > 0, "opened directly, the consent card should come after the button");
       expect(/data-consent-banner="in-flow"[^>]*style="[^"]*position:static/.test(page), "the card on /start is not in the page flow");
       expect(!/style="[^"]*position:\s*(fixed|sticky)/.test(page) && !/class="[^"]*\b(fixed|sticky)\b/.test(page), "something on /start is fixed or sticky");
       expect(page.includes("Yes, that’s fine") && page.includes("No thanks"), "the card keeps both answers");
       // Every other route: the card is exactly as it was.
-      const floating = html(<MemoryRouter><ConsentBanner pathname="/" /></MemoryRouter>);
       expect(floating.includes('data-consent-banner="floating"') && /style="position:fixed;left:1rem;z-index:70;/.test(floating) && floating.includes("bottom-[5.5rem] sm:bottom-4 "), "the floating card changed on other routes");
       // Framed: never asked, never measured.
       const framed = { self: 1, top: 2 };
@@ -320,8 +330,6 @@ export const checks: Check[] = [
       expect(isFramed(framed) && !isFramed(alone), "framed or not");
       expect(isFramed({ get self(): unknown { throw new Error("blocked"); }, top: 1 }), "a parent we cannot look at is still a parent");
       expect(isFramedStart("/start", framed) && !isFramedStart("/start", alone) && !isFramedStart("/apply", framed), "only /start, only framed");
-      const g = globalThis as { window?: unknown };
-      const had = "window" in g, was = g.window;
       try {
         g.window = framed;
         expect(shouldPrompt("/start") === false, "framed /start asks for consent");
