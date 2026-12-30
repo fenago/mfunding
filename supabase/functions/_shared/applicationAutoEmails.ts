@@ -5,8 +5,11 @@
 //   2. STATEMENTS   the signed application comes back → they are emailed ONE
 //                   request for bank statements, with the link that takes them.
 //
+// (A third, the statements REMINDER, is sent by the hourly sweep in
+// applicationStatementsSweep.ts; its words and its switch live here.)
+//
 // KILL SWITCHES  platform_settings.application_auto_emails =
-//                  {"start_link": true, "statements_request": true}
+//                  {"start_link": true, "statements_request": true, "statements_reminder": false}
 //   A switch that is missing, not a real boolean, or could not be read is OFF.
 //   The statements request is also off while application_send_mode is "legacy"
 //   (or unreadable): the old process stays exactly as it is until the owner turns
@@ -64,7 +67,7 @@ const SIGNOFF = "— The Momentum Funding team";
 
 // ── Switches ─────────────────────────────────────────────────────────────────
 export type Gate = { send: boolean; why: string };
-export type AutoEmailKind = "start_link" | "statements_request";
+export type AutoEmailKind = "start_link" | "statements_request" | "statements_reminder";
 
 /** One switch of application_auto_emails. Anything but a read, real `true` is OFF. */
 export function autoEmailSwitch(
@@ -87,7 +90,7 @@ export function statementsModeGate(row: { value?: unknown } | null | undefined, 
   return { send: false, why: `${SEND_MODE_KEY} is legacy` };
 }
 
-async function readSetting(db: Db, key: string): Promise<{ row: { value?: unknown } | null; error: { message?: string } | null }> {
+export async function readSetting(db: Db, key: string): Promise<{ row: { value?: unknown } | null; error: { message?: string } | null }> {
   try {
     const { data, error } = await db.from("platform_settings").select("value").eq("key", key).maybeSingle();
     return { row: (data as { value?: unknown } | null) ?? null, error: error ?? null };
@@ -154,6 +157,15 @@ export function buildStartLinkEmail(opts: { firstName?: string | null; businessN
   };
 }
 
+/** The ways to get statements to us — the same list, word for word, in the request and in the reminder. */
+function statementWays(plaid: boolean): string[] {
+  return [
+    ...(plaid ? ["Connect your bank. Sign in to your bank through Plaid on the secure page below, and the statements come to us from the bank."] : []),
+    `Upload the statements. The ${plaid ? "same " : ""}secure page${plaid ? "" : " below"} takes PDF statements — no account or password needed.`,
+    "Reply to this email with the PDF statements attached.",
+  ].map((w, i) => `${i + 1}. ${w}`);
+}
+
 /**
  * The statements request. `plaid` false leaves the bank connection out entirely
  * rather than offering something the page cannot do.
@@ -161,11 +173,7 @@ export function buildStartLinkEmail(opts: { firstName?: string | null; businessN
 export function buildStatementsEmail(opts: { firstName?: string | null; businessName?: string | null; bankUrl: string; plaid: boolean }): Mail {
   const business = (opts.businessName ?? "").trim();
   const greeting = greet(opts.firstName);
-  const ways = [
-    ...(opts.plaid ? ["Connect your bank. Sign in to your bank through Plaid on the secure page below, and the statements come to us from the bank."] : []),
-    `Upload the statements. The ${opts.plaid ? "same " : ""}secure page${opts.plaid ? "" : " below"} takes PDF statements — no account or password needed.`,
-    "Reply to this email with the PDF statements attached.",
-  ].map((w, i) => `${i + 1}. ${w}`);
+  const ways = statementWays(opts.plaid);
   const before = [
     `Thank you — we have your signed application${business ? ` for ${business}` : ""}.`,
     `The next step is your business bank statements: the ${STATEMENT_MONTHS} most recent months, for every business account. ` +
@@ -175,6 +183,36 @@ export function buildStatementsEmail(opts: { firstName?: string | null; business
   const after = ["This link is personal to your business — please do not forward it.", CONTACT_LINE];
   return {
     subject: "Next step: your business bank statements",
+    text: [greeting, ...before, opts.bankUrl, ...after, NO_FEE_LINE, SIGNOFF].join("\n\n"),
+    html: renderMerchantEmail({ greeting, paragraphs: [...before, ...after], ctaLabel: "Send your bank statements", ctaUrl: opts.bankUrl, footerNote: NO_FEE_LINE }),
+  };
+}
+
+export const REMINDER_SUBJECT = "Reminder: your business bank statements";
+
+/**
+ * The statements reminder (the same text for the first and the second). It says
+ * what WE have — "we have not received" — and never what the merchant did: they
+ * may have sent statements by a road we have not filed yet, so it asks them to
+ * tell us rather than telling them they have not. No deadline, no consequence.
+ */
+export function buildStatementsReminderEmail(opts: { firstName?: string | null; businessName?: string | null; bankUrl: string; plaid: boolean }): Mail {
+  const business = (opts.businessName ?? "").trim();
+  const greeting = greet(opts.firstName);
+  const ways = statementWays(opts.plaid);
+  const before = [
+    `A reminder about your application${business ? ` for ${business}` : ""}: we have not received your business bank statements yet.`,
+    `We need the ${STATEMENT_MONTHS} most recent months, for every business account. ` +
+      `There are ${ways.length === 3 ? "three" : "two"} ways to get them to us — use whichever is easiest:`,
+    ...ways,
+  ];
+  const after = [
+    "If you have already sent them, thank you — reply to this email to let us know and we will look for them.",
+    "This link is personal to your business — please do not forward it.",
+    CONTACT_LINE,
+  ];
+  return {
+    subject: REMINDER_SUBJECT,
     text: [greeting, ...before, opts.bankUrl, ...after, NO_FEE_LINE, SIGNOFF].join("\n\n"),
     html: renderMerchantEmail({ greeting, paragraphs: [...before, ...after], ctaLabel: "Send your bank statements", ctaUrl: opts.bankUrl, footerNote: NO_FEE_LINE }),
   };
@@ -294,7 +332,8 @@ export interface StatementsDeps { db: Db; getCfg?: (db: Db) => Promise<GhlConfig
 export const statementRequestKey = (dealId: string | null | undefined, customerId: string) =>
   dealId ? `deal:${dealId}` : `customer:${customerId}`;
 
-const CLOSED = ["nurture", "declined", "dead", "funded", "renewal_eligible", "restructure_executed", "servicing"];
+/** Deal statuses at which nobody should be asked for statements any more. */
+export const CLOSED_DEAL_STATUSES = ["nurture", "declined", "dead", "funded", "renewal_eligible", "restructure_executed", "servicing"];
 /** A claim older than this was abandoned (an edge function cannot run this long). */
 const STALE_CLAIM_MS = 10 * 60_000;
 const MAX_CONTACTS = 5;
@@ -310,21 +349,22 @@ async function dealForSignature(db: Db, customerId: string, documentId: string):
   }
   const { data, error } = await db.from("deals").select("id, status").eq("customer_id", customerId).limit(50);
   if (error) return { dealId: null, error: `deals: ${error.message}` };
-  const live = ((data ?? []) as Row[]).filter((d) => !CLOSED.includes(String(d.status)));
+  const live = ((data ?? []) as Row[]).filter((d) => !CLOSED_DEAL_STATUSES.includes(String(d.status)));
   return { dealId: live.length === 1 ? String(live[0].id) : null, error: null };
 }
 
-type Found =
+export type Found =
   | { kind: "found"; recordId: string | null; messageId: string; subject: string; status: string; contactId: string }
   | { kind: "none"; contactsRead: number }
   | { kind: "unreadable"; why: string };
 
 /**
- * Has an email carrying this merchant's bank link gone out since the signature?
+ * Has an email carrying this merchant's bank link gone out since `sinceMs` (the
+ * signature, for the request; 24 hours ago, for a reminder)?
  * Reads every contact in the identity set. Any read that fails makes the whole
  * answer "unreadable" — never "none".
  */
-async function findExistingRequest(cfg: GhlConfig, contactIds: string[], sinceMs: number): Promise<Found> {
+export async function findExistingRequest(cfg: GhlConfig, contactIds: string[], sinceMs: number): Promise<Found> {
   let contactsRead = 0;
   for (const contactId of contactIds.slice(0, MAX_CONTACTS)) {
     const conv = await ghlFetch<{ conversations?: Array<{ id: string }> }>(
@@ -363,6 +403,51 @@ async function findExistingRequest(cfg: GhlConfig, contactIds: string[], sinceMs
     }
   }
   return { kind: "none", contactsRead };
+}
+
+export type BankMailResult =
+  | { ok: true; sendTo: string; marker: string | null; contactId: string; plaid: boolean; subject: string }
+  | { ok: false; why: string };
+
+/**
+ * Build and send one email that carries the merchant's bank link — the request or
+ * a reminder; `build` is the only difference. Every check that decides WHETHER to
+ * send (switches, Do Not Contact, find-before-send) belongs to the caller and has
+ * already passed. `why` never ends with "Nothing was sent": the caller says that.
+ */
+export async function sendBankLinkMail(db: Db, cfg: GhlConfig, o: {
+  customerId: string; dealId: string | null; contactId: string | null; recipientEmail?: string | null;
+  build: (x: { firstName?: string | null; businessName?: string | null; bankUrl: string; plaid: boolean }) => Mail;
+}): Promise<BankMailResult> {
+  const { data: customer, error: cErr } = await db.from("customers")
+    .select("id, first_name, last_name, business_name, email, phone, ghl_contact_id").eq("id", o.customerId).maybeSingle();
+  if (cErr || !customer) return { ok: false, why: `Could not read the merchant record (${cErr?.message ?? "not found"}).` };
+  const sendTo = (str(o.recipientEmail) || str(customer.email)).toLowerCase();
+  if (!isEmail(sendTo)) return { ok: false, why: "There is no usable email address for this merchant." };
+
+  const bank = await ensureBankLink(db, { customerId: o.customerId, dealId: o.dealId });
+  if (!bank.ok || !bank.url) return { ok: false, why: bank.error ?? "The bank link could not be prepared." };
+
+  const plaidSetting = await readSetting(db, "plaid");
+  const pv = (plaidSetting.row?.value ?? null) as Row | null;
+  const plaid = !plaidSetting.error && !!pv && pv.environment === "production" && pv.statements_enabled !== false;
+
+  const linkedId = o.contactId ?? (customer.ghl_contact_id as string | null) ?? null;
+  const pre = await ensureContactEmail(cfg, linkedId, sendTo, {
+    firstName: (customer.first_name as string | null) ?? undefined, lastName: (customer.last_name as string | null) ?? undefined,
+    companyName: (customer.business_name as string | null) ?? undefined, phone: (customer.phone as string | null) ?? undefined,
+    source: "Application", // NO tags here: /contacts/upsert replaces the whole tag array
+  });
+  if (!pre.contactId) return { ok: false, why: `GoHighLevel has no contact that can receive ${sendTo}. GoHighLevel said: “${pre.error ?? "no reason given"}”.` };
+  if (pre.contactId !== linkedId) {
+    const { error } = await recordMerchantContacts(db, o.customerId, [linkedId, pre.contactId]);
+    if (error) console.warn("[application-auto-emails] alias record failed:", error);
+  }
+
+  const mail = o.build({ firstName: customer.first_name as string | null, businessName: customer.business_name as string | null, bankUrl: bank.url, plaid });
+  const sr = await sendEmailToContact(cfg, pre.contactId, mail.subject, mail.html, { text: mail.text });
+  if (!sr.ok) return { ok: false, why: `GoHighLevel refused the send (HTTP ${sr.status}) to ${sendTo}. GoHighLevel said: “${ghlErrorMessage(sr.error)}”.` };
+  return { ok: true, sendTo, marker: messageMarker(sr.data), contactId: pre.contactId, plaid, subject: mail.subject };
 }
 
 /**
@@ -483,41 +568,16 @@ export async function ensureStatementsRequest(deps: StatementsDeps, input: State
     }
 
     // ── Ours. ──
-    const { data: customer, error: cErr } = await db.from("customers")
-      .select("id, first_name, last_name, business_name, email, phone, ghl_contact_id").eq("id", input.customerId).maybeSingle();
-    if (cErr || !customer) return await settle("failed", `Could not read the merchant record (${cErr?.message ?? "not found"}). Nothing was sent.`);
-    const sendTo = (str(input.recipientEmail) || str(customer.email)).toLowerCase();
-    if (!isEmail(sendTo)) return await settle("failed", "There is no usable email address for this merchant. Nothing was sent.");
-
-    const bank = await ensureBankLink(db, { customerId: input.customerId, dealId });
-    if (!bank.ok || !bank.url) return await settle("failed", `${bank.error ?? "The bank link could not be prepared."} Nothing was sent.`);
-
-    const plaidSetting = await readSetting(db, "plaid");
-    const pv = (plaidSetting.row?.value ?? null) as Row | null;
-    const plaid = !plaidSetting.error && !!pv && pv.environment === "production" && pv.statements_enabled !== false;
-
-    const linkedId = input.contactId ?? identity.primaryContactId ?? (customer.ghl_contact_id as string | null) ?? null;
-    const pre = await ensureContactEmail(cfg, linkedId, sendTo, {
-      firstName: (customer.first_name as string | null) ?? undefined, lastName: (customer.last_name as string | null) ?? undefined,
-      companyName: (customer.business_name as string | null) ?? undefined, phone: (customer.phone as string | null) ?? undefined,
-      source: "Application", // NO tags here: /contacts/upsert replaces the whole tag array
+    const mailed = await sendBankLinkMail(db, cfg, {
+      customerId: input.customerId, dealId, contactId: input.contactId ?? identity.primaryContactId ?? null,
+      recipientEmail: input.recipientEmail, build: buildStatementsEmail,
     });
-    if (!pre.contactId) return await settle("failed", `GoHighLevel has no contact that can receive ${sendTo}. GoHighLevel said: “${pre.error ?? "no reason given"}”. Nothing was sent.`);
-    if (pre.contactId !== linkedId) {
-      const { error } = await recordMerchantContacts(db, input.customerId, [linkedId, pre.contactId]);
-      if (error) console.warn("[application-auto-emails] alias record failed:", error);
-    }
-
-    const mail = buildStatementsEmail({
-      firstName: customer.first_name as string | null, businessName: customer.business_name as string | null, bankUrl: bank.url, plaid,
-    });
-    const sr = await sendEmailToContact(cfg, pre.contactId, mail.subject, mail.html, { text: mail.text });
-    if (!sr.ok) {
-      return await settle("failed", `GoHighLevel refused the send (HTTP ${sr.status}) to ${sendTo}. GoHighLevel said: “${ghlErrorMessage(sr.error)}”. Nothing was sent.`);
-    }
+    if (!mailed.ok) return await settle("failed", `${mailed.why} Nothing was sent.`);
+    const { sendTo, marker, plaid } = mailed;
+    const mail = { subject: mailed.subject };
+    const pre = { contactId: mailed.contactId };
 
     // The email is out. What follows records it and cannot un-send it.
-    const marker = messageMarker(sr.data);
     const detail = `Sent to ${sendTo}: ${STATEMENT_MONTHS} months of business bank statements, by ${plaid ? "bank connection, " : ""}upload or reply.` +
       (marker ? "" : " GoHighLevel returned no message id, so delivery cannot be read back.");
     const out = await settle("sent", detail, { source: "edge", ghl_message_id: marker, ghl_contact_id: pre.contactId, sent_to_email: sendTo, sent_at: nowIso });

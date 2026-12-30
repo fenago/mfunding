@@ -196,6 +196,8 @@ export function stubDb(tablesIn: Record<string, Row[]>, opts: StubOptions = {}):
       neq: (c: string, v: unknown) => { st.filters.push((r) => r[c] !== v); return b; },
       gt: (c: string, v: unknown) => { st.filters.push((r) => String(r[c] ?? "") > String(v)); return b; },
       gte: (c: string, v: unknown) => { st.filters.push((r) => String(r[c] ?? "") >= String(v)); return b; },
+      lt: (c: string, v: unknown) => { st.filters.push((r) => typeof v === "number" ? Number(r[c] ?? 0) < v : String(r[c] ?? "") < String(v)); return b; },
+      lte: (c: string, v: unknown) => { st.filters.push((r) => String(r[c] ?? "") <= String(v)); return b; },
       in: (c: string, v: unknown[]) => { st.filters.push((r) => v.includes(r[c])); return b; },
       is: (c: string, v: unknown) => { st.filters.push((r) => (r[c] ?? null) === v); return b; },
       not: (c: string, op: string, v: string) => {

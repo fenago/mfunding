@@ -511,3 +511,11 @@ verify_jwt = true
 # the service role does the work behind the token. Needs APPLICATION_LINK_SECRET.
 [functions.application-page]
 verify_jwt = false
+
+# application-statements-sweep: hourly clock over application_statement_requests —
+# up to two bank-statements reminders, and the retry of a request that failed. Zero
+# GoHighLevel calls when nothing is due. verify_jwt = false; cron-only, gated by
+# the shared secret (?secret=), like ghl-doc-sweep. Its cron job is created
+# INACTIVE (migration 20261229n).
+[functions.application-statements-sweep]
+verify_jwt = false
