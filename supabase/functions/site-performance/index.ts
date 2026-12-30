@@ -4,11 +4,11 @@
 // Webmaster Tools, Microsoft Clarity).
 //
 // POST { tool, ...params, force? }
-//   tool    "ga4" | "gsc" | "bing" | "posthog" | "clarity" | "sentry" | "lighthouse" | "uptime" | "checks" | "tawk"
+//   tool    "ga4" | "gsc" | "bing" | "indexing" | "posthog" | "clarity" | "sentry" | "lighthouse" | "uptime" | "checks" | "tawk"
 //   days    7 | 28                      (ga4, gsc, bing, posthog; default 28)
 //   page    "home" | "apply"            (lighthouse; default home)
 //   strategy "mobile" | "desktop"       (lighthouse; default mobile)
-//   force   true = skip the cache (IGNORED for clarity — see below)
+//   force   true = skip the cache (IGNORED for clarity, CAPPED for indexing — see below)
 //
 // → 200 ToolResult (see tools.ts): { tool, status, fetched_at, cached, data? , missing?, error? }
 //   status is ONE of not_connected | error | ok_empty | ok. A provider refusing us
@@ -37,6 +37,13 @@
 // stops itself at CLARITY_DAILY_BUDGET calls in any 24 hours; and if that table
 // cannot be read, Clarity is NOT asked — an unknown count is not a count of zero.
 
+//
+// INDEXING ("which pages are indexed in Google and Bing") is kept the same way:
+// one URL Inspection call per sitemap page per reading, against Google's 2,000 a
+// day per property. Its reading lives in the same table (tool = 'indexing'), is
+// reused for CACHE_TTL_MS.indexing, and `force` ("Check now") is honoured at most
+// 6 times in 24 hours and never within 15 minutes of the last reading. See indexing.ts.
+
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
@@ -52,6 +59,7 @@ import {
   type ToolName,
   type ToolResult,
 } from "./tools.ts";
+import { type IndexingCacheRow, type IndexingData, indexingGuarded, type IndexingStore } from "./indexing.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -279,6 +287,26 @@ async function clarityGuarded(db: SupabaseClient, secrets: Secrets): Promise<Too
   return isGood ? serve(result as ToolResult<ClarityData>, calls, false, false, Date.parse(result.fetched_at)) : result;
 }
 
+// ── Indexed pages: the same table, through the store indexing.ts asks for ─────
+
+function indexingStore(db: SupabaseClient): IndexingStore {
+  const said = (e: { code?: string; message: string }) => `${e.code ? `${e.code}: ` : ""}${e.message}`;
+  return {
+    async read() {
+      const r = await db.from("site_performance_cache").select("token_fp, result, fetched_at, attempts").eq("tool", "indexing").maybeSingle();
+      return r.error ? { row: null, error: said(r.error) } : { row: (r.data as IndexingCacheRow | null) ?? null, error: null };
+    },
+    async claim(row) {
+      const r = await db.from("site_performance_cache").upsert({ tool: "indexing", ...row, last_error: null, last_error_at: null, updated_at: new Date().toISOString() }, { onConflict: "tool" });
+      return r.error ? said(r.error) : null;
+    },
+    async save(result: ToolResult<IndexingData>) {
+      const r = await db.from("site_performance_cache").update({ result, fetched_at: result.fetched_at, updated_at: new Date().toISOString() }).eq("tool", "indexing");
+      return r.error ? said(r.error) : null;
+    },
+  };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -311,6 +339,21 @@ Deno.serve(async (req) => {
       return json(await clarityGuarded(db, await loadSecrets(db)));
     } catch (e) {
       return json(clarityError({ provider: "site-performance function", said_by: "us", step: "run clarity", http_status: null, message: e instanceof Error ? e.message : String(e) }));
+    }
+  }
+
+  if (tool === "indexing") {
+    try {
+      return json(await indexingGuarded(indexingStore(db), await loadSecrets(db), body.force === true));
+    } catch (e) {
+      // A bug here must surface as "could not be read" — never as a page list with nothing indexed.
+      return json({
+        tool,
+        status: "error",
+        fetched_at: new Date().toISOString(),
+        cached: false,
+        error: { provider: "site-performance function", said_by: "us", step: "run indexing", http_status: null, message: e instanceof Error ? e.message : String(e) },
+      } satisfies ToolResult);
     }
   }
 

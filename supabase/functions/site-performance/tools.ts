@@ -26,8 +26,8 @@
 
 export const SITE = "https://mfunding.net";
 
-export type ToolName = "ga4" | "gsc" | "bing" | "posthog" | "clarity" | "sentry" | "lighthouse" | "uptime" | "checks" | "tawk";
-export const TOOL_NAMES: ToolName[] = ["ga4", "gsc", "bing", "posthog", "clarity", "sentry", "lighthouse", "uptime", "checks", "tawk"];
+export type ToolName = "ga4" | "gsc" | "bing" | "indexing" | "posthog" | "clarity" | "sentry" | "lighthouse" | "uptime" | "checks" | "tawk";
+export const TOOL_NAMES: ToolName[] = ["ga4", "gsc", "bing", "indexing", "posthog", "clarity", "sentry", "lighthouse", "uptime", "checks", "tawk"];
 
 export type ToolStatus = "ok" | "ok_empty" | "not_connected" | "error";
 
@@ -100,7 +100,7 @@ export const SECRET_HELP: Record<string, string> = {
 
 // ── Small helpers ─────────────────────────────────────────────────────────────
 
-class ProviderFailure extends Error {
+export class ProviderFailure extends Error {
   constructor(public detail: ProviderError) {
     super(detail.message);
   }
@@ -112,18 +112,18 @@ function done<T>(tool: ToolName, status: "ok" | "ok_empty", data: T): ToolResult
   return { tool, status, fetched_at: nowIso(), cached: false, data };
 }
 
-function failed(tool: ToolName, error: ProviderError): ToolResult<never> {
+export function failed(tool: ToolName, error: ProviderError): ToolResult<never> {
   return { tool, status: "error", fetched_at: nowIso(), cached: false, error };
 }
 
-function ours(provider: string, step: string, message: string, hint?: string): ProviderError {
+export function ours(provider: string, step: string, message: string, hint?: string): ProviderError {
   return { provider, said_by: "us", step, http_status: null, message, ...(hint ? { hint } : {}) };
 }
 
 /** Resolve the secrets a tool needs. Returns the values, or the finished
  *  not_connected / error result. An unreadable vault is an ERROR, never
  *  "not connected": we do not know whether the secret is set. */
-function need(
+export function need(
   tool: ToolName,
   s: Secrets,
   names: string[],
@@ -164,7 +164,7 @@ function scrub(text: string, secrets: string[]): string {
 }
 
 /** Pull the provider's own message out of an error body, without rewording it. */
-function providerMessage(text: string): string {
+function providerMessage(text: string, max = 800): string {
   const raw = text.trim();
   try {
     const j = JSON.parse(raw);
@@ -175,11 +175,11 @@ function providerMessage(text: string): string {
       (typeof j?.error === "string" && j.error) ||
       (typeof j?.message === "string" && j.message) ||
       "";
-    if (m) return m.slice(0, 800);
+    if (m) return m.slice(0, max);
   } catch {
     /* not JSON — the raw body is the message */
   }
-  return raw.slice(0, 800) || "(empty response body)";
+  return raw.slice(0, max) || "(empty response body)";
 }
 
 interface CallOpts {
@@ -193,7 +193,7 @@ interface CallOpts {
 /** One provider call. Resolves with parsed JSON on 2xx; throws ProviderFailure
  *  otherwise, attributed correctly. */
 // deno-lint-ignore no-explicit-any
-async function call(url: string, o: CallOpts): Promise<any> {
+export async function call(url: string, o: CallOpts): Promise<any> {
   let res: Response;
   try {
     res = await fetch(url, { ...o.init, signal: AbortSignal.timeout(o.timeoutMs ?? 20000) });
@@ -215,7 +215,8 @@ async function call(url: string, o: CallOpts): Promise<any> {
       said_by: "provider",
       step: o.step,
       http_status: res.status,
-      message: scrub(providerMessage(text), o.secrets.values()),
+      // Scrub the WHOLE message, then shorten it: cutting first could leave part of a secret that no longer matches.
+      message: scrub(providerMessage(text, Infinity), o.secrets.values()).slice(0, 800),
     });
   }
   try {
@@ -236,7 +237,7 @@ async function part<T>(provider: string, step: string, run: () => Promise<T>): P
   }
 }
 
-function toError(provider: string, step: string, e: unknown): ProviderError {
+export function toError(provider: string, step: string, e: unknown): ProviderError {
   if (e instanceof ProviderFailure) return e.detail;
   return ours(provider, step, e instanceof Error ? e.message : String(e));
 }
@@ -261,7 +262,7 @@ const b64url = (bytes: Uint8Array): string => {
 };
 const b64urlJson = (x: unknown) => b64url(new TextEncoder().encode(JSON.stringify(x)));
 
-async function googleToken(raw: string, scope: string, secrets: Secrets): Promise<string> {
+export async function googleToken(raw: string, scope: string, secrets: Secrets): Promise<string> {
   const provider = "Google sign-in (service account)";
   let key: { type?: string; client_email?: string; private_key?: string };
   try {
@@ -772,12 +773,12 @@ export interface BingData {
   dashboard_url: string;
 }
 
-const BING_API = "https://ssl.bing.com/webmaster/api.svc/json";
+export const BING_API = "https://ssl.bing.com/webmaster/api.svc/json";
 
-const noBingKey = (text: string, key: string): string => text.split(key).join("[redacted]").replace(/apikey=[^&\s"')]+/gi, "apikey=[redacted]");
+export const noBingKey = (text: string, key: string): string => text.split(key).join("[redacted]").replace(/apikey=[^&\s"')]+/gi, "apikey=[redacted]");
 
 /** "/Date(1316156400000-0700)/" → the calendar day in the offset Bing sent, plus the instant. */
-function bingDate(x: unknown): { day: string; iso: string; ms: number } {
+export function bingDate(x: unknown): { day: string; iso: string; ms: number } {
   const m = typeof x === "string" ? x.match(/^\/Date\((-?\d+)([+-]\d{4})?\)\/$/) : null;
   if (!m) throw new Error(`expected a /Date(ms)/ value, got ${JSON.stringify(x)}`);
   const ms = Number(m[1]);
@@ -1442,6 +1443,10 @@ export function runTool(tool: ToolName, secrets: Secrets, params: Record<string,
       return gsc(secrets, params);
     case "bing":
       return bing(secrets, params);
+    case "indexing":
+      // Read through indexing.ts → indexingGuarded() (index.ts routes it there): its
+      // reading and its call count live in the database, so it never comes this way.
+      return Promise.resolve(failed("indexing", ours("site-performance function", "run indexing", "The indexed-pages reading is taken through its own guarded path, not runTool(). Nothing was asked of Google or Bing.")));
     case "posthog":
       return posthog(secrets, params);
     case "clarity":
@@ -1478,6 +1483,9 @@ export const CACHE_TTL_MS: Record<ToolName, number> = {
   lighthouse: 30 * 60_000,
   // Bing refreshes traffic daily and queries/pages weekly (Microsoft's method pages).
   bing: 30 * 60_000,
+  // One URL Inspection call per page per reading (Google: 2,000 a day per property).
+  // Enforced in the DATABASE by indexing.ts (survives cold starts; `force` is capped).
+  indexing: 12 * 60 * 60_000,
   // Microsoft allows 10 Clarity export calls per project per DAY. This one is
   // enforced in the DATABASE by index.ts (survives cold starts; `force` ignored).
   clarity: 6 * 60 * 60_000,

@@ -15,14 +15,17 @@ import { Card, ErrorDetail, RefreshButton, StatusPill } from "./site-performance
 import type { RowStatus } from "./site-performance/shared";
 import { BingTab, ChecksTab, ClarityTab, Ga4Tab, GscTab, LighthouseTab, PosthogTab, SentryTab, TawkTab, UptimeTab } from "./site-performance/tabs";
 import type { Store } from "./site-performance/tabs";
+import { IndexingTab } from "./site-performance/indexing";
+import { indexingHeadline } from "./site-performance/indexingSummary";
 
-type TabId = "overview" | "ga4" | "gsc" | "bing" | "posthog" | "clarity" | "sentry" | "lighthouse" | "uptime" | "tawk" | "checks";
+type TabId = "overview" | "ga4" | "gsc" | "bing" | "indexing" | "posthog" | "clarity" | "sentry" | "lighthouse" | "uptime" | "tawk" | "checks";
 
 const TABS: { id: TabId; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "ga4", label: "Google Analytics" },
   { id: "gsc", label: "Search Console" },
   { id: "bing", label: "Bing" },
+  { id: "indexing", label: "Indexed pages" },
   { id: "posthog", label: "PostHog" },
   { id: "clarity", label: "Clarity" },
   { id: "sentry", label: "Sentry" },
@@ -98,6 +101,11 @@ function headline<K extends ToolName>(tool: K, r: ToolResult<ToolDataMap[K]>): s
       if (r.status === "ok_empty") return `Bing has reported no traffic days for this site yet · ${feeds}`;
       return `${fmtInt(x.totals.clicks)} clicks · ${fmtInt(x.totals.impressions)} impressions — ${x.range.start} to ${x.range.end} (Bing's newest 28 days) · ${feeds}`;
     }
+    case "indexing": {
+      const x = d as ToolDataMap["indexing"];
+      const notes = [x.sitemap.ok ? "" : " · sitemap could not be read just now, so this is the last page list", x.budget?.stale ? " · older reading, today's checks are used up" : ""].join("");
+      return `${indexingHeadline(x)}${notes}`;
+    }
     case "clarity": {
       const x = d as ToolDataMap["clarity"];
       const age = x.quota?.stale ? " · older reading, today's call budget is used up" : "";
@@ -150,6 +158,7 @@ const TOOL_LABEL: Record<ToolName, string> = {
   ga4: "Google Analytics (GA4)",
   gsc: "Search Console",
   bing: "Bing Webmaster Tools",
+  indexing: "Indexed pages",
   posthog: "PostHog",
   clarity: "Microsoft Clarity",
   sentry: "Sentry",
@@ -162,6 +171,7 @@ const TOOL_ASKS: Record<ToolName, string> = {
   ga4: "Is the site measured?",
   gsc: "Is the site found?",
   bing: "Found on Bing, ChatGPT search, Copilot?",
+  indexing: "Which pages are in Google and Bing?",
   posthog: "What do visitors do?",
   clarity: "Where do visitors get stuck?",
   sentry: "Is anything breaking?",
@@ -194,6 +204,14 @@ function Overview({ store, open }: { store: Store; open: (t: TabId) => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const anyBusy = OVERVIEW_TOOLS.some((t) => store.busy(t, { days: 28 }));
+  // Indexed pages is read once (the server keeps it for 12 hours) and is left out of
+  // "Refresh all": a fresh reading asks Google once per page, so it has its own button on its tab.
+  useEffect(() => {
+    store.ensure("indexing");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const ix = store.get("indexing");
+  const ixBusy = store.busy("indexing");
   const lh = store.get("lighthouse", { page: "home", strategy: "mobile" });
   const lhBusy = store.busy("lighthouse", { page: "home", strategy: "mobile" });
 
@@ -242,7 +260,19 @@ function Overview({ store, open }: { store: Store; open: (t: TabId) => void }) {
         }
       >
         <ul className="divide-y divide-gray-100 dark:divide-gray-700">
-          {(["ga4", "gsc", "bing", "posthog", "clarity", "sentry"] as ToolName[]).map((t) => {
+          {(["ga4", "gsc", "bing"] as ToolName[]).map((t) => {
+            const r = store.get(t, { days: 28 });
+            const busy = store.busy(t, { days: 28 });
+            return (
+              <OverviewRow key={t} name={TOOL_LABEL[t]} asks={TOOL_ASKS[t]} status={r ? r.status : busy ? "loading" : "not_run"} action={<button onClick={() => open(t as TabId)} className="text-ocean-blue hover:underline">Open</button>}>
+                {body(t, r, busy)}
+              </OverviewRow>
+            );
+          })}
+          <OverviewRow name={TOOL_LABEL.indexing} asks={TOOL_ASKS.indexing} status={ix ? ix.status : ixBusy ? "loading" : "not_run"} action={<button onClick={() => open("indexing")} className="text-ocean-blue hover:underline">Open</button>}>
+            {!ix && ixBusy ? <span className="text-gray-400">Asking Google and Bing about each page — the first reading can take a minute or two…</span> : body("indexing", ix, ixBusy)}
+          </OverviewRow>
+          {(["posthog", "clarity", "sentry"] as ToolName[]).map((t) => {
             const r = store.get(t, { days: 28 });
             const busy = store.busy(t, { days: 28 });
             return (
@@ -279,7 +309,7 @@ function Overview({ store, open }: { store: Store; open: (t: TabId) => void }) {
         </ul>
       </Card>
       <p className="text-xs text-gray-400">
-        "Connected" means the tool answered just now. "Connected · no data" means it answered and has nothing for the window. "Not connected" means a key is not set, so it was never asked. "Could not be read" means it was asked and refused or did not answer — the reason is shown, and no number is. Microsoft Clarity allows 10 export requests a day, so its reading is reused for 6 hours and "Refresh all" does not ask it again inside that time.
+        "Connected" means the tool answered just now. "Connected · no data" means it answered and has nothing for the window. "Not connected" means a key is not set, so it was never asked. "Could not be read" means it was asked and refused or did not answer — the reason is shown, and no number is. Microsoft Clarity allows 10 export requests a day, so its reading is reused for 6 hours and "Refresh all" does not ask it again inside that time. "Indexed pages" asks Google once per page, so its reading is kept for 12 hours and is refreshed only from its own tab ("Check now").
       </p>
     </div>
   );
@@ -319,6 +349,7 @@ export default function SitePerformancePage() {
       {tab === "ga4" && <Ga4Tab store={store} days={days} setDays={setDays} />}
       {tab === "gsc" && <GscTab store={store} days={days} setDays={setDays} />}
       {tab === "bing" && <BingTab store={store} days={days} setDays={setDays} />}
+      {tab === "indexing" && <IndexingTab store={store} />}
       {tab === "posthog" && <PosthogTab store={store} days={days} setDays={setDays} />}
       {tab === "clarity" && <ClarityTab store={store} />}
       {tab === "sentry" && <SentryTab store={store} />}

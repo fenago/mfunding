@@ -10,7 +10,7 @@
 
 import supabase from "../supabase";
 
-export type ToolName = "ga4" | "gsc" | "bing" | "posthog" | "clarity" | "sentry" | "lighthouse" | "uptime" | "checks" | "tawk";
+export type ToolName = "ga4" | "gsc" | "bing" | "indexing" | "posthog" | "clarity" | "sentry" | "lighthouse" | "uptime" | "checks" | "tawk";
 export type ToolStatus = "ok" | "ok_empty" | "not_connected" | "error";
 
 export interface ProviderError {
@@ -133,6 +133,85 @@ export interface BingData {
   dashboard_url: string;
 }
 
+// ── Indexed pages (mirrors supabase/functions/site-performance/indexing.ts) ───
+
+/** indexed / not_indexed / unknown are Google's answers. unreadable = asked and could not be read. not_checked = not asked yet. */
+export type GoogleVerdict = "indexed" | "not_indexed" | "unknown" | "unreadable" | "not_checked";
+export interface GoogleUrl {
+  verdict: GoogleVerdict;
+  /** When Google last ANSWERED for this URL. null = never. */
+  checked_at: string | null;
+  // Google's own values, verbatim. null = Google did not send the field.
+  google_verdict: string | null;
+  coverage_state: string | null;
+  last_crawl_time: string | null;
+  google_canonical: string | null;
+  user_canonical: string | null;
+  robots_txt_state: string | null;
+  indexing_state: string | null;
+  page_fetch_state: string | null;
+  crawled_as: string | null;
+  inspection_link: string | null;
+  /** Ours: Google's canonical differs from the one we declare (or from the page itself). */
+  canonical_differs: boolean;
+  /** The newest attempt failed; the fields above are then the last good answer, if any. */
+  error?: ProviderError;
+  error_at?: string;
+}
+/** OUR reading of Bing's fields — Bing's API has no per-page "indexed" flag. */
+export type BingVerdict = "in_search" | "crawled" | "discovered" | "no_record" | "unreadable" | "not_checked";
+export interface BingUrl {
+  verdict: BingVerdict;
+  checked_at: string | null;
+  // Bing's own GetUrlInfo fields.
+  discovery_date: string | null;
+  last_crawled_date: string | null;
+  http_status: number | null;
+  document_size: number | null;
+  anchor_count: number | null;
+  is_page: boolean | null;
+  /** Bing's GetUrlTrafficInfo. null = not asked. */
+  traffic: Part<{ clicks: number; impressions: number }> | null;
+  error?: ProviderError;
+  error_at?: string;
+}
+export interface IndexingRow {
+  url: string;
+  path: string;
+  google: GoogleUrl;
+  bing: BingUrl;
+}
+export type EngineState = { status: "ok" } | { status: "not_connected"; missing: MissingSecret[] } | { status: "error"; error: ProviderError };
+export interface IndexingBudget {
+  refreshes_last_24h: number;
+  our_daily_refreshes: number;
+  max_urls_per_refresh: number;
+  google_daily_limit: number;
+  google_per_minute_limit: number;
+  reuse_hours: number;
+  min_gap_minutes: number;
+  /** When "Check now" will next really ask the search engines. null = now. */
+  next_check_at: string | null;
+  stale: boolean;
+}
+export interface IndexingData {
+  site: string;
+  sitemap_url: string;
+  /** An error here means the rows are the LAST page list that was read. */
+  sitemap: Part<{ urls: number; read_at: string }>;
+  gsc_site: string;
+  bing_site: string;
+  google: EngineState;
+  bing: EngineState;
+  /** Bing's own site-wide count (GetCrawlStats → InIndex). null = Bing was not asked; value null = Bing sent no crawl days. */
+  bing_site_index: Part<{ date: string; in_index: number } | null> | null;
+  rows: IndexingRow[];
+  totals: { pages: number; google: Record<GoogleVerdict, number>; bing: Record<BingVerdict, number> };
+  calls: { google: number; bing: number; google_deferred: number; bing_deferred: number };
+  budget: IndexingBudget | null;
+  links: { search_console: string; bing_webmaster: string };
+}
+
 export type ClarityCell = string | number | boolean | null;
 export interface ClarityMetric {
   /** Clarity's own metricName. */
@@ -250,6 +329,7 @@ export interface ToolDataMap {
   ga4: Ga4Data;
   gsc: GscData;
   bing: BingData;
+  indexing: IndexingData;
   posthog: PosthogData;
   clarity: ClarityData;
   sentry: SentryData;
