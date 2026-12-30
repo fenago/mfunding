@@ -5,9 +5,23 @@
 // (HotProspector is fully retired): Chrome same-session rule, Opportunities →
 // MFunding MCA Pipeline → Source filter (UCC/Aged, exact case, APPLY) → Call on
 // the New Lead column → 3-line dialing, VM-drop + Resume, contact card →
-// Additional Info → Revenue Playbook (~30s load), dispositions, compliance,
-// WAVV voicemail setup + scripts, and the troubleshooting table.
+// Additional Info → ▶ OPEN PLAYBOOK (~30s load) → the Setter Operations console
+// (Setter Performance → Operations tab), dispositions, compliance, WAVV
+// voicemail setup + scripts, and the troubleshooting table.
 // Static reference page — no data fetching.
+//
+// Facts this page states, and where each one comes from — fix the source first:
+//   • where the contact link lands — lead-push-ghl / lead-enrich-ghl /
+//     playbook-link-sweep all write /admin/setter-performance?tab=operations;
+//     the GHL field is named "▶ OPEN PLAYBOOK" (contact.playbook_link)
+//   • the console's buttons — src/components/admin/setter/* (SetterChecklist,
+//     SetterActionRail, RequestBankStatements)
+//   • the call scripts, the outcome ladder and the disposition names —
+//     src/data/setterCallScripts.tsx, the ONE copy, shared with
+//     /admin/call-script and /admin/dialing-machine
+//   • EMAIL ONLY: company messaging by phone has been blocked since 2026-09-03.
+//     Nothing on this page may tell a setter to message a merchant's phone.
+//   • statements = 4 months (owner ruling 12/28)
 //
 // Audience: brand-new setters (role `closer`). This is the ONE onboarding doc
 // they read before their first live call, so it's reachable from their nav.
@@ -16,6 +30,14 @@
 // drives dark mode with a `dark` class on <html> (see lib/theme-context), so the
 // dark token block is scoped to `.dark .son` instead — same colors, app's switch.
 // ─────────────────────────────────────────────────────────────────────────────
+
+import {
+  OUTCOME_LADDER,
+  QUALIFY_FLOOR,
+  SETTER_CALL_SCRIPTS,
+  SETTER_DISPOSITIONS,
+  STATEMENT_MONTHS,
+} from "@/data/setterCallScripts";
 
 const CSS = `
 .son{
@@ -146,455 +168,6 @@ const CSS = `
 @media print{.son{background:#fff}.son .wrap{max-width:100%;padding:0}.son section{break-inside:avoid}}
 `;
 
-// Call scripts by lead type — one persona per script, read word-for-word.
-// Objection rows reuse the .fix table; openings/closes use .vm blockquotes.
-type CallScript = {
-  who: string;
-  title: string;
-  psych: React.ReactNode;
-  opening: React.ReactNode;
-  branches: { cue: string; line: React.ReactNode }[];
-  qualify: React.ReactNode;
-  closeLbl: string;
-  close: React.ReactNode;
-  objections: { q: string; a: React.ReactNode }[];
-};
-
-const SCRIPTS: CallScript[] = [
-  {
-    who: "Script 1 — UCC leads",
-    title: "They already have funding",
-    psych: (
-      <>
-        This owner has funded before — they get twenty of these calls a day, so the win is
-        sounding like a <b>person, not a pitch</b>. Two research-backed moves: open with{" "}
-        <b>&ldquo;how've you been?&rdquo;</b> (the #1 performing first line across 90,000 analyzed
-        cold calls — it makes them stop and think), and state <b>&ldquo;the reason for my
-        call&rdquo;</b> inside the first 15 seconds (doubles success). Never sound like you've seen
-        their file — the angle is a <b>working-capital review</b>, not &ldquo;I know about your
-        advance.&rdquo;
-      </>
-    ),
-    opening: (
-      <>
-        &ldquo;Hey <b>[First Name]</b>, how&rsquo;ve you been? <i>(pause — let them react)</i> This
-        is <b>[Your Name]</b> over at MFunding. The reason for my call &mdash; we work with
-        business owners who&rsquo;ve used working capital before, and a lot of them are reviewing
-        their options right now: renewals, better positions, extra capital before the busy season.
-        Quick one for you &mdash; if the right money showed up at the right price, what would you
-        actually put it toward: <b>payroll, equipment, inventory, or just breathing room</b>?&rdquo;
-      </>
-    ),
-    branches: [
-      {
-        cue: "Names a use",
-        line: (
-          <>
-            &ldquo;Makes sense. And are you still carrying anything from the last advance, or is
-            that mostly behind you?&rdquo; <i>(paydown intel — past halfway = renewal window)</i>
-          </>
-        ),
-      },
-      {
-        cue: "“Nothing right now”",
-        line: (
-          <>
-            &ldquo;Fair. Most owners I talk to aren&rsquo;t shopping today &mdash; they just want to
-            know what they qualify for <i>before</i> the slow month or the big job shows up. Takes
-            two minutes to have it on file. Worth doing?&rdquo;
-          </>
-        ),
-      },
-      {
-        cue: "“Who is this again?”",
-        line: (
-          <>
-            &ldquo;MFunding &mdash; we&rsquo;re a funding brokerage, so funders compete for our
-            files instead of you taking one offer. And owners who&rsquo;ve funded before get the
-            better end of that.&rdquo;
-          </>
-        ),
-      },
-      {
-        cue: "The pivot",
-        line: (
-          <>
-            &ldquo;Easiest way to do this: I grab a two-minute picture, our specialist prices you
-            with a few funders, and you see real numbers &mdash; no cost, and no credit impact for
-            this part. Fair enough?&rdquo; <i>(capture the application)</i>
-          </>
-        ),
-      },
-    ],
-    qualify: (
-      <>
-        We already have the business name. <b>Get first: best cell number and email.</b> Then: owner
-        first + last name &bull; entity type (LLC, corp, sole prop) &bull; EIN &bull; years in
-        business &bull; industry &bull; business address &bull; &ldquo;Who do you bank with?&rdquo;
-        (get the <b>bank name</b>) &bull; optional: owner home address &mdash; &ldquo;Funders
-        usually want the owner&rsquo;s home address on the app &mdash; want to knock that out
-        now?&rdquo;
-      </>
-    ),
-    closeLbl: "The close — bank statements, then the fallbacks",
-    close: (
-      <>
-        <b>Best outcome:</b> &ldquo;Last thing &mdash; offers get built off your last 3 months of
-        business bank statements. <b>Is this cell OK to text?</b> I&rsquo;ll send a secure upload
-        link right now, and you&rsquo;re done &mdash; the specialist calls you with actual numbers
-        instead of a sales pitch.&rdquo; <b>No statements?</b> Finish the application anyway — the
-        specialist collects docs later. <b>No application?</b> &ldquo;No problem. Can I at least set
-        you up with 15 minutes with the specialist &mdash; [time] or [time]? And is it OK if I text
-        you the confirmation?&rdquo;
-      </>
-    ),
-    objections: [
-      {
-        q: "“How did you get my info?”",
-        a: (
-          <>
-            &ldquo;Fair question. When a business takes an advance, a UCC filing goes on public
-            record &mdash; that&rsquo;s where we found you. That&rsquo;s all I can see &mdash;
-            I&rsquo;m not inside your business.&rdquo;
-          </>
-        ),
-      },
-      {
-        q: "“I'm not taking on more debt.”",
-        a: (
-          <>
-            &ldquo;Respect that &mdash; and that&rsquo;s actually the best time to talk. Once
-            you&rsquo;re past halfway paid down, funders compete for the renewal, usually on better
-            terms than round one. Where are you at on it?&rdquo;
-          </>
-        ),
-      },
-      {
-        q: "“My last advance was way too expensive.”",
-        a: (
-          <>
-            &ldquo;Some of them are. That&rsquo;s literally why brokers exist &mdash; one file,
-            several funders bidding, you see it in writing and toss it if it&rsquo;s not better
-            than what you had. Nothing to lose but the two minutes.&rdquo;
-          </>
-        ),
-      },
-      {
-        q: "“I get 20 of these calls a day.”",
-        a: (
-          <>
-            &ldquo;I believe you, and I won&rsquo;t waste your time. Two minutes of questions, real
-            numbers from the specialist, you decide. That&rsquo;s the whole thing.&rdquo;
-          </>
-        ),
-      },
-      {
-        q: "“Not interested, I'm all set.”",
-        a: (
-          <>
-            &ldquo;No problem at all. Can I ask &mdash; is it funding in general you&rsquo;re done
-            with, or just the twenty guys a day calling about it?&rdquo; <i>(Pause. This gets a
-            laugh and the real answer. If they're truly done: &ldquo;Want me to text you my info so
-            you have it if that changes?&rdquo; — a yes is still a win.)</i>
-          </>
-        ),
-      },
-      {
-        q: "“Take me off your list.”",
-        a: (
-          <>
-            &ldquo;Done &mdash; I&rsquo;m marking you do-not-contact right now. Have a good
-            one.&rdquo; <b>Disposition: Do Not Contact — always, immediately, no rebuttal.</b>
-          </>
-        ),
-      },
-    ],
-  },
-  {
-    who: "Script 2 — Aged leads",
-    title: "They asked about funding before",
-    psych: (
-      <>
-        They raised their hand once — they wanted capital, and something killed it: timing, a slow
-        broker, a bad offer. The research-backed play is the <b>warm recall hook</b> (reference the
-        prior inquiry — it makes the call feel familiar, not cold) plus the <b>market-timing
-        question</b>: &ldquo;has anything changed with cash flow since?&rdquo; And here the{" "}
-        <b>&ldquo;how've you been?&rdquo;</b> opener is completely natural — they DID talk to
-        somebody once.
-      </>
-    ),
-    opening: (
-      <>
-        &ldquo;Hey <b>[First Name]</b>, how&rsquo;ve you been? <i>(pause)</i> <b>[Your Name]</b>{" "}
-        with MFunding. Reason for my call &mdash; you&rsquo;d reached out a while back about
-        working capital for <b>[Business Name]</b>, and nothing ever came of it. Usually that
-        means the timing was off, or somebody&rsquo;s offer wasn&rsquo;t worth the paper. Which was
-        it for you?&rdquo;
-      </>
-    ),
-    branches: [
-      {
-        cue: "“Timing”",
-        line: (
-          <>
-            &ldquo;Got it. Has anything changed with cash flow since &mdash; costs up, a big job
-            coming, slow season ahead? A lot of owners who passed last year are re-checking their
-            numbers now.&rdquo; <i>(pivot to capture)</i>
-          </>
-        ),
-      },
-      {
-        cue: "“The offers were garbage”",
-        line: (
-          <>
-            &ldquo;Good instinct &mdash; one funder&rsquo;s number isn&rsquo;t a market. We make
-            several compete off the same file. Worst case, you confirm you were right to
-            walk.&rdquo; <i>(pivot to capture)</i>
-          </>
-        ),
-      },
-      {
-        cue: "“Got funded elsewhere”",
-        line: (
-          <>
-            &ldquo;Glad it worked out. How far into it are you &mdash; mostly paid down?&rdquo;{" "}
-            <i>(you are now on the UCC script — renewals price better past halfway)</i>
-          </>
-        ),
-      },
-      {
-        cue: "“Don't remember / wasn't me”",
-        line: (
-          <>
-            &ldquo;Could&rsquo;ve been a partner, or a good while back &mdash; no worries. While
-            I&rsquo;ve got you: anything on the horizon money would make easier &mdash; payroll,
-            equipment, expansion?&rdquo; If nothing &mdash; polite exit, ask OK to text your info.
-          </>
-        ),
-      },
-    ],
-    qualify: (
-      <>
-        Same capture, same order: <b>cell + email first</b>, then owner name, entity type, EIN,
-        years in business, industry, business address, bank name, optional home address.
-      </>
-    ),
-    closeLbl: "The close — bank statements, then the fallbacks",
-    close: (
-      <>
-        Same ladder as UCC: statements link (<b>&ldquo;is this cell OK to text?&rdquo;</b>) &rarr;
-        application only &rarr; 15-minute appointment with the specialist + OK to text the
-        confirmation.
-      </>
-    ),
-    objections: [
-      {
-        q: "“I never inquired about anything.”",
-        a: (
-          <>
-            &ldquo;No worries &mdash; could&rsquo;ve been a partner, or a good while back. Either
-            way you&rsquo;ve got the right person on the phone: 30 seconds tells me whether
-            [Business Name] qualifies for anything worth your time. What&rsquo;s monthly revenue
-            running, roughly?&rdquo;
-          </>
-        ),
-      },
-      {
-        q: "“The timing still isn't right.”",
-        a: (
-          <>
-            &ldquo;Totally fine. Quick question though &mdash; when the time <i>is</i> right, is it
-            usually because something good happens, or because something breaks? <i>(pause)</i>{" "}
-            Either way, knowing what you qualify for beforehand costs nothing. Two minutes now,
-            numbers on the shelf.&rdquo;
-          </>
-        ),
-      },
-      {
-        q: "“Rates are too high everywhere.”",
-        a: (
-          <>
-            &ldquo;Heard. Two things: this is based on your <b>revenue</b>, not your credit score
-            &mdash; and I don&rsquo;t work for one funder, I make several of them compete for you.
-            You see the real number in writing before you decide anything. Fair?&rdquo;
-          </>
-        ),
-      },
-      {
-        q: "“Just send me some information.”",
-        a: (
-          <>
-            &ldquo;Generic brochures are useless to you. Give me the two minutes, and what you get
-            back is built on <i>your</i> actual business &mdash; that&rsquo;s information worth
-            reading.&rdquo;
-          </>
-        ),
-      },
-      {
-        q: "“I'm busy.”",
-        a: (
-          <>
-            &ldquo;Totally get it. When&rsquo;s better &mdash; <b>[time]</b> or <b>[time]</b>?
-            I&rsquo;ll text you a reminder if that&rsquo;s OK.&rdquo;
-          </>
-        ),
-      },
-      {
-        q: "“Take me off your list.”",
-        a: (
-          <>
-            Honor it instantly &mdash; <b>Disposition: Do Not Contact</b>, no rebuttal, ever.
-          </>
-        ),
-      },
-    ],
-  },
-  {
-    who: "Script 3 — Trigger leads",
-    title: "They're shopping for funding right now",
-    psych: (
-      <>
-        This owner is in-market <b>this week</b> — they&rsquo;ve applied somewhere and are waiting
-        on numbers. The clock is running: whoever shows real numbers first usually wins. Your angle
-        is never &ldquo;switch to us&rdquo; — it&rsquo;s <b>&ldquo;never take the first
-        offer&rdquo;</b> — and if they say they&rsquo;re not looking, believe them and exit
-        gracefully.
-      </>
-    ),
-    opening: (
-      <>
-        &ldquo;Hey <b>[First Name]</b> &mdash; <b>[Your Name]</b> with MFunding. Reason for the
-        call: when a business owner starts a funding application, that inquiry shows up across the
-        industry &mdash; that&rsquo;s how I know. I&rsquo;m not here to talk you out of anything.
-        I&rsquo;m here because you should <b>never take the first number you&rsquo;re shown</b>.
-        Where are you in it &mdash; waiting on an offer, or already holding one?&rdquo;
-      </>
-    ),
-    branches: [
-      {
-        cue: "“Still waiting on numbers”",
-        line: (
-          <>
-            &ldquo;Perfect timing then. While they make you wait, we can have a second set of
-            numbers in 24 to 48 hours. Comparing beats hoping.&rdquo;{" "}
-            <i>(capture the application)</i>
-          </>
-        ),
-      },
-      {
-        cue: "“I have an offer already”",
-        line: (
-          <>
-            &ldquo;Congrats &mdash; you&rsquo;re in the driver&rsquo;s seat. What did they come in
-            at? <i>(listen)</i> Whatever it is, a second bid either beats it or proves it. Costs
-            you two minutes.&rdquo; <i>(capture the application)</i>
-          </>
-        ),
-      },
-      {
-        cue: "“Already signed”",
-        line: (
-          <>
-            &ldquo;Done deal &mdash; respect. One thing worth knowing: once you&rsquo;re past
-            halfway paid down, a renewal or better position opens up. OK if I text you my info for
-            when that hits?&rdquo;
-          </>
-        ),
-      },
-      {
-        cue: "“I'm not looking”",
-        line: (
-          <>
-            &ldquo;Then my data&rsquo;s off &mdash; it happens. Ten seconds while I&rsquo;ve got
-            you: if capital ever <i>is</i> on the list, we do this with no credit impact and no
-            obligation. OK if I text you my info?&rdquo;
-          </>
-        ),
-      },
-    ],
-    qualify: (
-      <>
-        Same capture, same order: <b>cell + email first</b>, then owner name, entity type, EIN,
-        years in business, industry, business address, bank name, optional home address.
-      </>
-    ),
-    closeLbl: "The close — statements first, and move fast",
-    close: (
-      <>
-        <b>Best outcome:</b> &ldquo;You&rsquo;re already pulling statements together for somebody
-        else anyway &mdash; same documents, one more set of offers. <b>Is this cell OK to text?</b>{" "}
-        I&rsquo;ll send a secure upload link right now for your last 3 months of business bank
-        statements, and the specialist calls you with actual numbers.&rdquo; <b>No statements?</b>{" "}
-        Finish the application anyway. <b>No application?</b> &ldquo;Timing matters on this one, so
-        let&rsquo;s not sit on it &mdash; I&rsquo;ve got [time] today with the specialist, or [time]
-        tomorrow. And is it OK if I text you the confirmation?&rdquo;
-      </>
-    ),
-    objections: [
-      {
-        q: "“How do you know I'm looking?”",
-        a: (
-          <>
-            &ldquo;When a business owner starts shopping for funding, that activity shows up in
-            industry data that funders and brokers subscribe to &mdash; that&rsquo;s how it works
-            behind the curtain. The upside for you is competition: you should never have to take
-            the first offer.&rdquo;
-          </>
-        ),
-      },
-      {
-        q: "“I'm already working with someone.”",
-        a: (
-          <>
-            &ldquo;Keep working with them &mdash; seriously. All I&rsquo;m adding is a second bid.
-            You wouldn&rsquo;t take one bid on a job at your business; don&rsquo;t take one on your
-            money. If their deal is best, I&rsquo;ll be the first to tell you to sign it.&rdquo;
-          </>
-        ),
-      },
-      {
-        q: "“I just got declined.”",
-        a: (
-          <>
-            &ldquo;Then you called a bank or the wrong funder &mdash; declines are half my day. Our
-            funders look at your revenue, not just a credit score, and every funder&rsquo;s box is
-            different. What reason did they give you?&rdquo;
-          </>
-        ),
-      },
-      {
-        q: "“I don't want my credit pulled again.”",
-        a: (
-          <>
-            &ldquo;It won&rsquo;t be. This conversation and the initial review have <b>zero</b>{" "}
-            credit impact. Nothing gets formally submitted to any funder without your OK
-            first.&rdquo;
-          </>
-        ),
-      },
-      {
-        q: "“Is this a loan?”",
-        a: (
-          <>
-            &ldquo;For the working capital advance &mdash; no, it&rsquo;s not a loan and there&rsquo;s
-            no interest rate. It&rsquo;s an advance based on your future revenue, with one fixed
-            payback amount you&rsquo;ll see in writing before you decide anything. We also broker
-            true loan products, and the specialist will tell you plainly which is which.&rdquo;
-          </>
-        ),
-      },
-      {
-        q: "“Take me off your list.”",
-        a: (
-          <>
-            Honor it instantly &mdash; <b>Disposition: Do Not Contact</b>, no rebuttal, ever.
-          </>
-        ),
-      },
-    ],
-  },
-];
-
 // Everything the setter collects on a live call. `req` fields are the ones that
 // gate the deal — they're repeated in MANDATORY as the at-a-glance checklist.
 // Order inside "The owner" keeps the scripts' rule: cell + email get asked first.
@@ -655,7 +228,8 @@ const FIELDS: { g: string; items: { f: string; tag: FieldTag; hint?: React.React
         tag: "req",
         hint: (
           <>
-            Ask second. <b>An email is required</b> — the application and upload link go there.
+            Ask second. <b>An email is required</b> — the application and the bank-statements
+            link are both sent there. Everything we send a merchant goes by email.
           </>
         ),
       },
@@ -679,7 +253,7 @@ const FIELDS: { g: string; items: { f: string; tag: FieldTag; hint?: React.React
     ],
   },
   {
-    g: "Banking & permission to text",
+    g: "Banking & the email we send to",
     items: [
       {
         f: "Bank name",
@@ -687,12 +261,13 @@ const FIELDS: { g: string; items: { f: string; tag: FieldTag; hint?: React.React
         hint: "“Who do you bank with?” — the bank the business actually runs through.",
       },
       {
-        f: "OK to text the cell",
+        f: "Email read back and confirmed",
         tag: "ask",
         hint: (
           <>
-            “<b>Is this cell OK to text?</b>” — that yes is your text permission and it's how the
-            secure upload link gets to them. Ask it as you send the link.
+            “<b>Let me read your email back to you.</b>” Spell it out letter by letter before you
+            send anything — one wrong letter and the application and the statements link never
+            arrive.
           </>
         ),
       },
@@ -715,11 +290,11 @@ const MANDATORY = [
 // Troubleshooting table — symptom on the left, the fix on the right.
 const FIXES: { q: string; a: React.ReactNode }[] = [
   {
-    q: "The Revenue Playbook link shows a login screen, not the merchant",
+    q: "The ▶ OPEN PLAYBOOK link shows a login screen, not the merchant",
     a: (
       <>
         You're not signed into <b>mfunding.net</b> in this Chrome window. Open a tab, log in, then
-        click the Playbook link again.
+        click the link again.
       </>
     ),
   },
@@ -734,11 +309,12 @@ const FIXES: { q: string; a: React.ReactNode }[] = [
     ),
   },
   {
-    q: "The contact has no Revenue Playbook link under Additional Info",
+    q: "The contact has no ▶ OPEN PLAYBOOK link under Additional Info",
     a: (
       <>
-        Tell your manager &mdash; that lead wasn't loaded correctly. Meanwhile, find the merchant
-        with MFunding's <b>search bar</b> (name, business, or phone) and keep working.
+        Tell your manager &mdash; that lead wasn't loaded correctly. Meanwhile, open{" "}
+        <b>Setter Performance &rarr; Operations</b> in MFunding and find the merchant with the
+        search box there, and keep working.
       </>
     ),
   },
@@ -801,7 +377,7 @@ export default function SetterGuidePage() {
             <div className="h">The one rule that makes everything work</div>
             Use <b>Google Chrome</b>, and sign into <b>both</b> VibeReach <b>and</b> MFunding in the{" "}
             <b>same Chrome window</b>. You'll be logged into both at once, side by side. That shared
-            session is what lets the <b>Revenue Playbook</b> link open the merchant's file in
+            session is what lets the <b>▶ OPEN PLAYBOOK</b> link open the merchant's file in
             MFunding instead of bouncing you to a login screen. Don't use two different browsers,
             and don't use a private/incognito window.
           </div>
@@ -828,8 +404,8 @@ export default function SetterGuidePage() {
                 <div className="st-t">Tab 2 (same window) — sign into MFunding</div>
                 <div className="st-d">
                   Open a new tab in the <b>same</b> Chrome window, go to <code>mfunding.net</code>,
-                  and log in with your MFunding email + password. This is where the Revenue Playbook
-                  lives. Leave both tabs open all day.
+                  and log in with your MFunding email + password. This is where the merchant's
+                  file opens. Leave both tabs open all day.
                 </div>
               </div>
             </li>
@@ -868,7 +444,7 @@ export default function SetterGuidePage() {
               <div className="sub">
                 Go to <code>mfunding.net/admin/my-profile</code> (or your name/avatar &rarr;{" "}
                 <b>My Profile</b>). Fill in your details and save. This is your MFunding account for
-                the Playbook you'll use on calls.
+                the Operations console you'll use on calls.
               </div>
             </div>
           </div>
@@ -950,23 +526,29 @@ export default function SetterGuidePage() {
             </li>
             <li>
               <div>
-                <div className="st-t">Open the Revenue Playbook</div>
+                <div className="st-t">Open the merchant's file</div>
                 <div className="st-d">
                   On the contact card, go to <b>Additional Info</b> and click the{" "}
-                  <b>Revenue Playbook</b> link. It opens the merchant's file in{" "}
-                  <b>mfunding.net</b> &mdash; give it up to <b>30 seconds</b> to load. Click it{" "}
-                  <b>once</b> and wait; don't keep clicking.
+                  <b>▶ OPEN PLAYBOOK</b> link. It opens that merchant in <b>mfunding.net</b> on the{" "}
+                  <b>Operations console</b> (Setter Performance &rarr; Operations tab) &mdash; give
+                  it up to <b>30 seconds</b> to load. Click it <b>once</b> and wait; don't keep
+                  clicking.
                 </div>
               </div>
             </li>
             <li>
               <div>
-                <div className="st-t">Work the Playbook while you have them</div>
+                <div className="st-t">Work the console's three steps while you have them</div>
                 <div className="st-d">
-                  Follow the Playbook top to bottom: fill in the merchant's details,{" "}
-                  <b>send the application</b>, and get them to{" "}
-                  <b>connect their bank / upload statements</b> right there on the call. &ldquo;Let's
-                  knock this out while I've got you.&rdquo;
+                  The <b>Setter checklist</b> on the console is the order to work in.{" "}
+                  <b>1 &mdash; the application:</b> press <b>Fill out application</b> (or{" "}
+                  <b>Quick App</b>; it may be labeled just <b>Application</b>), type what they tell
+                  you, and send it &mdash; it goes to their <b>email</b> to sign.{" "}
+                  <b>2 &mdash; the bank statements</b> (last {STATEMENT_MONTHS} months): press{" "}
+                  <b>Request bank statements</b> &rarr; <b>Send this email</b> (tap it twice to
+                  confirm). The email gives them three ways: connect the bank, upload the PDFs, or
+                  email them in. <b>3 &mdash; no luck today?</b> Use <b>Log the call</b>{" "}
+                  to set a callback. &ldquo;Let's knock this out while I've got you.&rdquo;
                 </div>
               </div>
             </li>
@@ -974,20 +556,48 @@ export default function SetterGuidePage() {
               <div>
                 <div className="st-t">Disposition every live call in WAVV</div>
                 <div className="st-d">
-                  Every call that <b>wasn't</b> a voicemail gets a disposition in WAVV &mdash; pick
-                  the outcome so the right follow-up fires: <b>Send Application</b>,{" "}
-                  <b>Call Back</b>, <b>Not Interested</b>, etc. If they say &ldquo;take me off your
-                  list,&rdquo; mark <b>DNC</b> immediately.
+                  Every call that <b>wasn't</b> a voicemail gets a disposition in WAVV &mdash; it is
+                  what moves the merchant's card on the board. Pick the one that matches what
+                  happened (the list is right below). If they say &ldquo;take me off your
+                  list,&rdquo; pick <b>Do Not Contact</b> immediately.
                 </div>
               </div>
             </li>
           </ol>
+
+          <p className="eyebrow">The dispositions &mdash; pick the one that happened</p>
+          <div className="fix">
+            {SETTER_DISPOSITIONS.map((d) => (
+              <div className="row" key={d.tag}>
+                <div className="q">{d.label}</div>
+                <div className="a">
+                  {d.when} <b>{d.kind === "none" ? "Nothing moves." : `Card: ${d.move}`}</b>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="note tip">
+            <div className="h">Good to know</div>
+            A disposition can move a card <b>forward, never backward</b> &mdash; a later
+            &ldquo;Callback&rdquo; won't undo an application you already sent. If WAVV offers an
+            outcome that is <b>not on this list</b>, tell your manager: it isn't connected to the
+            board yet, so picking it moves nothing.
+          </div>
+
+          <div className="note key">
+            <div className="h">Everything goes by email</div>
+            The application, the bank-statements link and anything else you send a merchant goes to
+            their <b>email</b> &mdash; that is the only way we send things. Get the email early,{" "}
+            <b>read it back</b>, and send from the console.
+          </div>
           <div className="note warn">
             <div className="h">Two things to know</div>
-            The Playbook takes up to <b>30 seconds</b> to open &mdash; that's normal; one click,
-            then wait. And if a contact has <b>no Revenue Playbook link</b> under Additional Info,
-            tell your manager &mdash; it means the lead wasn't loaded correctly; meanwhile you can
-            find the merchant with the <b>search bar</b> in MFunding (name, business, or phone).
+            The console takes up to <b>30 seconds</b> to open &mdash; that's normal; one click,
+            then wait. And if a contact has <b>no ▶ OPEN PLAYBOOK link</b> under Additional Info,
+            tell your manager &mdash; it means the lead wasn't loaded correctly; meanwhile open{" "}
+            <b>Setter Performance &rarr; Operations</b> in MFunding and find the merchant with the
+            search box there. The <b>Revenue Playbook</b> (in the MFunding menu) still works too if
+            you were trained on it.
           </div>
         </section>
 
@@ -1199,10 +809,17 @@ export default function SetterGuidePage() {
             Three lists, three different people on the other end. The <b>Source</b> on the
             opportunity tells you which script you&rsquo;re on. Every call has the same{" "}
             <b>goal ladder</b> — get the best outcome you can before you hang up:{" "}
-            <b>1) full application + bank statements</b>, <b>2) full application</b>,{" "}
-            <b>3) an appointment with the funding specialist + permission to text</b>. These
-            scripts are also loaded in the WAVV dialer (Call Scripts) so they&rsquo;re on screen
-            during the call.
+            {OUTCOME_LADDER.map((r, i) => (
+              <span key={r.rung}>
+                <b>
+                  {r.rung}) {r.outcome.toLowerCase()}
+                </b>
+                {i < OUTCOME_LADDER.length - 1 ? ", " : ". "}
+              </span>
+            ))}
+            This is the one script &mdash; the <b>Call Script</b> page in the menu shows these same
+            words, laid out big for reading mid-call, and they&rsquo;re also loaded in the WAVV
+            dialer (Call Scripts).
           </p>
 
           {/* The data set every script is trying to capture — mandatory first. */}
@@ -1246,13 +863,20 @@ export default function SetterGuidePage() {
 
           <div className="note tip">
             <div className="h">Ask in this order</div>
-            <b>Cell first, email second</b> &mdash; if the call dies right there you can still finish
-            the file by text. Then business name, EIN, start date, address, bank. Fill it into the{" "}
-            <b>Revenue Playbook</b> while they&rsquo;re talking, not after &mdash; the Playbook is the
-            only place this gets saved.
+            <b>Cell first, email second</b> &mdash; if the call dies right there you can still call
+            back and send the application by email. Then business name, EIN, start date, address,
+            bank. Type it into the <b>application on the Operations console</b> while they&rsquo;re
+            talking, not after &mdash; what you save there is what reaches the merchant&rsquo;s file.
+          </div>
+          <div className="note key">
+            <div className="h">Not said out loud &mdash; the floor for a standard advance</div>
+            <b>{QUALIFY_FLOOR.monthsInBusiness}+ months in business</b> and{" "}
+            <b>{QUALIFY_FLOOR.monthlyRevenue}+ a month in revenue</b> (the same numbers the Revenue
+            Playbook uses). Write down what they tell you. <b>Never tell a merchant they do or
+            don&rsquo;t qualify</b> &mdash; the funding specialist decides what fits.
           </div>
 
-          {SCRIPTS.map((s) => (
+          {SETTER_CALL_SCRIPTS.map((s) => (
             <div className="script" key={s.who}>
               <div className="who">{s.who}</div>
               <h3>{s.title}</h3>
@@ -1301,7 +925,8 @@ export default function SetterGuidePage() {
             and be quiet — the data says top callers talk first, then listen. <b>Never argue an
             objection</b>: agree with it, then ask a curious question. <b>Work the goal ladder
             every call</b> — application + statements beats application beats appointment, but any
-            rung beats nothing; never quote rates, never promise an approval.{" "}
+            rung beats nothing; never quote rates, never promise an approval or how fast it funds.{" "}
+            <b>Everything you send goes by email</b> &mdash; read the address back first.{" "}
             <span className="say">Working capital / advance / funding</span>,{" "}
             <span className="dont">never &ldquo;a loan&rdquo;</span> for the advance product (the
             &ldquo;is this a loan?&rdquo; answer above is the only exception). Always the{" "}
@@ -1309,7 +934,8 @@ export default function SetterGuidePage() {
             you?&rdquo;. <b>DNC is sacred</b> — &ldquo;stop calling&rdquo; means the do-not-contact
             disposition on the spot, no rebuttal. <b>Disposition every single call</b> — the board
             automation runs off it. And talk 30% / listen 70% while qualifying: what they say goes
-            in the Playbook, because the closer&rsquo;s first 60 seconds depends on it.
+            in the notes on the Operations console, because the closer&rsquo;s first 60 seconds
+            depends on it.
           </div>
         </section>
 

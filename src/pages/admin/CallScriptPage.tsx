@@ -1,20 +1,32 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Easy Financing Script — the company's PRIMARY call script.
+// The Call Script — the setters' script, laid out for reading mid-call.
 //
-// VERBATIM TRANSCRIPTION of "Easy Financing Script.pdf" (4 pages). Every
-// question number, every NOTE, every follow-up is reproduced exactly as the
-// owner wrote it — including the two "Part 3" headings (DISCLOSURE and
-// APPOINTMENTS), which are NOT renumbered. The only thing this page adds is
-// formatting. Do not reword, add, or remove lines without owner approval.
+// ONE SCRIPT. The words are NOT written in this file: they come from
+// src/data/setterCallScripts.tsx, the same source Setter Guide section 08
+// renders, so the two pages cannot disagree. This page only adds the big-type
+// layout: green bars are what the setter SAYS, amber boxes are internal notes.
+//
+// History: until 2026-12-29 this page was a verbatim transcription of the
+// "Easy Financing Script" PDF (git f51756e3) — a second script that used
+// another company name, ended in a live transfer to an "underwriter", and
+// carried its own qualifying numbers ($10K deposits, 550 credit). It was
+// retired in favour of the outcome-ladder scripts because those are what the
+// WAVV dispositions record (Full App + Statements / Full Application /
+// Appointment Set) and what the setters are measured on.
 //
 // Audience: setters (role `closer`), processors, admin, super_admin — same as
-// the Setter Guide. Read live, mid-call, often on a phone: hence the large base
-// type, the sticky jump bar, and the hard visual split between what the setter
-// SAYS OUT LOUD and the internal NOTEs that are never read aloud.
+// the Setter Guide.
 //
 // Theming: the app drives dark mode with a `dark` class on <html> (see
 // lib/theme-context), so the dark token block is scoped to `.dark .efs`.
 // ─────────────────────────────────────────────────────────────────────────────
+import {
+  OUTCOME_LADDER,
+  QUALIFY_FLOOR,
+  SETTER_CALL_SCRIPTS,
+  SETTER_DISPOSITIONS,
+  STATEMENT_MONTHS,
+} from "@/data/setterCallScripts";
 
 const CSS = `
 .efs{
@@ -173,6 +185,17 @@ const CSS = `
 }
 `;
 
+// The rules that ride along on every call, whichever script is open. Same rules
+// as Setter Guide section 05.
+const EVERY_CALL: string[] = [
+  "Open with the recording notice: “this call may be recorded.”",
+  "It’s an advance, working capital, or funding — never “a loan.”",
+  "No upfront fees. No guarantees of approval, rate, amount, or how fast it funds.",
+  "Call only 8am–9pm the merchant’s local time.",
+  "“Take me off your list” → Do Not Contact, on the spot. No rebuttal.",
+  "Everything we send goes by email — read the address back before you send.",
+];
+
 export default function CallScriptPage() {
   return (
     <div className="efs">
@@ -183,460 +206,156 @@ export default function CallScriptPage() {
             <span className="logo" aria-hidden="true" />
             <b>Momentum Funding</b>
           </div>
-          <p className="eyebrow">Easy Financing Script &middot; The Call Script</p>
-          <h1>The Easy Financing Script</h1>
+          <p className="eyebrow">The Call Script</p>
+          <h1>The call script</h1>
           <p className="lede">
-            This is <b>the</b> script. Word for word, top to bottom &mdash; open, prequalify on all{" "}
-            <b>ten questions</b>, read the <b>disclosure</b>, recap, transfer. The green bars are
-            what you <b>say out loud</b>. The amber boxes are <b>internal notes</b> &mdash; coaching
-            for you, never read to the prospect.
+            This is <b>the</b> script &mdash; the same words as Setter Guide section 08. Open the
+            one that matches the <b>Source</b> on the opportunity (<b>UCC</b>, <b>Aged</b> or{" "}
+            <b>Trigger</b>) and work the <b>goal ladder</b> below. The green bars are what you{" "}
+            <b>say out loud</b>. The amber boxes are <b>internal notes</b> &mdash; never read to the
+            merchant.
           </p>
 
           <div className="legend">
             <div className="lg say">
               <b>Green bar</b>
-              What you say out loud, word for word.
+              What you say out loud.
             </div>
             <div className="lg nt">
               <b>Amber box &mdash; internal</b>
-              Coaching note. Never read this to the prospect.
+              Coaching note. Never read this to the merchant.
             </div>
             <div className="lg gt">
-              <b>Blue pill</b>
-              A qualifying threshold. Pass / fail.
+              <b>Blue box</b>
+              The goal ladder, and the outcome to record in WAVV.
             </div>
           </div>
         </header>
 
         {/* Sticky jump bar — a setter mid-call taps straight to the part they need */}
         <nav className="jump" aria-label="Jump to section">
-          <a href="#part1">Part 1 &middot; Opening</a>
-          <a href="#part2">Part 2 &middot; Prequalification</a>
-          <a href="#disclosure" className="hot">
-            Part 3 &middot; DISCLOSURE
+          {SETTER_CALL_SCRIPTS.map((s) => (
+            <a key={s.id} href={`#${s.id}`}>
+              {s.who}
+            </a>
+          ))}
+          <a href="#every-call" className="hot">
+            Every call
           </a>
-          <a href="#appointments">Part 3 &middot; Appointments</a>
-          <a href="#recap">Part 4 &middot; Recap</a>
-          <a href="#rebuttals">Part 5 &middot; Rebuttals</a>
+          <a href="#after">After the call</a>
         </nav>
 
-        {/* The pass/fail gates — impossible to miss */}
+        {/* The goal ladder — what every call is working toward */}
         <div className="gates">
-          <div className="gh">The qualifying gates &mdash; all five must pass</div>
+          <div className="gh">The goal ladder &mdash; get the highest rung you can</div>
           <div className="grid5">
-            <div className="gate">
-              <div className="v">$10,000+</div>
-              <div className="k">Avg monthly deposit</div>
-            </div>
-            <div className="gate">
-              <div className="v">550+</div>
-              <div className="k">Credit score</div>
-            </div>
-            <div className="gate">
-              <div className="v">RIGHT AWAY</div>
-              <div className="k">Needs the funds</div>
-            </div>
-            <div className="gate">
-              <div className="v">NOT funded</div>
-              <div className="k">Already funded = no</div>
-            </div>
-            <div className="gate">
-              <div className="v">No bankruptcy</div>
-              <div className="k">Should be NO</div>
-            </div>
+            {OUTCOME_LADDER.map((r) => (
+              <div className="gate" key={r.rung}>
+                <div className="v">
+                  {r.rung}. {r.outcome}
+                </div>
+                <div className="k">Record in WAVV: {r.disposition}</div>
+              </div>
+            ))}
           </div>
         </div>
 
-        {/* ─────────────────────────── PART 1 ─────────────────────────── */}
-        <section id="part1">
+        {/* ───────────────────────── EVERY CALL ───────────────────────── */}
+        <section id="every-call">
           <div className="kicker">
-            <span className="n">Part 1</span>
-            <h2>Opening and Establishing Funding Needs</h2>
+            <span className="n">Every call</span>
+            <h2>The rules that never change</h2>
           </div>
-
-          <div className="say-block">
-            <div className="tag">Say</div>
-            <p className="say-line">
-              HEY, IS THIS <span className="var">(#FirstName#)</span>{" "}
-              <span className="var">(#LastName#)</span>?
-            </p>
-          </div>
-
-          <div className="say-block">
-            <div className="tag">Opener A</div>
-            <p className="say-line">
-              Hi, this is <span className="var">(#Rep#)</span> from EASY FINANCING and I wanted to
-              give you a call because you&rsquo;ve inquired about business funding and I wanted to
-              see if you were able to get all the money that you needed for the business?
-            </p>
-          </div>
-
-          <div className="orbar">
-            <i />
-            <span>-Or-</span>
-            <i />
-          </div>
-
-          <div className="say-block">
-            <div className="tag">Opener B</div>
-            <p className="say-line">
-              Hi, this is <span className="var">(#Rep#)</span> from EASY FINANCING and I wanted to
-              give you a call because a FEW of our lender are interested in speaking with you and
-              want to give you an offer, ARE YOU STILL IN NEED OF FUNDS?
-            </p>
-          </div>
-
-          <div className="say-block">
-            <div className="tag">If There is a NEED</div>
-            <p className="say-line">
-              GREAT! THAT&rsquo;S ACTUALLY WHY I&rsquo;M CALLING YOU TODAY.
-            </p>
-          </div>
-        </section>
-
-        {/* ─────────────────────────── PART 2 ─────────────────────────── */}
-        <section id="part2">
-          <div className="kicker">
-            <span className="n">Part 2</span>
-            <h2>Prequalification</h2>
-          </div>
-
-          {/* Q1 */}
-          <div className="q">
-            <div className="qhead">
-              <div className="qn">1</div>
-              <div>
-                <div className="qlbl">Question 1</div>
-                <div className="qtext">How much money do you need?</div>
-              </div>
-            </div>
-            <div className="nt">
-              <div className="nh">Note &mdash; internal, do not say</div>
-              <div className="nb">THE AMOUNT MUST BE COMING FROM THE PROSPECT NOT THE AGENT.</div>
-            </div>
-          </div>
-
-          {/* Q2 */}
-          <div className="q">
-            <div className="qhead">
-              <div className="qn">2</div>
-              <div>
-                <div className="qlbl">Question 2</div>
-                <div className="qtext">Why do you need the money?</div>
-              </div>
-            </div>
-            <div className="nt">
-              <div className="nh">Note &mdash; internal, do not say</div>
-              <div className="nb">
-                THIS IS THE MONEY QUESTION. THIS IS WHERE WE WOULD GAUGE IF THE BORROWER IS REALLY
-                INTERESTED. THIS SHOULD BE ASKED IN AN OPEN-ENDED MANNER. LET THEM OPEN UP. ASK
-                LIKE, TELL ME MORE ABOUT IT&hellip;. WHAT EQUIPMENTS WILL YOU BE PURCHASING? IF THEY
-                SAY &ldquo;EXPANSION&rdquo; ASK LIKE, WILL YOU BE HIRING MORE PEOPLE. WE NEED TO ASK
-                LOGICAL QUESTIONS. LET&rsquo;S GET DETAILED ON THIS PART.
-              </div>
-            </div>
-          </div>
-
-          {/* Q3 */}
-          <div className="q">
-            <div className="qhead">
-              <div className="qn">3</div>
-              <div>
-                <div className="qlbl">Question 3</div>
-                <div className="qtext">How long have you been the business owner?</div>
-              </div>
-            </div>
-            <div className="fu">
-              <div className="flbl">Follow up question 3</div>
-              <div className="ftext">What is the name of your business?</div>
-            </div>
-            <div className="fu">
-              <div className="flbl">Follow up question 3</div>
-              <div className="ftext">I want to make sure that this business is still running right?</div>
-            </div>
-          </div>
-
-          {/* Q4 */}
-          <div className="q">
-            <div className="qhead">
-              <div className="qn">4</div>
-              <div>
-                <div className="qlbl">Question 4</div>
-                <div className="qtext">
-                  Do you have an active business bank account?{" "}
-                  <span className="cond">(IF NO GO STRAIGHT TO Q.5)</span>
-                </div>
-              </div>
-            </div>
-            <div className="fu">
-              <div className="flbl">Follow up question 4</div>
-              <div className="ftext">
-                Have you been depositing money into that account over the last 4 months?
-              </div>
-            </div>
-            <div className="fu">
-              <div className="flbl">Follow up question 4</div>
-              <div className="ftext">
-                What is your average monthly deposit?
-                <span className="thresh">SHOULD BE AT LEAST $10,000</span>
-                <span className="cond"> (IF NOT PROCEED TO Q.5)</span>
-              </div>
-            </div>
-            <div className="nt rec">
-              <div className="nh">Note &mdash; compliance, must be on the recording</div>
-              <div className="nb">
-                These questions must be heard on the recordings. Including all follow up questions.
-              </div>
-            </div>
-          </div>
-
-          {/* Q5 */}
-          <div className="q">
-            <div className="qhead">
-              <div className="qn">5</div>
-              <div>
-                <div className="qlbl">Question 5</div>
-                <div className="qtext">
-                  What is your Credit score?<span className="thresh">Should be at least 550</span>
-                </div>
-              </div>
-            </div>
-            <div className="nt">
-              <div className="nh">Note &mdash; internal, do not say</div>
-              <div className="nb">
-                If the prospect does not know his/her credit, we must try to obtain a range. If
-                still no credit score then we can&rsquo;t submit the lead.
-              </div>
-            </div>
-          </div>
-
-          {/* Q6 */}
-          <div className="q">
-            <div className="qhead">
-              <div className="qn">6</div>
-              <div>
-                <div className="qlbl">Question 6</div>
-                <div className="qtext">
-                  Do you need the money RIGHT AWAY?
-                  <span className="thresh">Should be YES</span>
-                  <span className="cond">
-                    {" "}
-                    (if not, we follow up when they need the funds and call back)
-                  </span>
-                </div>
-              </div>
-            </div>
-            <div className="nt">
-              <div className="nh">Note &mdash; internal, do not say</div>
-              <div className="nb">
-                We don&rsquo;t ask the 6 weeks question anymore. They should need the funds right
-                away.
-              </div>
-            </div>
-          </div>
-
-          {/* Q7 */}
-          <div className="q">
-            <div className="qhead">
-              <div className="qn">7</div>
-              <div>
-                <div className="qlbl">Question 7</div>
-                <div className="qtext">
-                  Do you have any equity or property?{" "}
-                  <span className="cond">(Could be any real estate property)</span>
-                </div>
-              </div>
-            </div>
-            <div className="fu">
-              <div className="flbl">Follow up question 7</div>
-              <div className="ftext">Has it been at least 50% paid off?</div>
-            </div>
-            <div className="nt">
-              <div className="nh">Note &mdash; internal, do not say</div>
-              <div className="nb">Those questions should be asked separately.</div>
-            </div>
-          </div>
-
-          {/* Q8 */}
-          <div className="q">
-            <div className="qhead">
-              <div className="qn">8</div>
-              <div>
-                <div className="qlbl">Question 8</div>
-                <div className="qtext">Do you have any existing loans?</div>
-              </div>
-            </div>
-            <div className="fu">
-              <div className="flbl">Follow up question 8</div>
-              <div className="ftext">How many loans and how much do you owe?</div>
-            </div>
-          </div>
-
-          {/* Q9 */}
-          <div className="q">
-            <div className="qhead">
-              <div className="qn">9</div>
-              <div>
-                <div className="qlbl">Question 9</div>
-                <div className="qtext">
-                  Are you already working with a lender or a bank? If Yes, would you be willing to
-                  listen to another offer?
-                </div>
-              </div>
-            </div>
-            <div className="fu">
-              <div className="flbl">Follow up question 9</div>
-              <div className="ftext">
-                Have you had difficulty getting approved within the last 30 days?
-              </div>
-            </div>
-            <div className="fu">
-              <div className="flbl">Follow up question 9</div>
-              <div className="ftext">
-                I just want to make sure that you have NOT already been funded, right?
-              </div>
-            </div>
-          </div>
-
-          {/* Q10 */}
-          <div className="q">
-            <div className="qhead">
-              <div className="qn">10</div>
-              <div>
-                <div className="qlbl">Question 10</div>
-                <div className="qtext">
-                  Just for documentation purposes, you are not dealing with Bankruptcy as of the
-                  moment, right?<span className="thresh">Should be NO</span>
-                </div>
-              </div>
+          <ul className="dash">
+            {EVERY_CALL.map((r) => (
+              <li key={r}>
+                <span className="mk">&ndash;</span>
+                {r}
+              </li>
+            ))}
+          </ul>
+          <div className="nt flush">
+            <div className="nh">Note &mdash; internal, do not say</div>
+            <div className="nb">
+              Bank statements means the <b>last {STATEMENT_MONTHS} months</b> of business
+              statements. The floor for a standard advance is{" "}
+              <b>{QUALIFY_FLOOR.monthsInBusiness}+ months in business</b> and{" "}
+              <b>{QUALIFY_FLOOR.monthlyRevenue}+ a month in revenue</b>. Write down what they tell
+              you; <b>never tell a merchant they do or don&rsquo;t qualify</b> &mdash; the funding
+              specialist decides what fits.
             </div>
           </div>
         </section>
 
-        {/* ───────────────────────── PART 3 — DISCLOSURE ───────────────────────── */}
-        <section id="disclosure">
+        {/* ───────────────────────── THE SCRIPTS ───────────────────────── */}
+        {SETTER_CALL_SCRIPTS.map((s) => (
+          <section id={s.id} key={s.id}>
+            <div className="kicker">
+              <span className="n">{s.who}</span>
+              <h2>{s.title}</h2>
+            </div>
+
+            <div className="nt flush">
+              <div className="nh">Who you&rsquo;re talking to &mdash; internal, do not say</div>
+              <div className="nb">{s.psych}</div>
+            </div>
+
+            <div className="say-block">
+              <div className="tag">Opening (~15 seconds)</div>
+              <p className="say-line">{s.opening}</p>
+            </div>
+
+            {s.branches.map((b) => (
+              <div className="say-block" key={b.cue}>
+                <div className="tag">If: {b.cue}</div>
+                <p className="say-line">{b.line}</p>
+              </div>
+            ))}
+
+            <div className="nt flush">
+              <div className="nh">Capture the application &mdash; cell + email first, in this order</div>
+              <div className="nb">{s.qualify}</div>
+            </div>
+
+            <div className="say-block">
+              <div className="tag">{s.closeLbl}</div>
+              <p className="say-line">{s.close}</p>
+            </div>
+
+            {s.objections.map((o) => (
+              <div className="reb" key={o.q}>
+                <div className="ask">If they say</div>
+                <div className="askq">{o.q}</div>
+                <div className="youlbl">You say</div>
+                <blockquote>{o.a}</blockquote>
+              </div>
+            ))}
+          </section>
+        ))}
+
+        {/* ───────────────────────── AFTER THE CALL ───────────────────────── */}
+        <section id="after">
           <div className="kicker">
-            <span className="n">Part 3</span>
-            <h2>Disclosure</h2>
+            <span className="n">After the call</span>
+            <h2>Record what happened in WAVV</h2>
           </div>
-          <p className="plain">
-            AFTER GATHERING ALL THE INFORMATION, PROCEED RIGHT AWAY TO THE DISCLOSURE.
+          <p className="subhead">
+            Every live call gets a disposition &mdash; it is what moves the merchant&rsquo;s card on
+            the board. Pick the one that matches what happened.
           </p>
-
-          <div className="disc">
-            <div className="dh">Say this word for word &mdash; it must be on the recording</div>
-            <div className="db">
-              <p className="dline">
-                &hellip;. NOW THAT I HAVE VERIFIED ALL THE INFORMATION HERE, I WILL TRANSFER YOU TO
-                AN UNDERWRITER THAT WE HAVE MATCHED YOU WITH.
-              </p>
-              <p className="dline">
-                CAN YOU HOLD FOR ONE MINUTE WHILE I CONNECT THEM?
-                <span className="dnote">
-                  (Should be, YES. Prospect must be heard answer to this disclosure)
-                </span>
-              </p>
+          {SETTER_DISPOSITIONS.map((d) => (
+            <div className="reb" key={d.tag}>
+              <div className="ask">{d.kind === "none" ? "Nothing moves" : `Card: ${d.move}`}</div>
+              <div className="askq">{d.label}</div>
+              <p className="plain">{d.when}</p>
             </div>
-          </div>
-        </section>
-
-        {/* ──────────────────── PART 3 (as written) — APPOINTMENTS ──────────────────── */}
-        <section id="appointments">
-          <div className="kicker">
-            <span className="n">Part 3</span>
-            <h2>Appointments</h2>
-          </div>
-          <p className="plain">
-            AGENTS CAN BOOK APPOINTMENTS IF A BORROWER DOESN&rsquo;T HAVE TIME TO BE TRANSFERRED -
-            THEN THE AGENT WILL CALL BACK AT THE APPOINTMENT AND THEN ATTEMPT TO MAKE THE TRANSFER.
-          </p>
-        </section>
-
-        {/* ─────────────────────────── PART 4 — RECAP ─────────────────────────── */}
-        <section id="recap">
-          <div className="kicker">
-            <span className="n">Part 4</span>
-            <h2>Recap</h2>
-          </div>
-
-          <div className="layer">
-            <div className="lh">
-              First thing we have to verify is their basic info. This must me spelled out
-              Phonetically too
-            </div>
-            <ul className="dash">
-              <li>
-                <span className="mk">&ndash;</span>Name
-              </li>
-              <li>
-                <span className="mk">&ndash;</span>Company name
-              </li>
-              <li>
-                <span className="mk">&ndash;</span>Phone number and Alternate phone number.
-              </li>
-              <li>
-                <span className="mk">&ndash;</span>Fax
-              </li>
-              <li>
-                <span className="mk">&ndash;</span>Email
-              </li>
-            </ul>
-          </div>
-
-          <div className="layer">
-            <div className="lh">Second layer of recap are the things you prequalified.</div>
-            <ul className="dash">
-              <li>
-                <span className="mk">&ndash;</span>Amount Needed
-              </li>
-              <li>
-                <span className="mk">&ndash;</span>When they need the funds
-              </li>
-              <li>
-                <span className="mk">&ndash;</span>Deposit and Credit Score
-              </li>
-              <li>
-                <span className="mk">&ndash;</span>Callback and Appointment Time.
-              </li>
-            </ul>
-          </div>
-        </section>
-
-        {/* ─────────────────── PART 5 — GO-TO SCRIPT / REBUTTALS ─────────────────── */}
-        <section id="rebuttals">
-          <div className="kicker">
-            <span className="n">Part 5</span>
-            <h2>Go-To Script (If Applicable)</h2>
-          </div>
-
-          <div className="reb">
-            <div className="ask">If asked about</div>
-            <div className="askq">INTEREST RATES, PAYMENT TERM AND TYPE OF LOAN.</div>
-            <div className="youlbl">You say</div>
-            <blockquote>
-              &ldquo;That&rsquo;s the best part, the lenders in our network have a lot of different
-              options for you. You&rsquo;d have the power to choose.&rdquo;
-            </blockquote>
-          </div>
-
-          <div className="reb">
-            <div className="ask">If asked</div>
-            <div className="askq">
-              &ldquo;WHY ARE YOU ASKING TOO MANY QUESTIONS LIKE DEPOSIT, EQUITY AND CREDIT
-              SCORE?&rdquo;
-            </div>
-            <div className="youlbl">You say</div>
-            <blockquote>
-              &ldquo;We want to ensure that you get the best funding possible, in all ways,
-              that&rsquo;s why we ask&rdquo;
-            </blockquote>
-          </div>
+          ))}
         </section>
 
         <footer>
-          Transcribed verbatim from the Easy Financing Script. Question numbering, follow-up
-          numbering and section headings are reproduced exactly as written &mdash; including the two
-          &ldquo;Part 3&rdquo; sections. Formatting only; no wording has been changed.
+          One script. These are the same words as Setter Guide section 08, and the same three
+          scripts are loaded in the WAVV dialer under Call Scripts. Internal reference &mdash; not a
+          merchant-facing document.
         </footer>
       </div>
     </div>

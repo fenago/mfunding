@@ -2,7 +2,8 @@
 // How the Dialing Machine Works
 //
 // The end-to-end SOP: Lists → Lead Machine → VibeReach (contact + New Lead
-// opportunity) → WAVV → Revenue Playbook → disposition writes the board back.
+// opportunity) → WAVV → Setter Operations console → disposition writes the
+// board back.
 // Static reference page — no data fetching.
 //
 // ⚠️ Content history. This page used to document a HotProspector leg (load into
@@ -17,8 +18,19 @@
 //     Pipeline" bG9ZEh4eP9x60E1CyaMx
 //   • the disposition → board mapping — the MAPPING array in
 //     supabase/functions/wavv-disposition-sync/index.ts (NOT that file's older
-//     header comment, which still describes a superseded not-interested rule)
-//   • the 10-minute cadence — 20260818_wavv_disposition_sync_cron.sql
+//     header comment, which still describes a superseded not-interested rule).
+//     The rows this page prints are SETTER_DISPOSITIONS in
+//     src/data/setterCallScripts.tsx — the one copy the Setter Guide also reads.
+//   • how the move happens — real-time: a VibeReach "Contact Tag added"
+//     workflow POSTs action:"push" to wavv-disposition-sync. The 10-minute
+//     poll was retired 8/23; the only cron left is wavv-disposition-sync-nightly
+//     (0 7 * * * UTC, checked in cron.job 2026-12-29) as the safety net.
+//   • where the contact link lands — lead-push-ghl / lead-enrich-ghl /
+//     playbook-link-sweep write /admin/setter-performance?tab=operations, i.e.
+//     the Setter Operations console, NOT the Revenue Playbook page. The GHL
+//     field is named "▶ OPEN PLAYBOOK".
+//   • everything sent to a merchant goes by EMAIL (company texting has been
+//     blocked since 2026-09-03).
 //   • the setter-side clicks — SetterGuidePage, which is the setters' own doc
 // If any of those change, fix them THERE first and mirror the change here.
 //
@@ -31,6 +43,8 @@
 // SVG reads those same CSS variables (fills/strokes + the <marker> arrowheads),
 // so the diagram follows the theme automatically.
 // ─────────────────────────────────────────────────────────────────────────────
+
+import { SETTER_DISPOSITIONS } from "@/data/setterCallScripts";
 
 const CSS = `
 .dmw{
@@ -206,7 +220,7 @@ const SYSTEMS = [
     name: "VibeReach · GoHighLevel",
     body: (
       <>
-        The CRM. A pushed lead becomes a <b>contact</b> (carrying its Revenue Playbook link) and a{" "}
+        The CRM. A pushed lead becomes a <b>contact</b> (carrying its ▶ OPEN PLAYBOOK link) and a{" "}
         <b>New Lead opportunity</b> on the <b>MFunding MCA Pipeline</b>. The board is what gets
         dialed.
       </>
@@ -226,12 +240,13 @@ const SYSTEMS = [
   {
     cls: "s-play",
     kicker: "The cockpit",
-    name: "Revenue Playbook",
+    name: "Setter Operations console",
     body: (
       <>
-        Inside our app. On a live call the setter opens it from the contact card —{" "}
-        <b>Additional Info → Revenue Playbook</b> — and it loads <b>that merchant</b>: script,
-        send-app, Connect-Bank.
+        Inside our app (Setter Performance → Operations). On a live call the setter opens it from
+        the contact card — <b>Additional Info → ▶ OPEN PLAYBOOK</b> — and it loads{" "}
+        <b>that merchant</b>: the application, the bank-statements request, notes. The Revenue
+        Playbook page still works too.
       </>
     ),
   },
@@ -279,7 +294,7 @@ const STEPS = [
     body: (
       <>
         <b>Push to VibeReach.</b> Each lead is <b>upserted by phone/email</b> (so a re-push never
-        duplicates a merchant), gets its tags, gets its <b>Revenue Playbook link</b>, and lands as a{" "}
+        duplicates a merchant), gets its tags, gets its <b>▶ OPEN PLAYBOOK link</b>, and lands as a{" "}
         <b>New Lead opportunity</b> on the <b>MFunding MCA Pipeline</b>.
       </>
     ),
@@ -291,7 +306,7 @@ const STEPS = [
       <>
         <b>Before the floor touches it:</b> the <b>New Lead</b> column grew by roughly the push size,
         the setter's <b>Source</b> filter finds them, and one contact's{" "}
-        <b>Additional Info → Revenue Playbook</b> opens that merchant. If any of the three fails,{" "}
+        <b>Additional Info → ▶ OPEN PLAYBOOK</b> opens that merchant. If any of the three fails,{" "}
         <b>stop and fix it</b>.
       </>
     ),
@@ -330,13 +345,14 @@ const STEPS = [
     ),
   },
   {
-    where: "→ Playbook",
+    where: "→ Console",
     cls: "w-play",
     body: (
       <>
-        Live answer → WAVV pops the <b>contact card</b> → <b>Additional Info → Revenue Playbook</b>{" "}
-        (one click, <b>up to 30 seconds</b>) → the setter sends the <b>e-sign application</b> and the{" "}
-        <b>Connect-Bank / upload links</b> while the merchant is on the phone.
+        Live answer → WAVV pops the <b>contact card</b> → <b>Additional Info → ▶ OPEN PLAYBOOK</b>{" "}
+        (one click, <b>up to 30 seconds</b>) → the Operations console opens on that merchant → the
+        setter sends the <b>application to sign</b> and the <b>bank-statements request</b>, both{" "}
+        <b>by email</b>, while the merchant is on the phone.
       </>
     ),
   },
@@ -347,7 +363,7 @@ const STEPS = [
       <>
         <b>Disposition every live call in WAVV.</b> The disposition tags the contact and{" "}
         <b>moves the opportunity on the board</b> — see the mapping below. Complete files (
-        <b>signed + bank connected</b>) hand on to the closers. Managers watch per-rep KPIs on{" "}
+        <b>signed + bank connected</b>) hand on to the closers. Managers watch the floor's numbers on{" "}
         <b>/admin/setter-performance</b>.
       </>
     ),
@@ -359,7 +375,7 @@ const VOCAB: [string, string, string][] = [
   [
     "Contact",
     "the person on the line",
-    "the merchant's record. It carries the Revenue Playbook link under Additional Info — that link is the setter's whole cockpit",
+    "the merchant's record. It carries the ▶ OPEN PLAYBOOK link under Additional Info — that link opens the setter's Operations console on this merchant",
   ],
   [
     "Opportunity · Pipeline · Stage",
@@ -386,77 +402,12 @@ const VOCAB: [string, string, string][] = [
   ],
 ];
 
-// Disposition → what the board does. Straight from the MAPPING array in
-// supabase/functions/wavv-disposition-sync/index.ts — do not paraphrase it from
-// memory, and do not trust that file's older header comment, which still shows a
-// superseded not-interested → Contacted rule.
-const DISPOSITIONS: { label: string; tag: string; kind: "fwd" | "lost" | "none"; move: string; note: React.ReactNode }[] =
-  [
-    {
-      label: "Interested",
-      tag: "wavv-interested",
-      kind: "fwd",
-      move: "→ Qualifying",
-      note: <>The forward move. WAVV does not advance stages itself — the sweep does.</>,
-    },
-    {
-      label: "Appointment Set",
-      tag: "wavv-appointment-set",
-      kind: "fwd",
-      move: "→ Qualifying",
-      note: <>Same destination as Interested: a booked call is a qualified conversation.</>,
-    },
-    {
-      label: "Callback",
-      tag: "wavv-callback",
-      kind: "fwd",
-      move: "→ Contacted",
-      note: <>Reached, not yet qualified — it leaves New Lead so it stops being cold-dialed.</>,
-    },
-    {
-      label: "Not Interested",
-      tag: "wavv-not-interested",
-      kind: "lost",
-      move: "Lost",
-      note: (
-        <>
-          <b>WAVV sets this to Lost itself, at disposition time.</b> The card leaves the open board
-          and lives under the Lost filter; the sweep is only a backstop for calls WAVV misses.
-        </>
-      ),
-    },
-    {
-      label: "Bad Number",
-      tag: "wavv-bad-number",
-      kind: "lost",
-      move: "Lost",
-      note: <>Same treatment — the merchant was never reachable on this record.</>,
-    },
-    {
-      label: "Do Not Contact",
-      tag: "wavv-do-not-contact",
-      kind: "lost",
-      move: "DND, then Lost",
-      note: (
-        <>
-          <b>The contact is marked DND first</b> — that is the durable TCPA suppression VibeReach
-          actually enforces — and only then is the opportunity lost.
-        </>
-      ),
-    },
-    {
-      label: "No Answer · Left Voicemail · Canceled · Blocked",
-      tag: "— (no mapping)",
-      kind: "none",
-      move: "nothing moves",
-      note: (
-        <>
-          Deliberate. The lead <b>stays in New Lead so it gets redialed</b>; a voicemail is not an
-          outcome.
-        </>
-      ),
-    },
-  ];
+// Disposition → what the board does. The rows live in ONE place —
+// SETTER_DISPOSITIONS in src/data/setterCallScripts.tsx, which mirrors the
+// MAPPING and IGNORED_DISPOSITIONS arrays in
+// supabase/functions/wavv-disposition-sync/index.ts — so this page and the
+// Setter Guide cannot list different names. Do not re-type them here.
+const DISPOSITIONS = SETTER_DISPOSITIONS;
 
 // What is already built and never touched again, vs. what you redo for every
 // single batch. `once` = set up once and left alone; `batch` = a fresh one for
@@ -481,7 +432,7 @@ const SETUP_MATRIX: { thing: React.ReactNode; cadence: "once" | "batch"; note: R
     {
       thing: (
         <>
-          The <b>Revenue Playbook link</b> on each contact
+          The <b>▶ OPEN PLAYBOOK link</b> on each contact
         </>
       ),
       cadence: "once",
@@ -530,10 +481,10 @@ const SETUP_MATRIX: { thing: React.ReactNode; cadence: "once" | "batch"; note: R
       cadence: "once",
       note: (
         <>
-          Configured in <b>WAVV Manager → Call Dispositions</b>; the moves are made by the{" "}
-          <b>disposition sweep, which runs every 10 minutes</b>. Both are built —{" "}
-          <b>adding a new disposition means updating the mapping</b>, or it will silently move
-          nothing.
+          Configured in <b>WAVV Manager → Call Dispositions</b> (edited from the Agency dashboard);
+          the moves are made by our <b>disposition sync, in real time</b>, with a nightly sweep as
+          the safety net. Both are built — <b>adding a new disposition means updating the
+          mapping</b>, or it will silently move nothing.
         </>
       ),
     },
@@ -589,7 +540,7 @@ const SETUP_MATRIX: { thing: React.ReactNode; cadence: "once" | "batch"; note: R
       note: (
         <>
           The one action that puts the batch in front of the floor: contacts upserted, tagged,
-          Playbook-linked, and opened as <b>New Lead</b> opportunities.
+          given their ▶ OPEN PLAYBOOK link, and opened as <b>New Lead</b> opportunities.
         </>
       ),
     },
@@ -603,7 +554,7 @@ const SETUP_MATRIX: { thing: React.ReactNode; cadence: "once" | "batch"; note: R
       note: (
         <>
           <b>Every single batch</b>, before setters dial: the board count, the Source filter, one
-          Revenue Playbook link, and one test call. <b>Part C.</b>
+          ▶ OPEN PLAYBOOK link, and one test call. <b>Part C.</b>
         </>
       ),
     },
@@ -622,12 +573,12 @@ export default function DialingMachinePage() {
           <p className="eyebrow" style={{ marginTop: 14 }}>
             Internal · How the Machine Fits Together
           </p>
-          <h1>Lists → VibeReach → WAVV → Revenue Playbook</h1>
+          <h1>Lists → VibeReach → WAVV → Operations console</h1>
           <p>
             Where a lead comes from, how the Lead Machine <b>pushes it into VibeReach as a New Lead
             opportunity</b>, how a setter filters to it and dials it with <b>WAVV</b>, how the
-            Revenue Playbook opens on the live call, and how the disposition <b>moves the board back
-            in VibeReach</b>. Read the rule, then the picture, then the SOP.
+            Setter Operations console opens on the live call, and how the disposition <b>moves the
+            board back in VibeReach</b>. Read the rule, then the picture, then the SOP.
           </p>
         </header>
 
@@ -638,7 +589,7 @@ export default function DialingMachinePage() {
             with an opportunity on the board.</b>{" "}
             VibeReach is the system of record and WAVV dials <b>a pipeline column</b>, not a file.{" "}
             <u>Never dial a merchant off a CSV, an export, or a personal list.</u>{" "}
-            A lead that skipped the push has <b>no Revenue Playbook link</b> on its card, <b>no
+            A lead that skipped the push has <b>no ▶ OPEN PLAYBOOK link</b> on its card, <b>no
             opportunity</b> for the Call button to pick up, and <b>no disposition writeback</b> — so
             the setter has no cockpit, the follow-up never fires, and the call is unrecorded work.
             Every batch goes <b>list → Lead Machine → Push to VibeReach → the board</b>. No
@@ -689,7 +640,7 @@ export default function DialingMachinePage() {
           </div>
           <div className="callout">
             <b>The short version:</b> the <b>plumbing is already built</b> — the pipeline, the
-            Playbook links, the seats, the voicemails, the dispositions and the script.{" "}
+            ▶ OPEN PLAYBOOK links, the seats, the voicemails, the dispositions and the script.{" "}
             <b>What you redo for every list</b> is: <b>stage and filter it</b>, <b>a new dial tag</b>
             , <b>push it to VibeReach</b>, and the <b>validation clicks</b>. Four things. Nothing
             else gets touched.
@@ -704,7 +655,7 @@ export default function DialingMachinePage() {
               className="diagram"
               viewBox="0 0 760 300"
               role="img"
-              aria-label="Lists from the UCC Harvester or a purchased file are staged and filtered in the Lead Machine, then pushed into VibeReach, where each lead becomes a contact and a New Lead opportunity on the MFunding MCA Pipeline. WAVV dials that column three lines at a time. On a live answer the setter opens the Revenue Playbook from the contact card and sends the application and Connect-Bank links. The disposition writes back to VibeReach, moving the opportunity on the board, firing the follow-up workflow, and handing a complete file to the closers."
+              aria-label="Lists from the UCC Harvester or a purchased file are staged and filtered in the Lead Machine, then pushed into VibeReach, where each lead becomes a contact and a New Lead opportunity on the MFunding MCA Pipeline. WAVV dials that column three lines at a time. On a live answer the setter opens the Setter Operations console from the contact card and emails the application and the bank-statements request. The disposition writes back to VibeReach, moving the opportunity on the board, firing the follow-up workflow, and handing a complete file to the closers."
             >
               <defs>
                 <marker
@@ -786,7 +737,7 @@ export default function DialingMachinePage() {
 
               <rect className="n n-play" x="414" y="212" width="210" height="58" rx="11" />
               <text className="nt" x="519" y="237" textAnchor="middle">
-                Revenue Playbook
+                Operations console
               </text>
               <text className="nr" x="519" y="254" textAnchor="middle">
                 merchant preloaded · the cockpit
@@ -817,7 +768,7 @@ export default function DialingMachinePage() {
               <text className="elabel-w" x="358" y="161" textAnchor="middle">
                 WAVV dials the New Lead column
               </text>
-              {/* wavv -> playbook */}
+              {/* wavv -> operations console */}
               <line
                 className="edge-accent"
                 x1="346"
@@ -829,7 +780,7 @@ export default function DialingMachinePage() {
               <text className="elabel-a" x="378" y="233" textAnchor="middle">
                 opens
               </text>
-              {/* playbook -> vibereach (disposition writeback) */}
+              {/* console -> vibereach (disposition writeback) */}
               <polyline
                 className="edge-accent"
                 points="600,208 600,140 560,140 560,112"
@@ -844,10 +795,11 @@ export default function DialingMachinePage() {
             </svg>
             <figcaption>
               <b>The one idea:</b> the <b>board is the dial list</b>. The Lead Machine's push is what
-              turns a bought row into a <b>VibeReach contact</b> — carrying its Revenue Playbook link
+              turns a bought row into a <b>VibeReach contact</b> — carrying its ▶ OPEN PLAYBOOK link
               — and a <b>New Lead opportunity</b>, and WAVV's <b>Call</b> button dials that column.
               A lead that skipped the push is on no column, so it <b>cannot be worked</b>. On a live
-              answer the setter opens the Playbook off the contact card, sends the app + bank links,
+              answer the setter opens the Operations console off the contact card, emails the application
+              and the bank-statements request,
               and the <b>disposition writes back</b> to move the card and fire the follow-up.
             </figcaption>
           </figure>
@@ -874,7 +826,7 @@ export default function DialingMachinePage() {
             <ul>
               <li className="no">
                 <b>Dialing off a CSV or an export.</b> Those merchants are on no column and have no
-                Playbook link. <b>Everything goes through the push.</b>
+                ▶ OPEN PLAYBOOK link. <b>Everything goes through the push.</b>
               </li>
               <li className="no">
                 <b>The Source filter is case-sensitive.</b> It must be exactly <code>UCC</code> or{" "}
@@ -886,12 +838,12 @@ export default function DialingMachinePage() {
                 shrinks the book and the setter spends the morning on 40 leads.
               </li>
               <li className="no">
-                <b>Not signed into mfunding.net in the SAME Chrome window.</b> The Revenue Playbook
+                <b>Not signed into mfunding.net in the SAME Chrome window.</b> The ▶ OPEN PLAYBOOK
                 link then lands on a login screen instead of the merchant. Both tabs, one window, all
                 day.
               </li>
               <li className="no">
-                <b>Clicking the Playbook link repeatedly.</b> It takes <b>up to 30 seconds</b>. One
+                <b>Clicking the ▶ OPEN PLAYBOOK link repeatedly.</b> It takes <b>up to 30 seconds</b>. One
                 click, then wait — extra clicks just queue more loads.
               </li>
               <li className="no">
@@ -905,8 +857,9 @@ export default function DialingMachinePage() {
                 setter hangs up.
               </li>
               <li className="no">
-                <b>Treating a missing Revenue Playbook link as a setter problem.</b> It isn't — that
-                lead didn't get loaded properly. The setter works around it via the merchant search;
+                <b>Treating a missing ▶ OPEN PLAYBOOK link as a setter problem.</b> It isn't — that
+                lead didn't get loaded properly. The setter works around it via the merchant search
+                on Setter Performance → Operations;
                 the batch gets reported and fixed.
               </li>
               <li className="no">
@@ -968,7 +921,7 @@ export default function DialingMachinePage() {
               <li>
                 <b>Push to VibeReach.</b> Leads are <b>upserted by phone/email</b>, so a re-push
                 updates the merchant already there instead of creating a second one. Each pushed lead
-                gets its tags, its <b>Revenue Playbook link</b>, and a <b>New Lead opportunity</b> on
+                gets its tags, its <b>▶ OPEN PLAYBOOK link</b>, and a <b>New Lead opportunity</b> on
                 the <b>MFunding MCA Pipeline</b>.
               </li>
             </ol>
@@ -997,14 +950,14 @@ export default function DialingMachinePage() {
                 not during.
               </li>
               <li>
-                <b>One contact opens its Playbook.</b> Open any of the new arrivals →{" "}
-                <b>Additional Info</b> → click <b>Revenue Playbook</b> → it must open{" "}
-                <b>that merchant</b> in mfunding.net within ~30 seconds. A login screen means you
+                <b>One contact opens its file.</b> Open any of the new arrivals →{" "}
+                <b>Additional Info</b> → click <b>▶ OPEN PLAYBOOK</b> → it must open{" "}
+                <b>that merchant</b> on the Operations console in mfunding.net within ~30 seconds. A login screen means you
                 aren't signed into mfunding.net in that window; <b>no link at all</b> means the push
                 didn't land properly.
               </li>
               <li>
-                <b>One test call.</b> Someone dials one lead end to end — Call → answer → Playbook
+                <b>One test call.</b> Someone dials one lead end to end — Call → answer → console
                 opens → disposition → the card moves on the board.{" "}
                 <b>Only then do setters start.</b> Three minutes of checking beats a lost day.
               </li>
@@ -1021,7 +974,7 @@ export default function DialingMachinePage() {
               <li>
                 <b>Google Chrome, one window.</b> Tab 1 <b>app.vibereach.io</b>, tab 2{" "}
                 <b>mfunding.net</b>, both signed in, left open all day. Not two browsers, not
-                incognito — the shared session is what makes the Playbook link work.
+                incognito — the shared session is what makes the ▶ OPEN PLAYBOOK link work.
               </li>
               <li>
                 <b>Opportunities → MFunding MCA Pipeline</b> → <b>Advanced Filters → Source → Is →</b>{" "}
@@ -1037,18 +990,19 @@ export default function DialingMachinePage() {
                 the dialer moves on. No dead air.
               </li>
               <li>
-                <b>Live answer → contact card → Additional Info → Revenue Playbook.</b> One click,
-                wait up to 30 seconds. Then work it top to bottom: capture the details,{" "}
-                <b>send the application</b>, get the <b>bank connected</b> — all while they're on the
-                phone.
+                <b>Live answer → contact card → Additional Info → ▶ OPEN PLAYBOOK.</b> One click,
+                wait up to 30 seconds for the Operations console. Then work its checklist: capture
+                the details, <b>send the application</b>, <b>request the bank statements</b> (last 4
+                months) — both go to the merchant's <b>email</b>, all while they're on the phone.
               </li>
               <li>
                 <b>Disposition the call in WAVV.</b> Every live call, every time — that's what moves
                 the board and fires the follow-up.
               </li>
               <li>
-                <b>Backstop if a contact has no Playbook link:</b> find the merchant with the{" "}
-                <b>search bar</b> in mfunding.net (name, business, or phone) and keep working — then
+                <b>Backstop if a contact has no ▶ OPEN PLAYBOOK link:</b> open{" "}
+                <b>Setter Performance → Operations</b> in mfunding.net, find the merchant with the
+                search box there, and keep working — then
                 tell your manager, because that lead was loaded wrong.
               </li>
             </ol>
@@ -1089,11 +1043,14 @@ export default function DialingMachinePage() {
           </div>
           <div className="callout">
             <b>How the move actually happens.</b> WAVV stamps a <code>wavv-*</code> tag on the
-            contact; a sweep runs <b>every 10 minutes</b>, reads the new tags, moves the
-            opportunities and then <b>removes the tag</b> so each disposition is processed once. Two
-            consequences worth knowing: the board is <b>current within ten minutes, not instantly</b>
-            , and the sweep <b>never moves anything back INTO New Lead</b> — that stage fires the
-            speed-to-lead email, and re-entering it would email the merchant again.{" "}
+            contact; a VibeReach <b>&ldquo;Contact Tag added&rdquo; workflow</b> calls our
+            disposition sync straight away, which moves that one opportunity and then{" "}
+            <b>removes the tag</b> so each disposition is processed once. A <b>nightly sweep</b> is
+            the safety net for anything a workflow missed. Three consequences worth knowing: the
+            board is <b>current within seconds</b> of the disposition; a disposition can move a card{" "}
+            <b>forward but never backward</b>; and the sync <b>never moves anything back INTO New
+            Lead</b> — that stage fires the speed-to-lead email, and re-entering it would email the
+            merchant again.{" "}
             <b>Adding a new disposition in WAVV Manager does nothing on its own</b> until it's added
             to the mapping.
           </div>
@@ -1139,8 +1096,8 @@ export default function DialingMachinePage() {
               <h3>✅ Proven, verified live</h3>
               <ul>
                 <li className="ok">
-                  <b>Lead Machine push → VibeReach</b> — upsert by phone/email, tags applied, Revenue
-                  Playbook link written, <b>New Lead opportunity opened</b> on the MFunding MCA
+                  <b>Lead Machine push → VibeReach</b> — upsert by phone/email, tags applied, ▶ OPEN
+                  PLAYBOOK link written, <b>New Lead opportunity opened</b> on the MFunding MCA
                   Pipeline.
                 </li>
                 <li className="ok">
@@ -1148,16 +1105,16 @@ export default function DialingMachinePage() {
                   VM drop + Resume, contact card on a live answer.
                 </li>
                 <li className="ok">
-                  <b>Additional Info → Revenue Playbook opens the merchant</b> preloaded, given a
-                  same-window mfunding.net session.
+                  <b>Additional Info → ▶ OPEN PLAYBOOK opens the merchant</b> preloaded on the
+                  Operations console, given a same-window mfunding.net session.
                 </li>
                 <li className="ok">
-                  <b>Dispositions move the board</b> — verified against the live WAVV disposition
-                  set; the sweep runs every 10 minutes and is idempotent.
+                  <b>Dispositions move the board</b> — pushed in real time by the tag workflows,
+                  with a nightly sweep behind them; the move is idempotent.
                 </li>
                 <li className="ok">
-                  <b>Revenue Playbook cockpit</b> — send-app + Connect-Bank + upload links, tokenized
-                  (send.mfunding.net). Per-rep KPIs on <b>/admin/setter-performance</b>.
+                  <b>Operations console</b> — application to sign + bank-statements request, sent by
+                  email. Team numbers on <b>/admin/setter-performance</b>.
                 </li>
               </ul>
             </div>
@@ -1165,7 +1122,7 @@ export default function DialingMachinePage() {
               <h3>⛔ Never do this</h3>
               <ul>
                 <li className="no">
-                  <b>Never dial off a CSV or export.</b> No opportunity, no Playbook link, no
+                  <b>Never dial off a CSV or export.</b> No opportunity, no ▶ OPEN PLAYBOOK link, no
                   writeback.
                 </li>
                 <li className="no">
