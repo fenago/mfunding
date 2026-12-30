@@ -134,6 +134,7 @@ const ApplicationLinksPage = lazyWithReload(() => import("../pages/admin/Applica
 const FunderInstructionsPage = lazyWithReload(() => import("../pages/admin/FunderInstructionsPage.tsx"));
 const SystemHealthPage = lazyWithReload(() => import("../pages/admin/SystemHealthPage.tsx"));
 const SitePerformancePage = lazyWithReload(() => import("../pages/admin/SitePerformancePage.tsx"));
+const KeywordsPage = lazyWithReload(() => import("../pages/admin/KeywordsPage.tsx"));
 const PlaidPage = lazyWithReload(() => import("../pages/admin/PlaidPage.tsx"));
 const FunderContactsPage = lazyWithReload(() => import("../pages/admin/FunderContactsPage.tsx"));
 const PlatformConfigPage = lazyWithReload(() => import("../pages/admin/PlatformConfigPage.tsx"));
@@ -1058,6 +1059,7 @@ export const routes: RouteObject[] = [
                 element: <AdminOnlyProtectedRoute />,
                 children: [{ index: true, element: <SitePerformancePage /> }],
               },
+              { path: "keywords", element: <AdminOnlyProtectedRoute />, children: [{ index: true, element: <KeywordsPage /> }] },
               // Plaid control room — credentials, product access, OAuth banks,
               // institution directory (super_admin only; reads the vault via an edge fn)
               {
