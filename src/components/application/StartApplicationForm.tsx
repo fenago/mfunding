@@ -18,6 +18,7 @@ import {
   checkStart, composeCampaign, EMPTY_START, formatMoneyTyped, formatPhoneTyped, startBody, START_FIELD_HINT, NO_FEE_LINE, partnerAfterLine, partnerLine, START_NEXT, START_NEXT_CAMPAIGN, START_NEXT_WORDS, START_WORDS,
   type StartAnswers, type StartField, type StartNext, type StartProduct,
 } from "@/lib/startApplication";
+import { attributionSearch } from "@/lib/utmCapture";
 import { SUPPORT_PHONE, SUPPORT_TEL } from "./MerchantApplicationView";
 
 /** What the host page of an iframe hears. Nothing about the person. */
@@ -87,7 +88,8 @@ export default function StartApplicationForm({ product: asked = "advance", campa
     }
     setSending(true);
     setOutcome(null);
-    const search = typeof window === "undefined" ? "" : window.location.search;
+    // The tags in this address, else the ones the visitor arrived with earlier (src/lib/utmCapture.ts).
+    const search = attributionSearch(typeof window === "undefined" ? "" : window.location.search);
     const page = typeof window === "undefined" ? "/start" : window.location.pathname;
     try {
       // Durable proof of the consent tick, the same record the old apply form writes. Once per form.

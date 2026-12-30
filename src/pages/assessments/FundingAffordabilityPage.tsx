@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { ScaleIcon, CheckCircleIcon } from "@heroicons/react/24/outline";
 import SEO from "../../components/seo/SEO";
 import supabase from "../../supabase";
+import { attributionFields, withAttributionNote } from "../../lib/utmCapture";
 import { trackLead, trackToolComplete } from "../../lib/measure";
 import {
   AssessLayout,
@@ -79,11 +80,12 @@ export default function FundingAffordabilityPage() {
           amount_requested: Math.round(safeAdvance),
           use_of_funds: "Working capital",
           lead_source: "assessment",
-          lead_source_detail: `Funding Affordability — safe advance ~${usd(
+          lead_source_detail: withAttributionNote(`Funding Affordability — safe advance ~${usd(
             safeAdvance
           )}; sustainable ~${usd(safeDaily)}/day; ${usd(monthlyRevenue)}/mo rev, ${usd(
             monthlyExpenses
-          )}/mo exp`,
+          )}/mo exp`),
+          ...attributionFields(),
         },
       });
       if (submitError) throw new Error(submitError.message);

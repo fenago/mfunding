@@ -9,6 +9,7 @@ import {
 } from "@heroicons/react/24/outline";
 import SEO from "../../components/seo/SEO";
 import supabase from "../../supabase";
+import { attributionFields, withAttributionNote } from "../../lib/utmCapture";
 import { trackLead, trackToolComplete } from "../../lib/measure";
 import { OSSection } from "../../components/landing/os/OSKit";
 import {
@@ -95,7 +96,8 @@ export default function MCAFundingCalculatorPage() {
           amount_requested: Math.round(estimate),
           use_of_funds: "Working capital",
           lead_source: "calculator",
-          lead_source_detail: `Funding calculator — est. ${usd(low)}–${usd(high)} on ${usd(monthlyRevenue)}/mo${industry ? `, ${industry}` : ""}${timeInBusiness ? `, ${timeInBusiness}` : ""}`,
+          lead_source_detail: withAttributionNote(`Funding calculator — est. ${usd(low)}–${usd(high)} on ${usd(monthlyRevenue)}/mo${industry ? `, ${industry}` : ""}${timeInBusiness ? `, ${timeInBusiness}` : ""}`),
+          ...attributionFields(),
         },
       });
       if (submitError) throw new Error(submitError.message);

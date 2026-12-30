@@ -11,6 +11,7 @@ import {
 } from "@heroicons/react/24/outline";
 import SEO from "../../components/seo/SEO";
 import supabase from "../../supabase";
+import { attributionFields, withAttributionNote } from "../../lib/utmCapture";
 import { trackLead, trackToolComplete } from "../../lib/measure";
 import {
   AssessLayout,
@@ -306,9 +307,10 @@ export default function BusinessHealthScorecardPage() {
         amount_requested: Math.round(meta.revenue || 25000),
         use_of_funds: "Working capital",
         lead_source: "assessment",
-        lead_source_detail: isDistress
+        lead_source_detail: withAttributionNote(isDistress
           ? `${summary} High debt load (${meta.positions || 2} positions) — review positions before new funding.`
-          : summary,
+          : summary),
+        ...attributionFields(),
       };
 
       const { data, error } = await supabase.functions.invoke(fn, { body });

@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { PuzzlePieceIcon, CheckCircleIcon } from "@heroicons/react/24/outline";
 import SEO from "../../components/seo/SEO";
 import supabase from "../../supabase";
+import { attributionFields, withAttributionNote } from "../../lib/utmCapture";
 import { trackLead, trackToolComplete } from "../../lib/measure";
 import {
   AssessLayout,
@@ -190,9 +191,10 @@ export default function FundingMatcherPage() {
           amount_requested: Math.round(amount),
           use_of_funds: useOfFunds || "Working capital",
           lead_source: "assessment",
-          lead_source_detail: `Funding Matcher — best fit: ${best.key}; ${usd(
+          lead_source_detail: withAttributionNote(`Funding Matcher — best fit: ${best.key}; ${usd(
             amount
-          )}; ${speed || "—"}; credit ${creditBand || "—"}`,
+          )}; ${speed || "—"}; credit ${creditBand || "—"}`),
+          ...attributionFields(),
         },
       });
       if (submitError) throw new Error(submitError.message);

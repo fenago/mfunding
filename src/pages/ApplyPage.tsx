@@ -4,6 +4,7 @@ import { CheckCircleIcon, LockClosedIcon } from "@heroicons/react/24/outline";
 import ScrollToTop from "../components/ui/ScrollToTop";
 import SEO from '../components/seo/SEO';
 import supabase from "../supabase";
+import { attributionFields, withAttributionNote } from "../lib/utmCapture";
 import { PLAID_ENABLED } from "../config";
 import PipelineFlow from "../components/shared/PipelineFlow";
 import TcpaConsent from "../components/ui/TcpaConsent";
@@ -102,11 +103,12 @@ function LegacyApplyPage() {
           use_of_funds: form.funding_purpose || "Working capital",
           lead_source: "website_apply",
           tcpa_consent: true,
-          lead_source_detail: [
+          lead_source_detail: withAttributionNote([
             form.business_type && `Industry: ${form.business_type}`,
             form.time_in_business && `TIB: ${form.time_in_business}`,
             form.monthly_revenue && `Rev: ${form.monthly_revenue}`,
-          ].filter(Boolean).join(" · ") || null,
+          ].filter(Boolean).join(" · ") || null),
+          ...attributionFields(),
         },
       });
       if (error || (data as { error?: string })?.error) {

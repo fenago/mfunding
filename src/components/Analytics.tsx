@@ -1,7 +1,8 @@
 import { useEffect } from "react";
 import { useLocation } from "react-router-dom";
 import { useUserProfile } from "../context/UserProfileContext";
-import { MEASURE_CONFIGURED, isStartPath, markStaff, onRoute } from "../lib/measure";
+import { MEASURE_CONFIGURED, isExcludedPath, isStartPath, markStaff, onRoute } from "../lib/measure";
+import { captureAttribution } from "../lib/utmCapture";
 import ConsentBanner from "./ConsentBanner";
 
 // Mount point for measurement (GA4 + PostHog + Sentry). All behaviour lives in
@@ -21,6 +22,13 @@ export default function Analytics() {
   // SPA page views: one per route change (GA4 page_view + PostHog $pageview).
   useEffect(() => {
     onRoute(pathname);
+  }, [pathname, search]);
+
+  // Campaign attribution (first-party, src/lib/utmCapture.ts): remember the utm
+  // tags a visitor arrived with so a lead form submitted pages later still sends
+  // them. Public pages only — never staff, portal or token-bearing pages.
+  useEffect(() => {
+    if (!isExcludedPath(pathname)) captureAttribution(search, pathname);
   }, [pathname, search]);
 
   if (!MEASURE_CONFIGURED) return null;

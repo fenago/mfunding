@@ -7,6 +7,7 @@ import {
 } from "@heroicons/react/24/outline";
 import SEO from "../../components/seo/SEO";
 import supabase from "../../supabase";
+import { attributionFields, withAttributionNote } from "../../lib/utmCapture";
 import { trackLead, trackToolComplete } from "../../lib/measure";
 import {
   AssessLayout,
@@ -87,7 +88,8 @@ export default function CashFlowGapAnalyzerPage() {
           amount_requested: Math.max(5000, recommendedBuffer),
           use_of_funds: "Working capital",
           lead_source: "assessment",
-          lead_source_detail: summary,
+          lead_source_detail: withAttributionNote(summary),
+          ...attributionFields(),
         },
       });
       if (error) throw new Error(error.message);

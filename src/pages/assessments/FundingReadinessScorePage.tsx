@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { ChartBarIcon, CheckCircleIcon } from "@heroicons/react/24/outline";
 import SEO from "../../components/seo/SEO";
 import supabase from "../../supabase";
+import { attributionFields, withAttributionNote } from "../../lib/utmCapture";
 import { trackLead, trackToolComplete } from "../../lib/measure";
 import {
   AssessLayout,
@@ -146,11 +147,12 @@ export default function FundingReadinessScorePage() {
           amount_requested: Math.round(midpoint),
           use_of_funds: "Working capital",
           lead_source: "assessment",
-          lead_source_detail: `Funding Readiness Score — ${score}/100 (${tier.label}); est. ${usd(
+          lead_source_detail: withAttributionNote(`Funding Readiness Score — ${score}/100 (${tier.label}); est. ${usd(
             low
           )}–${usd(high)}; ${monthlyRevenue.toLocaleString()}/mo${
             industry ? `, ${industry}` : ""
-          }`,
+          }`),
+          ...attributionFields(),
         },
       });
       if (submitError) throw new Error(submitError.message);

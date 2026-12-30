@@ -8,6 +8,7 @@ import {
 } from "@heroicons/react/24/outline";
 import SEO from "../../components/seo/SEO";
 import supabase from "../../supabase";
+import { attributionFields, withAttributionNote } from "../../lib/utmCapture";
 import { trackLead, trackToolComplete } from "../../lib/measure";
 import { OSSection } from "../../components/landing/os/OSKit";
 import {
@@ -84,7 +85,8 @@ export default function MCACostCalculatorPage() {
           amount_requested: Math.round(amount),
           use_of_funds: "Working capital",
           lead_source: "calculator",
-          lead_source_detail: `Cost calculator — ${usd(amount)} at ${factorRate.toFixed(2)} factor over ${term} mo (${frequency})`,
+          lead_source_detail: withAttributionNote(`Cost calculator — ${usd(amount)} at ${factorRate.toFixed(2)} factor over ${term} mo (${frequency})`),
+          ...attributionFields(),
         },
       });
       if (submitError) throw new Error(submitError.message);
