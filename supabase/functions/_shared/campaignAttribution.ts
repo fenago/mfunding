@@ -49,6 +49,28 @@ export function parseTags(...sources: unknown[]): string[] {
 }
 
 /**
+ * The contact's tags as a GHL webhook payload carries them, or NULL when the
+ * payload genuinely has none to give.
+ *
+ * Observed on ghl_webhook_events (2026-12-29, 657,346 opportunity events):
+ * top-level `tags` is a comma-separated STRING on every row that has the key
+ * (including 58 empty strings — a contact with no tags), absent on 5 rows, and
+ * `contact.tags` was never present. The native contact object (and the contacts
+ * API) use an array, so that is accepted too.
+ *
+ * `[]` (key present, nothing in it) and `null` (key absent) are different
+ * answers: [] means "this contact has no tags", null means "the payload didn't
+ * say" — only the latter justifies a GHL read to find out.
+ */
+export function payloadTags(evt: unknown): string[] | null {
+  if (!evt || typeof evt !== "object") return null;
+  const e = evt as Record<string, unknown>;
+  const c = (e.contact && typeof e.contact === "object" ? e.contact : {}) as Record<string, unknown>;
+  const present = [e.tags, c.tags].filter((v) => typeof v === "string" || Array.isArray(v));
+  return present.length ? parseTags(...present) : null;
+}
+
+/**
  * UTMs from a GHL attribution object (contact.attributionSource /
  * contact.lastAttributionSource). Observed on real rows: camelCase utmSource /
  * utmMedium / utmContent and the landing `url`, whose query string carries

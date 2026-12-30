@@ -31,7 +31,7 @@ import { resolveReplyTarget, type SubCandidate } from "../_shared/funder-reply-m
 import { captureFunderReply } from "../_shared/funderDecline.ts";
 import { isEmailStatsPayload } from "../_shared/emailStats.ts";
 import { handleEmailDeliveryEvent } from "../_shared/emailDelivery.ts";
-import { parseTags, resolveCampaignId, utmFromGhlAttribution } from "../_shared/campaignAttribution.ts";
+import { parseTags, payloadTags, resolveCampaignId, utmFromGhlAttribution } from "../_shared/campaignAttribution.ts";
 
 // Internal alerts go ONLY here — never to a funder or merchant.
 const OWNER_EMAIL = "socrates73@gmail.com";
@@ -1342,20 +1342,28 @@ async function handleOpportunity(db: DB, evt: Record<string, unknown>) {
 
     if (!contactId) return; // can't tie a deal to a merchant without a contact
 
+    // The event's tags, normalized ONCE (string or array → trimmed, lowercased,
+    // de-duplicated); null = the payload carried no tags key. Used by the robot
+    // guard and campaign attribution below.
+    const evtTags = payloadTags(evt);
+
     // ROBOT GUARD: never auto-create a deal for a lead-delivery mailbox contact
     // (tagged lt-source — e.g. Synergy's Double-Verified sender). A GHL-side
     // automation once created an opportunity on that contact and this mirror
     // dutifully turned it into a junk deal (MF-2026-0017). The REAL lead's deal
     // is created by live-transfer-intake from the parsed email instead.
+    //
+    // Tags come from the payload (a comma-separated STRING on every stored
+    // workflow event — the old Array.isArray check never matched one, so every
+    // deal creation paid a GHL contact read). The read is kept ONLY for a payload
+    // with no tags key at all; "present but empty" is an answer, not a gap.
     {
-      const evtTags = ((evt.contact as Record<string, unknown> | undefined)?.tags ?? evt.tags ?? []) as unknown;
-      let isRobot = Array.isArray(evtTags) && evtTags.some((t) => String(t).toLowerCase() === "lt-source");
-      if (!isRobot) {
+      let isRobot = (evtTags ?? []).includes("lt-source");
+      if (evtTags === null) {
         try {
           const cfg = await getGhlConfig(db);
           const cRes = await getContact(cfg, contactId);
-          const tags = (cRes.data?.contact?.tags ?? []) as string[];
-          isRobot = tags.some((t) => String(t).toLowerCase() === "lt-source");
+          isRobot = parseTags(cRes.data?.contact?.tags).includes("lt-source");
         } catch { /* best-effort — fall through to normal handling */ }
       }
       if (isRobot) {
@@ -1519,7 +1527,7 @@ async function handleOpportunity(db: DB, evt: Record<string, unknown>) {
       const first = utmFromGhlAttribution(c.attributionSource ?? evt.attributionSource);
       const last = utmFromGhlAttribution(c.lastAttributionSource);
       const r = await resolveCampaignId(db, {
-        tags: parseTags(evt.tags, c.tags),
+        tags: evtTags ?? [],
         utmCampaign: first.utmCampaign ?? last.utmCampaign,
         utmSource: first.utmCampaign ? first.utmSource : (last.utmSource ?? first.utmSource),
       });
