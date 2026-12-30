@@ -104,7 +104,7 @@ export default function ResourcesAdminPage() {
               </div>
               <label className="text-sm block"><span className="text-gray-500">Excerpt</span>
                 <textarea value={form.excerpt} onChange={(e) => setForm({ ...form, excerpt: e.target.value })} className={`${input} h-16`} /></label>
-              <label className="text-sm block"><span className="text-gray-500">Body</span>
+              <label className="text-sm block"><span className="text-gray-500">Body <span className="text-xs text-gray-400 dark:text-gray-500">— accepts Markdown: ## heading, **bold**, [link](/page), - list, | table |, - [ ] checklist</span></span>
                 <textarea value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} className={`${input} h-48 font-mono`} /></label>
               <label className="text-sm flex items-center gap-2">
                 <input type="checkbox" checked={form.published} onChange={(e) => setForm({ ...form, published: e.target.checked })} /> Published

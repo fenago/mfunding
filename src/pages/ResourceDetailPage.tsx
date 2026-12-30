@@ -2,15 +2,26 @@
 // Restyled in place: same route (/resources/:slug), same blog data + SEO/schema.
 // The priority here is beautiful, calm long-form reading typography inside the OS look:
 // a narrow measure, generous line height, mono meta, and the green signal used sparingly.
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import ScrollToTop from "../components/ui/ScrollToTop";
 import { OS_CSS, useOSFonts } from "../components/landing/os/OSKit";
 import OSNav from "../components/landing/os/OSNav";
 import OSFooter from "../components/landing/os/OSFooter";
 import { getPostBySlug, type BlogPost } from "../services/blogService";
-import SEO, { generateArticleSchema } from "../components/seo/SEO";
+import SEO, { generateArticleSchema, generateFAQSchema } from "../components/seo/SEO";
+import ArticleBody, { bodyLinks, extractFaqs } from "../components/resources/ArticleBody";
 import { getPrerenderData } from "../lib/prerenderData";
+
+// Closing block: product links under every article. Kept low-pressure on purpose.
+const EXPLORE = [
+  { to: "/business-loans/merchant-cash-advance", label: "Merchant Cash Advance" },
+  { to: "/business-loans/line-of-credit", label: "Business Line of Credit" },
+  { to: "/business-loans", label: "All Funding Products" },
+];
+// An article that already points the reader at one of these has its own next step,
+// so the template does not add a second one underneath it.
+const OWN_NEXT_STEP = /^(\/apply|\/assessments\/|\/calculators\/|\/contact|tel:)/;
 
 export default function ResourceDetailPage() {
   useOSFonts();
@@ -25,6 +36,14 @@ export default function ResourceDetailPage() {
     if (!slug) return;
     getPostBySlug(slug).then(setPost).catch(() => setPost(null)).finally(() => setLoading(false));
   }, [slug]);
+
+  // Read from the same body the page prints, so the structured data never says
+  // anything the visitor cannot see.
+  const body = post?.body ?? "";
+  const faqs = useMemo(() => extractFaqs(body), [body]);
+  const links = useMemo(() => bodyLinks(body), [body]);
+  const hasOwnNextStep = links.some((l) => OWN_NEXT_STEP.test(l));
+  const chips = EXPLORE.filter((c) => !links.includes(c.to));
 
   return (
     <div className="os-root">
@@ -49,14 +68,17 @@ export default function ResourceDetailPage() {
                 canonical={`https://mfunding.net/resources/${post.slug}`}
                 ogType="article"
                 ogImage={post.cover_image_url ?? undefined}
-                structuredData={generateArticleSchema({
-                  title: post.title,
-                  description: post.excerpt ?? "",
-                  url: `https://mfunding.net/resources/${post.slug}`,
-                  image: post.cover_image_url ?? "https://mfunding.net/og-image.jpg",
-                  datePublished: post.published_at ?? post.created_at,
-                  author: post.author ?? "Momentum Funding",
-                })}
+                structuredData={[
+                  generateArticleSchema({
+                    title: post.title,
+                    description: post.excerpt ?? "",
+                    url: `https://mfunding.net/resources/${post.slug}`,
+                    image: post.cover_image_url ?? "https://mfunding.net/og-image.jpg",
+                    datePublished: post.published_at ?? post.created_at,
+                    author: post.author ?? "Momentum Funding",
+                  }),
+                  ...(faqs.length ? [generateFAQSchema(faqs)] : []),
+                ]}
               />
 
               <header className="osart-head">
@@ -75,17 +97,19 @@ export default function ResourceDetailPage() {
                 </figure>
               )}
 
-              <div className="osart-body">{post.body}</div>
+              <ArticleBody body={post.body} />
 
               {/* Internal links — every article funnels to money pages (topic-cluster linking) */}
               <aside className="osart-explore">
                 <span className="osart-explore-eyebrow os-mono"><span className="osart-eyedot" />EXPLORE FUNDING OPTIONS</span>
                 <div className="osart-chips">
-                  <Link to="/business-loans/merchant-cash-advance" className="osart-chip">Merchant Cash Advance</Link>
-                  <Link to="/business-loans/line-of-credit" className="osart-chip">Business Line of Credit</Link>
-                  <Link to="/business-loans" className="osart-chip">All Funding Products</Link>
+                  {chips.map((c) => (
+                    <Link key={c.to} to={c.to} className="osart-chip">{c.label}</Link>
+                  ))}
                 </div>
-                <Link to="/apply" className="osart-cta">Apply for funding <span aria-hidden>→</span></Link>
+                {!hasOwnNextStep && (
+                  <Link to="/apply" className="osart-cta">Apply for funding <span aria-hidden>→</span></Link>
+                )}
               </aside>
             </article>
           )}
@@ -123,13 +147,52 @@ const CSS = `
 .osart-cover{margin:34px 0 0;border:1px solid var(--hair);border-radius:16px;overflow:hidden;background:var(--panel2)}
 .osart-cover img{width:100%;display:block}
 
-/* long-form body — plain text (whitespace preserved) rendered as a calm reading measure */
+/* long-form body — Markdown rendered as real elements (ArticleBody) on a calm reading measure */
 .osart-body{
   margin-top:38px;
   font-family:'Inter','Inter Fallback',sans-serif;font-size:18px;line-height:1.75;color:var(--lede);
-  white-space:pre-wrap;letter-spacing:.002em;
+  letter-spacing:.002em;overflow-wrap:break-word;
 }
+.osart-body > :first-child{margin-top:0}
+.osart-body p{margin:0 0 1.15em}
 .osart-body strong{color:var(--tx);font-weight:600}
+.osart-body em{font-style:italic}
+.osart-body a{color:var(--go-text);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+.osart-body a:hover{text-decoration-thickness:2px}
+.osart-h2{
+  font-family:'Anton','Anton Fallback',sans-serif;font-weight:400;text-transform:uppercase;letter-spacing:.01em;
+  font-size:clamp(23px,3.2vw,30px);line-height:1.08;color:var(--tx);margin:2em 0 .7em;
+}
+.osart-h3{font-size:20px;font-weight:700;line-height:1.3;color:var(--tx);margin:1.7em 0 .5em}
+.osart-h4{font-size:17px;font-weight:700;line-height:1.35;color:var(--tx);margin:1.5em 0 .4em}
+.osart-body ul,.osart-body ol{margin:0 0 1.15em;padding-left:1.35em}
+.osart-body ul{list-style:disc}
+.osart-body ol{list-style:decimal}
+.osart-body li{margin:.4em 0;padding-left:.15em}
+.osart-body li::marker{color:var(--go-text)}
+.osart-body li > p{margin:0 0 .5em}
+.osart-body li > ul,.osart-body li > ol{margin:.3em 0 .3em}
+/* checklist ("- [ ] item"): a drawn box in place of the bullet */
+.osart-body ul.contains-task-list{list-style:none;padding-left:0}
+.osart-body li.task-list-item{position:relative;padding-left:1.85em;margin:.6em 0}
+.osart-box{
+  position:absolute;left:0;top:.36em;width:1.05em;height:1.05em;box-sizing:border-box;
+  border:1.5px solid var(--go-text);border-radius:4px;background:transparent;
+}
+.osart-box-on{background:var(--go)}
+.osart-body blockquote{margin:0 0 1.15em;padding:.1em 0 .1em 1.1em;border-left:3px solid var(--go-text);color:var(--tx)}
+.osart-body hr{border:0;border-top:1px solid var(--hair);margin:2.2em 0}
+.osart-body code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.88em;background:var(--panel2);border:1px solid var(--hair);border-radius:5px;padding:.1em .35em}
+.osart-body pre{margin:0 0 1.15em;padding:14px 16px;overflow-x:auto;background:var(--panel2);border:1px solid var(--hair);border-radius:10px}
+.osart-body pre code{background:none;border:0;padding:0}
+.osart-img{max-width:100%;height:auto;display:block;border-radius:12px;border:1px solid var(--hair);margin:.4em 0}
+/* tables scroll sideways in their own box on a phone */
+.osart-tablewrap{margin:0 0 1.4em;overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--hair);border-radius:12px}
+.osart-table{width:100%;min-width:560px;border-collapse:collapse;font-size:15.5px;line-height:1.5}
+.osart-table th,.osart-table td{padding:11px 14px;text-align:left;vertical-align:top;border-bottom:1px solid var(--hair)}
+.osart-table th{font-weight:700;color:var(--tx);background:var(--panel2);font-size:13px;letter-spacing:.04em;text-transform:uppercase}
+.osart-table tbody tr:last-child td{border-bottom:0}
+.osart-table td:first-child{color:var(--tx);font-weight:600}
 
 /* explore aside */
 .osart-explore{margin-top:56px;padding-top:34px;border-top:1px solid var(--hair)}
@@ -155,6 +218,7 @@ const CSS = `
 
 @media (max-width:820px){
   .osart-body{font-size:17px}
+  .osart-table{font-size:14.5px}
 }
 @media (prefers-reduced-motion:reduce){
   .osart-cta:hover{transform:none}
