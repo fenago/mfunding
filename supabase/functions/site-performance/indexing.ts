@@ -35,7 +35,18 @@
 // address; neither = Bing holds no record. The only index figure Bing states is
 // site-wide: GetCrawlStats → InIndex.
 // Microsoft publishes no call limit for these read methods; ApiErrorCode has
-// ThrottleUser / ThrottleHost, and we stop asking on either.
+// ThrottleUser / ThrottleHost. LIVE, 2026-12-29: three calls at a time drew
+// {"ErrorCode":5,"Message":"ERROR!!! ThrottleHost"} after ~16 calls. So Bing is
+// asked ONE call at a time with a pause before each (bingPacing), a throttle
+// answer is waited out and asked once more, and a second one ends the run.
+// Order: GetCrawlStats, then GetUrlInfo for every page, then GetUrlTrafficInfo for
+// as many pages as time allows — oldest search-data answer first, so the rest are
+// reached by the next reading.
+// LIVE, same day: GetUrlTrafficInfo answered {"ErrorCode":2,"Message":"ERROR!!!
+// UnknownError"} for /about and /business-loans while answering Impressions 0 for
+// the home page. Microsoft documents no meaning for UnknownError, so it is NOT read
+// as "no search data": it is asked once more and, if repeated, shown as not read
+// with Bing's words quoted.
 //
 // ── THE CALL BUDGET ───────────────────────────────────────────────────────────
 // A reading is kept in public.site_performance_cache (tool = 'indexing') and reused
@@ -110,7 +121,7 @@ export interface GoogleUrl {
   page_fetch_state: string | null;
   crawled_as: string | null;
   inspection_link: string | null;
-  /** OURS: Google's canonical is a different address from the one we declare (or, when we declare none, from the page itself). */
+  /** OURS: Google's canonical is a different address from the page that was inspected. */
   canonical_differs: boolean;
   /** Set when the newest attempt failed. The fields above then hold the last good answer, if there was one. */
   error?: ProviderError;
@@ -132,8 +143,10 @@ export interface BingUrl {
   document_size: number | null;
   anchor_count: number | null;
   is_page: boolean | null;
-  /** Bing's GetUrlTrafficInfo. null = not asked. A failed read is an error here, never zero. */
+  /** Bing's GetUrlTrafficInfo. null = not asked yet. A failed read is an error here, never zero. */
   traffic: Part<{ clicks: number; impressions: number }> | null;
+  /** When Bing was last asked for `traffic` (it is asked after the crawl records, as time allows). */
+  traffic_at?: string | null;
   error?: ProviderError;
   error_at?: string;
 }
@@ -182,7 +195,8 @@ export interface IndexingData {
     bing: Record<BingVerdict, number>;
   };
   /** Calls made in the refresh that produced this reading. */
-  calls: { google: number; bing: number; google_deferred: number; bing_deferred: number };
+  /** *_deferred = pages not reached this time (they keep their earlier answer and go first next time). */
+  calls: { google: number; bing: number; google_deferred: number; bing_deferred: number; bing_traffic_deferred?: number };
   budget: IndexingBudget | null;
   links: { search_console: string; bing_webmaster: string };
 }
@@ -337,7 +351,8 @@ export function readGoogle(url: string, out: any, at: string): GoogleUrl {
     page_fetch_state: str(x.pageFetchState),
     crawled_as: str(x.crawledAs),
     inspection_link: str(r.inspectionResultLink),
-    canonical_differs: !!googleCanonical && !sameAddress(googleCanonical, userCanonical ?? url),
+    // Against the PAGE, not against userCanonical: userCanonical is what Google saw at its last crawl and can be stale.
+    canonical_differs: !!googleCanonical && !sameAddress(googleCanonical, url),
   };
   let verdict: GoogleVerdict;
   if (gv === "PASS") verdict = "indexed";
@@ -406,6 +421,7 @@ export function readBing(info: unknown, traffic: BingUrl["traffic"], at: string)
   const impressions = traffic && traffic.ok ? traffic.value.impressions : 0;
   return {
     verdict: impressions > 0 ? "in_search" : crawled ? "crawled" : discovery ? "discovered" : "no_record",
+    traffic_at: traffic ? at : null,
     checked_at: at,
     discovery_date: discovery,
     last_crawled_date: crawled,
@@ -427,22 +443,53 @@ const BING_STOP_CODES = [3, 4, 5, 6, 10, 14];
 // InvalidUrl 7, InvalidParameter 8, NotFound 11 — about this one address, not about our access.
 const BING_URL_CODES = [7, 8, 11];
 
-async function askBing(s: Secrets, key: string, site: string, rows: IndexingRow[], deadline: number): Promise<{ state: EngineState; calls: number; deferred: number; site_index: IndexingData["bing_site_index"] }> {
+/** Bing's pacing. Mutable so the tests do not have to wait; nothing else changes it. */
+export const bingPacing = {
+  /** Pause before every Bing call. Bing answered ThrottleHost after ~16 calls made three at a time (live, 2026-12-29). */
+  pauseMs: 1500,
+  /** Wait this long after a throttle answer, then ask the same thing once more. */
+  backoffMs: 8000,
+  /** After a throttle, pauses grow to at most this. */
+  maxPauseMs: 6000,
+  /** Stop starting Bing calls this long after the reading began. */
+  deadlineMs: 95_000,
+};
+const sleep = (ms: number) => (ms > 0 ? new Promise<void>((r) => setTimeout(r, ms)) : Promise.resolve());
+
+const bingVerdictOf = (b: BingUrl): BingVerdict =>
+  b.traffic && b.traffic.ok && b.traffic.value.impressions > 0 ? "in_search" : b.last_crawled_date ? "crawled" : b.discovery_date ? "discovered" : "no_record";
+
+/** Thrown to end the Bing run: a refusal that would only repeat. */
+class BingStop extends Error {
+  constructor(public detail: ProviderError) {
+    super(detail.message);
+  }
+}
+
+async function askBing(s: Secrets, key: string, site: string, rows: IndexingRow[], started: number): Promise<{ state: EngineState; calls: number; deferred: number; traffic_deferred: number; site_index: IndexingData["bing_site_index"] }> {
   if (/\s/.test(key) || /^https?:/i.test(key)) {
     return {
       state: { status: "error", error: ours(BING, "read BING_WEBMASTER_API_KEY", "BING_WEBMASTER_API_KEY holds a web address or contains spaces. It should be the API key alone (Bing Webmaster Tools → Settings → API access). Nothing was sent to Bing.") },
       calls: 0,
       deferred: rows.length,
+      traffic_deferred: 0,
       site_index: null,
     };
   }
+  const outOfTime = () => Date.now() > started + bingPacing.deadlineMs;
   let calls = 0;
+  let pause = bingPacing.pauseMs;
+  let first = true;
+
   // The key travels in the query string, so the URL never goes into a step name and every failure is scrubbed twice.
   // deno-lint-ignore no-explicit-any
-  const ask = async (method: string, extra: Record<string, string> = {}): Promise<any> => {
+  const once = async (method: string, extra: Record<string, string>): Promise<any> => {
+    // ONE call at a time, with a pause before each: Bing throttles per host, and publishes no number.
+    if (!first) await sleep(pause);
+    first = false;
     calls++;
     try {
-      const out = await call(`${BING_API}/${method}?${new URLSearchParams({ siteUrl: site, ...extra, apikey: key })}`, { provider: BING, step: method, secrets: s, timeoutMs: 25000 });
+      const out = await call(`${BING_API}/${method}?${new URLSearchParams({ siteUrl: site, ...extra, apikey: key })}`, { provider: BING, step: method, secrets: s, timeoutMs: 15000 });
       if (!out || typeof out !== "object" || !("d" in out)) throw new ProviderFailure(ours(BING, method, 'Bing answered 200 without a "d" value, so nothing was read.'));
       return out.d;
     } catch (e) {
@@ -453,59 +500,116 @@ async function askBing(s: Secrets, key: string, site: string, rows: IndexingRow[
       throw new ProviderFailure(ours(BING, method, noBingKey(e instanceof Error ? e.message : String(e), key)));
     }
   };
-
-  const queue = stalest(rows, "bing").slice(0, MAX_URLS_PER_REFRESH);
-  let failures = 0;
-  let abort: ProviderError | null = null;
-  const started = await pool(queue, CONCURRENCY, () => !!abort || Date.now() > deadline, async (row) => {
-    const at = new Date().toISOString();
-    let info: unknown;
+  /** One question to Bing. A throttle answer is waited out and asked once more; a second one ends the run.
+   *  UnknownError / InternalError are asked once more too — Microsoft documents no meaning for them. */
+  // deno-lint-ignore no-explicit-any
+  const ask = async (method: string, extra: Record<string, string> = {}): Promise<any> => {
     try {
-      info = await ask("GetUrlInfo", { url: row.url });
+      return await once(method, extra);
     } catch (e) {
-      const error = toError(BING, "GetUrlInfo", e);
+      const error = toError(BING, method, e);
+      const code = bingCode(error);
+      const throttled = error.http_status === 429 || code === 4 || code === 5;
+      const vague = code === 1 || code === 2;
+      if ((!throttled && !vague) || outOfTime()) {
+        if (throttled || error.http_status === 401 || error.http_status === 403 || (code !== null && BING_STOP_CODES.includes(code))) throw new BingStop(error);
+        throw e;
+      }
+      if (throttled) {
+        await sleep(bingPacing.backoffMs);
+        pause = Math.min(Math.max(pause * 2, bingPacing.pauseMs), bingPacing.maxPauseMs);
+      }
+      try {
+        return await once(method, extra);
+      } catch (again) {
+        const second = toError(BING, method, again);
+        const c2 = bingCode(second);
+        if (second.http_status === 429 || c2 === 4 || c2 === 5) {
+          throw new BingStop({ ...second, hint: `Bing gave a throttle answer, was left alone for ${Math.round(bingPacing.backoffMs / 1000)} seconds, and gave it again.` });
+        }
+        if (c2 === 1 || c2 === 2) {
+          second.hint = "Bing gave this same answer twice in a row for this page while answering for other pages. Microsoft's documentation gives no meaning for it, so it is shown as not read — not as \"no data\".";
+          throw new ProviderFailure(second);
+        }
+        throw again;
+      }
+    }
+  };
+
+  let abort: ProviderError | null = null;
+  const stop = (e: unknown, what: string): boolean => {
+    if (!(e instanceof BingStop)) return false;
+    abort = { ...e.detail, hint: `${e.detail.hint ?? ""} Bing was not asked anything more in this reading (it stopped during ${what}). Pages that were not reached keep their earlier answer and its date, and are asked first next time.`.trim() };
+    return true;
+  };
+
+  // Bing's own site-wide count first — one call, and the only "in index" number its API states.
+  let site_index: IndexingData["bing_site_index"] = null;
+  try {
+    const d = await ask("GetCrawlStats");
+    if (!Array.isArray(d)) throw new ProviderFailure(ours(BING, "GetCrawlStats", 'Bing answered 200 without a "d" list, so its index count was not read.'));
+    const days = (d as Record<string, unknown>[]).map((r) => ({ date: bingDate(r.Date).day, in_index: r.InIndex })).sort((a, b) => (a.date < b.date ? 1 : -1));
+    const newest = days[0];
+    if (newest && (typeof newest.in_index !== "number" || !Number.isFinite(newest.in_index))) throw new Error(`expected a number for InIndex, got ${JSON.stringify(newest.in_index)}`);
+    site_index = { ok: true, value: newest ? { date: newest.date, in_index: newest.in_index as number } : null };
+  } catch (e) {
+    stop(e, "GetCrawlStats");
+    site_index = { ok: false, error: e instanceof BingStop ? e.detail : toError(BING, "GetCrawlStats", e) };
+  }
+
+  // Pass 1 — the crawl record (GetUrlInfo) for every page, stalest first.
+  const queue = stalest(rows, "bing").slice(0, MAX_URLS_PER_REFRESH);
+  let reached = 0;
+  let failures = 0;
+  for (const row of queue) {
+    if (abort || outOfTime()) break;
+    reached++;
+    const at = new Date().toISOString();
+    try {
+      const info = await ask("GetUrlInfo", { url: row.url });
+      // The search-data half keeps its own (older) answer and date until pass 2 reaches this page.
+      const fresh = readBing(info, row.bing.traffic, at);
+      row.bing = { ...fresh, traffic_at: row.bing.traffic_at ?? null };
+    } catch (e) {
+      const error = e instanceof BingStop ? e.detail : e instanceof ProviderFailure ? e.detail : ours(BING, "GetUrlInfo", `Bing answered, but a field was not in the shape its documentation shows (${e instanceof Error ? e.message : String(e)}). Nothing is concluded for this page.`);
       row.bing = { ...row.bing, verdict: "unreadable", error, error_at: at };
+      if (stop(e, "GetUrlInfo")) break;
       const code = bingCode(error);
       if (code === null || !BING_URL_CODES.includes(code)) failures++;
-      if (error.http_status === 401 || error.http_status === 403 || error.http_status === 429 || (code !== null && BING_STOP_CODES.includes(code)) || failures >= MAX_ENGINE_FAILURES) {
-        abort = { ...error, hint: `Bing was not asked about the remaining pages after this — ${failures >= MAX_ENGINE_FAILURES ? `${failures} calls had failed` : "the same refusal would repeat"}. Pages that were not asked keep their earlier answer and its date. ${error.hint ?? ""}`.trim() };
+      if (failures >= MAX_ENGINE_FAILURES) {
+        abort = { ...error, hint: `${failures} GetUrlInfo calls had failed, so Bing was not asked about the remaining pages in this reading. Pages that were not asked keep their earlier answer and its date. ${error.hint ?? ""}`.trim() };
       }
-      return;
     }
-    // Secondary: a refused traffic read does not blank the crawl record, and is never a zero.
+  }
+
+  // Pass 2 — search data (GetUrlTrafficInfo), oldest search-data answer first, for as long as time allows.
+  // A refused read here does not blank the crawl record, and is never a zero.
+  const wanting = rows
+    .filter((r) => r.bing.checked_at && r.bing.verdict !== "unreadable")
+    .sort((a, b) => (a.bing.traffic_at ? Date.parse(a.bing.traffic_at) : 0) - (b.bing.traffic_at ? Date.parse(b.bing.traffic_at) : 0));
+  let trafficReached = 0;
+  for (const row of wanting) {
+    if (abort || outOfTime()) break;
+    trafficReached++;
+    const at = new Date().toISOString();
     let traffic: BingUrl["traffic"];
     try {
       const t = await ask("GetUrlTrafficInfo", { url: row.url });
       if (!t || typeof t !== "object" || typeof t.Impressions !== "number" || typeof t.Clicks !== "number") {
-        traffic = { ok: false, error: ours(BING, "GetUrlTrafficInfo", "Bing answered without Clicks and Impressions numbers for this page, so no traffic figure is shown.") };
+        traffic = { ok: false, error: ours(BING, "GetUrlTrafficInfo", "Bing answered without Clicks and Impressions numbers for this page, so no search figure is shown.") };
       } else traffic = { ok: true, value: { clicks: t.Clicks, impressions: t.Impressions } };
     } catch (e) {
+      if (stop(e, "GetUrlTrafficInfo")) {
+        trafficReached--;
+        break;
+      }
       traffic = { ok: false, error: toError(BING, "GetUrlTrafficInfo", e) };
     }
-    try {
-      row.bing = readBing(info, traffic, at);
-    } catch (e) {
-      row.bing = { ...row.bing, verdict: "unreadable", error: ours(BING, "GetUrlInfo", `Bing answered, but a field was not in the shape its documentation shows (${e instanceof Error ? e.message : String(e)}). Nothing is concluded for this page.`), error_at: at };
-    }
-  });
-
-  // Bing's own site-wide count — the only "in index" number its API states.
-  let site_index: IndexingData["bing_site_index"] = null;
-  if (!abort) {
-    try {
-      const d = await ask("GetCrawlStats");
-      if (!Array.isArray(d)) throw new ProviderFailure(ours(BING, "GetCrawlStats", 'Bing answered 200 without a "d" list, so its index count was not read.'));
-      const days = (d as Record<string, unknown>[])
-        .map((r) => ({ date: bingDate(r.Date).day, in_index: r.InIndex }))
-        .sort((a, b) => (a.date < b.date ? 1 : -1));
-      const newest = days[0];
-      if (newest && (typeof newest.in_index !== "number" || !Number.isFinite(newest.in_index))) throw new Error(`expected a number for InIndex, got ${JSON.stringify(newest.in_index)}`);
-      site_index = { ok: true, value: newest ? { date: newest.date, in_index: newest.in_index as number } : null };
-    } catch (e) {
-      site_index = { ok: false, error: toError(BING, "GetCrawlStats", e) };
-    }
+    row.bing = { ...row.bing, traffic, traffic_at: at };
+    row.bing.verdict = bingVerdictOf(row.bing);
   }
-  return { state: abort ? { status: "error", error: abort } : { status: "ok" }, calls, deferred: rows.length - started, site_index };
+
+  return { state: abort ? { status: "error", error: abort } : { status: "ok" }, calls, deferred: rows.length - reached, traffic_deferred: wanting.length - trafficReached, site_index };
 }
 
 // ── One reading ───────────────────────────────────────────────────────────────
@@ -544,7 +648,7 @@ export async function inspectAll(s: Secrets, urls: string[], previous: IndexingR
   const idle = { calls: 0, deferred: rows.length };
   const [google, bing] = await Promise.all([
     g.state.status === "ok" ? askGoogle(s, g.v.GOOGLE_SERVICE_ACCOUNT, gscSite, rows, deadline) : Promise.resolve({ state: g.state, ...idle }),
-    b.state.status === "ok" ? askBing(s, b.v.BING_WEBMASTER_API_KEY, bingSite, rows, deadline) : Promise.resolve({ state: b.state, ...idle, site_index: null as IndexingData["bing_site_index"] }),
+    b.state.status === "ok" ? askBing(s, b.v.BING_WEBMASTER_API_KEY, bingSite, rows, Date.now()) : Promise.resolve({ state: b.state, ...idle, traffic_deferred: 0, site_index: null as IndexingData["bing_site_index"] }),
   ]);
   const data: IndexingData = {
     site: SITE,
@@ -557,7 +661,7 @@ export async function inspectAll(s: Secrets, urls: string[], previous: IndexingR
     bing_site_index: bing.site_index,
     rows,
     totals: totalsOf(rows),
-    calls: { google: google.calls, bing: bing.calls, google_deferred: google.deferred, bing_deferred: bing.deferred },
+    calls: { google: google.calls, bing: bing.calls, google_deferred: google.deferred, bing_deferred: bing.deferred, bing_traffic_deferred: bing.traffic_deferred },
     budget: null,
     links: {
       search_console: `https://search.google.com/search-console/index?resource_id=${encodeURIComponent(gscSite)}`,
@@ -646,7 +750,7 @@ export async function indexingGuarded(store: IndexingStore, s: Secrets, force: b
       saved.google.status === "error" ||
       saved.bing.status === "error" ||
       (saved.google.status === "ok" && saved.calls.google_deferred > 0) ||
-      (saved.bing.status === "ok" && saved.calls.bing_deferred > 0);
+      (saved.bing.status === "ok" && (saved.calls.bing_deferred > 0 || (saved.calls.bing_traffic_deferred ?? 0) > 0));
     const connectedSince = (saved.google.status === "not_connected" && g.state.status === "ok") || (saved.bing.status === "not_connected" && b.state.status === "ok");
     const reuse = trouble || connectedSince ? MIN_GAP_MS : CACHE_TTL_MS.indexing;
     if (age < MIN_GAP_MS || (!force && age < reuse)) return serve(good, attempts, false, true, goodAt);

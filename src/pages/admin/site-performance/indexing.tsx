@@ -13,7 +13,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ChevronDownIcon, ChevronUpIcon, ExclamationTriangleIcon, LinkSlashIcon } from "@heroicons/react/24/outline";
 import type { BingUrl, BingVerdict, EngineState, GoogleUrl, GoogleVerdict, IndexingData, IndexingRow, ProviderError } from "../../../services/sitePerformanceService";
 import { fmtInt, fmtWhen } from "./format";
-import { bingAnswered, bingCrawled, googleAnswered } from "./indexingSummary";
+import { bingAnswered, bingCrawled, bingSearchRead, googleAnswered, sameAddress } from "./indexingSummary";
 import { Card, EmptyBanner, ErrorDetail, ExternalLink, PartGate, ReadStamp, Stat, ToolGate } from "./shared";
 import type { Store } from "./tabs";
 
@@ -135,10 +135,17 @@ function GoogleSaid({ g, url }: { g: GoogleUrl; url: string }) {
           {said}
         </span>
       )}
-      {g.canonical_differs && g.google_canonical && (
+      {g.google_canonical && !sameAddress(g.google_canonical, url) && (
         <span className="block text-amber-700 dark:text-amber-300">
-          Google's canonical is a different address: <span className="font-mono text-xs break-all">{g.google_canonical}</span>
-          <span className="text-gray-500 dark:text-gray-400"> (ours: <span className="font-mono text-xs break-all">{g.user_canonical ?? url}</span>)</span>
+          Google's googleCanonical is a different page: <span className="font-mono text-xs break-all">{g.google_canonical}</span>
+        </span>
+      )}
+      {g.user_canonical && !sameAddress(g.user_canonical, url) && (
+        <span className="block text-gray-500 dark:text-gray-400">
+          The canonical Google last saw on our page (its userCanonical): <span className="font-mono text-xs break-all">{g.user_canonical}</span>
+          <span className="block text-xs">
+            Our note: that is what the page declared when Google last crawled it ({day(g.last_crawl_time) ?? "Google gave no crawl date"}), not necessarily what it declares today. It updates only when Google crawls the page again.
+          </span>
         </span>
       )}
     </>
@@ -169,9 +176,11 @@ function BingSaid({ b }: { b: BingUrl }) {
       )}
       {b.traffic && !b.traffic.ok && (
         <span className="block text-xs text-red-700 dark:text-red-300">
-          Impressions could not be read (not zero): <CellError error={b.traffic.error} />
+          Search data could not be read (this is not zero impressions): <CellError error={b.traffic.error} />
+          {b.traffic.error.hint && <span className="block text-gray-500 dark:text-gray-400">Our note: {b.traffic.error.hint}</span>}
         </span>
       )}
+      {!b.traffic && b.checked_at && !b.error && <span className="block text-xs text-gray-400">Our note: Bing has not been asked for this page's search data yet — it is asked one page at a time, and this page is first in line at the next reading.</span>}
     </>
   );
 }
@@ -361,8 +370,8 @@ export function IndexingTab({ store }: { store: Store }) {
           const gAns = googleAnswered(d);
           const bAns = bingAnswered(d);
           const gUnread = d.totals.google.unreadable + d.totals.google.not_checked;
-          const bUnread = d.totals.bing.unreadable + d.totals.bing.not_checked;
           const allIndexed = gAns === m && d.totals.google.indexed === m;
+          const searchRead = bingSearchRead(d);
           return (
             <>
               {!allIndexed && (
@@ -391,8 +400,12 @@ export function IndexingTab({ store }: { store: Store }) {
                 />
                 <Stat
                   label="Shown in Bing search"
-                  value={bAns === 0 ? "Not read" : `${d.totals.bing.in_search} of ${m}`}
-                  sub={bAns === 0 ? "Bing has not answered for any page — this is not a zero." : `Our count of pages Bing reports impressions for (GetUrlTrafficInfo). Bing's API has no per-page "indexed" flag.${bUnread ? ` ${bUnread} could not be read or not checked (not counted).` : ""}`}
+                  value={searchRead === 0 ? "Not read" : `${d.totals.bing.in_search} of ${searchRead}`}
+                  sub={
+                    searchRead === 0
+                      ? "Bing's search data (GetUrlTrafficInfo) has not been read for any page — this is not a zero."
+                      : `Our count of pages Bing reports impressions for, out of the ${searchRead} whose search data was read.${m - searchRead ? ` For the other ${m - searchRead} it was not read or not asked yet (not counted).` : ""} Bing's API has no per-page "indexed" flag.`
+                  }
                 />
                 <Stat
                   label="Crawled by Bing"
@@ -437,6 +450,8 @@ export function IndexingTab({ store }: { store: Store }) {
                     This reading asked Google {d.calls.google} time{d.calls.google === 1 ? "" : "s"} and Bing {d.calls.bing} time{d.calls.bing === 1 ? "" : "s"}. Google allows {fmtInt(budget.google_daily_limit)} URL inspections per property per day ({fmtInt(budget.google_per_minute_limit)} per minute). This page has checked {budget.refreshes_last_24h} time{budget.refreshes_last_24h === 1 ? "" : "s"} in the last 24 hours and stops itself at {budget.our_daily_refreshes}, at most {budget.max_urls_per_refresh} pages per check (oldest answers first), and never sooner than {budget.min_gap_minutes} minutes after the last one.
                     {d.google.status === "ok" && d.calls.google_deferred > 0 ? ` ${d.calls.google_deferred} page${d.calls.google_deferred === 1 ? " was" : "s were"} not reached for Google this time and keep their earlier answer.` : ""}
                     {d.bing.status === "ok" && d.calls.bing_deferred > 0 ? ` ${d.calls.bing_deferred} page${d.calls.bing_deferred === 1 ? " was" : "s were"} not reached for Bing this time.` : ""}
+                    {d.bing.status === "ok" && (d.calls.bing_traffic_deferred ?? 0) > 0 ? ` Bing's search data was not reached for ${d.calls.bing_traffic_deferred} page${d.calls.bing_traffic_deferred === 1 ? "" : "s"} this time; they go first at the next reading.` : ""}
+                    {" "}Bing is asked one call at a time with a pause before each, because it throttles and publishes no limit; a reading therefore takes a minute or two.
                   </p>
                 )}
               </div>

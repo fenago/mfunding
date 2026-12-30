@@ -152,7 +152,7 @@ export interface GoogleUrl {
   page_fetch_state: string | null;
   crawled_as: string | null;
   inspection_link: string | null;
-  /** Ours: Google's canonical differs from the one we declare (or from the page itself). */
+  /** Ours: Google's canonical is a different address from the page that was inspected. */
   canonical_differs: boolean;
   /** The newest attempt failed; the fields above are then the last good answer, if any. */
   error?: ProviderError;
@@ -170,8 +170,10 @@ export interface BingUrl {
   document_size: number | null;
   anchor_count: number | null;
   is_page: boolean | null;
-  /** Bing's GetUrlTrafficInfo. null = not asked. */
+  /** Bing's GetUrlTrafficInfo. null = not asked yet. */
   traffic: Part<{ clicks: number; impressions: number }> | null;
+  /** When Bing was last asked for `traffic` (asked after the crawl records, as time allows). */
+  traffic_at?: string | null;
   error?: ProviderError;
   error_at?: string;
 }
@@ -207,7 +209,7 @@ export interface IndexingData {
   bing_site_index: Part<{ date: string; in_index: number } | null> | null;
   rows: IndexingRow[];
   totals: { pages: number; google: Record<GoogleVerdict, number>; bing: Record<BingVerdict, number> };
-  calls: { google: number; bing: number; google_deferred: number; bing_deferred: number };
+  calls: { google: number; bing: number; google_deferred: number; bing_deferred: number; bing_traffic_deferred?: number };
   budget: IndexingBudget | null;
   links: { search_console: string; bing_webmaster: string };
 }

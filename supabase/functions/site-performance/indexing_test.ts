@@ -6,10 +6,14 @@
 // APIs answer this way.
 
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { DAILY_REFRESHES, type IndexingCacheRow, type IndexingData, indexingGuarded, type IndexingStore, readBing, readGoogle } from "./indexing.ts";
+import { bingPacing, DAILY_REFRESHES, type IndexingCacheRow, type IndexingData, indexingGuarded, type IndexingStore, readBing, readGoogle } from "./indexing.ts";
 import type { ProviderError, Secrets, ToolResult } from "./tools.ts";
 
 const BING_KEY = "0123456789abcdef0123456789abcdef";
+// The real pauses (1.5 s before every Bing call, 8 s after a throttle) are not waited out here.
+const REAL_PACING = { ...bingPacing };
+const fastPacing = () => Object.assign(bingPacing, REAL_PACING, { pauseMs: 0, backoffMs: 0 });
+fastPacing();
 const U = (p: string) => `https://mfunding.net${p}`;
 
 async function serviceAccount(): Promise<{ json: string; privateKey: string }> {
@@ -122,6 +126,14 @@ Deno.test("Google: NEUTRAL with another reason is not indexed; a different canon
 Deno.test("Google: a trailing slash alone is not a different canonical", () => {
   const g = readGoogle(U("/about"), { inspectionResult: { indexStatusResult: { verdict: "PASS", coverageState: "Submitted and indexed", googleCanonical: U("/about/") } } }, "t");
   assertEquals(g.canonical_differs, false);
+});
+
+Deno.test("Google: a stale userCanonical (what Google saw at its last crawl) does not make Google's canonical 'different'", () => {
+  // Live, 2026-12-29: /business-loans/sba-loans — Google's canonical is the page itself; userCanonical is still the old shell's home-page value.
+  const page = U("/business-loans/sba-loans");
+  const g = readGoogle(page, { inspectionResult: { indexStatusResult: { verdict: "PASS", coverageState: "Submitted and indexed", googleCanonical: page, userCanonical: U("/") } } }, "t");
+  assertEquals(g.canonical_differs, false);
+  assertEquals(g.user_canonical, U("/"));
 });
 
 Deno.test("Google: no verdict, or no indexStatusResult, is could-not-be-read — never 'not indexed'", () => {
@@ -359,5 +371,174 @@ Deno.test("a page that could not be read this time keeps its last answer and tha
     assertEquals(dataOf(r).totals.google.indexed, 0);
   } finally {
     net.restore();
+  }
+});
+
+// ── Bing pacing (after the live ThrottleHost of 2026-12-29) ───────────────────
+
+const bingRefusal = (code: number, name: string) => jsonRes({ ErrorCode: code, Message: `ERROR!!! ${name}` }, 400);
+const manyPages = (n: number) => Array.from({ length: n }, (_, i) => `/p${i}`);
+const methodOf = (u: string) => new URL(u).pathname.split("/").pop()!;
+
+Deno.test("the shipped pacing is one-at-a-time with a real pause", () => {
+  assert(REAL_PACING.pauseMs >= 1000, "pause before each Bing call");
+  assert(REAL_PACING.backoffMs >= 5000, "wait after a throttle answer");
+  assert(REAL_PACING.deadlineMs <= 100_000, "leaves room under the 150 s gateway limit");
+});
+
+Deno.test("Bing is asked one call at a time: crawl records for every page first, search data second", async () => {
+  fastPacing();
+  const sa = await serviceAccount();
+  const s = secretsOf({ GOOGLE_SERVICE_ACCOUNT: sa.json, BING_WEBMASTER_API_KEY: BING_KEY });
+  let inFlight = 0;
+  let most = 0;
+  const net = mockFetch(
+    usualWorld({
+      sitemap: () => new Response(SITEMAP(manyPages(8)), { status: 200 }),
+      google: () => googleAnswer({ verdict: "PASS", coverageState: "Submitted and indexed" }),
+      bing: async (url) => {
+        most = Math.max(most, ++inFlight);
+        await new Promise((r) => setTimeout(r, 3));
+        inFlight--;
+        if (url.pathname.endsWith("/GetCrawlStats")) return jsonRes({ d: [] });
+        return jsonRes({ d: url.pathname.endsWith("/GetUrlInfo") ? BING_INFO : { Clicks: 0, Impressions: 0, IsPage: true } });
+      },
+    }),
+  );
+  try {
+    const r = await indexingGuarded(memoryStore().store, s, false);
+    assertEquals(most, 1);
+    const order = net.asked.filter((u) => u.includes("bing.com")).map(methodOf);
+    assertEquals(order, ["GetCrawlStats", ...Array(8).fill("GetUrlInfo"), ...Array(8).fill("GetUrlTrafficInfo")]);
+    assertEquals(dataOf(r).totals.bing.crawled, 8);
+    assertEquals(dataOf(r).calls.bing_traffic_deferred, 0);
+  } finally {
+    net.restore();
+  }
+});
+
+Deno.test("one ThrottleHost is waited out and asked again; the page is still read and the run goes on", async () => {
+  fastPacing();
+  const sa = await serviceAccount();
+  const s = secretsOf({ GOOGLE_SERVICE_ACCOUNT: sa.json, BING_WEBMASTER_API_KEY: BING_KEY });
+  let infoCalls = 0;
+  const net = mockFetch(
+    usualWorld({
+      bing: (url) => {
+        if (url.pathname.endsWith("/GetCrawlStats")) return jsonRes({ d: [] });
+        if (url.pathname.endsWith("/GetUrlInfo")) return ++infoCalls === 2 ? bingRefusal(5, "ThrottleHost") : jsonRes({ d: BING_INFO });
+        return jsonRes({ d: { Clicks: 0, Impressions: 0, IsPage: true } });
+      },
+    }),
+  );
+  try {
+    const d = dataOf(await indexingGuarded(memoryStore().store, s, false));
+    assertEquals(d.bing.status, "ok");
+    assertEquals(d.totals.bing.crawled, 3);
+    assertEquals(net.count("GetUrlInfo"), 4);
+  } finally {
+    net.restore();
+  }
+});
+
+Deno.test("ThrottleHost twice running ends the Bing run: Bing's words are quoted, and unreached pages are 'not checked', not 'no record'", async () => {
+  fastPacing();
+  const sa = await serviceAccount();
+  const s = secretsOf({ GOOGLE_SERVICE_ACCOUNT: sa.json, BING_WEBMASTER_API_KEY: BING_KEY });
+  let infoCalls = 0;
+  const net = mockFetch(
+    usualWorld({
+      sitemap: () => new Response(SITEMAP(manyPages(10)), { status: 200 }),
+      google: () => googleAnswer({ verdict: "PASS", coverageState: "Submitted and indexed" }),
+      bing: (url) => {
+        if (url.pathname.endsWith("/GetCrawlStats")) return jsonRes({ d: [] });
+        if (url.pathname.endsWith("/GetUrlInfo")) return ++infoCalls > 3 ? bingRefusal(5, "ThrottleHost") : jsonRes({ d: BING_INFO });
+        return jsonRes({ d: { Clicks: 0, Impressions: 0, IsPage: true } });
+      },
+    }),
+  );
+  try {
+    const d = dataOf(await indexingGuarded(memoryStore().store, s, false));
+    assert(d.bing.status === "error");
+    assertEquals(d.bing.error.said_by, "provider");
+    assertEquals(d.bing.error.message, '{"ErrorCode":5,"Message":"ERROR!!! ThrottleHost"}');
+    assertEquals(net.count("GetUrlInfo"), 5); // 3 answered, the 4th asked twice, then nothing more
+    assertEquals(net.count("GetUrlTrafficInfo"), 0);
+    assertEquals(d.totals.bing, { in_search: 0, crawled: 3, discovered: 0, no_record: 0, unreadable: 1, not_checked: 6 });
+    assertEquals(d.totals.google.indexed, 10); // Google is untouched by Bing's refusal
+  } finally {
+    net.restore();
+  }
+});
+
+Deno.test("GetUrlTrafficInfo UnknownError is asked once more, then shown as NOT READ with Bing's words — never as zero impressions", async () => {
+  fastPacing();
+  const sa = await serviceAccount();
+  const s = secretsOf({ GOOGLE_SERVICE_ACCOUNT: sa.json, BING_WEBMASTER_API_KEY: BING_KEY });
+  const net = mockFetch(
+    usualWorld({
+      bing: (url) => {
+        if (url.pathname.endsWith("/GetCrawlStats")) return jsonRes({ d: [] });
+        if (url.pathname.endsWith("/GetUrlInfo")) return jsonRes({ d: BING_INFO });
+        return url.searchParams.get("url") === U("/") ? jsonRes({ d: { Clicks: 0, Impressions: 0, IsPage: true } }) : bingRefusal(2, "UnknownError");
+      },
+    }),
+  );
+  try {
+    const r = await indexingGuarded(memoryStore().store, s, false);
+    const d = dataOf(r);
+    assertEquals(d.bing.status, "ok");
+    const about = rowOf(r, "/about").bing;
+    assertEquals(about.verdict, "crawled"); // the crawl record stands
+    assert(about.traffic && !about.traffic.ok);
+    assertEquals(about.traffic.error.said_by, "provider");
+    assertEquals(about.traffic.error.message, '{"ErrorCode":2,"Message":"ERROR!!! UnknownError"}');
+    assert(about.traffic.error.hint?.includes("not read"));
+    assertEquals(rowOf(r, "/").bing.traffic, { ok: true, value: { clicks: 0, impressions: 0 } });
+    assertEquals(net.count("GetUrlTrafficInfo"), 5); // 1 + 2×2
+  } finally {
+    net.restore();
+  }
+});
+
+Deno.test("search data that did not fit in the time is carried over and asked first in the next reading", async () => {
+  fastPacing();
+  const sa = await serviceAccount();
+  const s = secretsOf({ GOOGLE_SERVICE_ACCOUNT: sa.json, BING_WEBMASTER_API_KEY: BING_KEY });
+  const seed = memoryStore();
+  const world = (cutAfter: number) => {
+    let traffic = 0;
+    return usualWorld({
+      sitemap: () => new Response(SITEMAP(manyPages(6)), { status: 200 }),
+      google: () => googleAnswer({ verdict: "PASS", coverageState: "Submitted and indexed" }),
+      bing: (url) => {
+        if (url.pathname.endsWith("/GetCrawlStats")) return jsonRes({ d: [] });
+        if (url.pathname.endsWith("/GetUrlInfo")) return jsonRes({ d: BING_INFO });
+        if (++traffic === cutAfter) bingPacing.deadlineMs = -1; // time runs out after this answer
+        return jsonRes({ d: { Clicks: 0, Impressions: 3, IsPage: true } });
+      },
+    });
+  };
+  let net = mockFetch(world(2));
+  const first = (await indexingGuarded(seed.store, s, false)) as ToolResult<IndexingData>;
+  net.restore();
+  try {
+    assertEquals(dataOf(first).calls.bing_traffic_deferred, 4);
+    assertEquals(dataOf(first).totals.bing, { in_search: 2, crawled: 4, discovered: 0, no_record: 0, unreadable: 0, not_checked: 0 });
+    const unread = dataOf(first).rows.filter((x) => x.bing.traffic === null).map((x) => x.url);
+    assertEquals(unread.length, 4);
+    // A reading that left pages unreached is not kept for 12 hours: 20 minutes later it is taken again.
+    const old = new Date(Date.now() - 20 * 60_000).toISOString();
+    const { store } = memoryStore({ ...(seed.row() as IndexingCacheRow), result: { ...first, fetched_at: old }, fetched_at: old });
+    fastPacing();
+    net = mockFetch(world(99));
+    const second = await indexingGuarded(store, s, false);
+    const asked = net.asked.filter((u) => u.includes("GetUrlTrafficInfo")).map((u) => new URL(u).searchParams.get("url"));
+    assertEquals(asked.slice(0, 4).sort(), [...unread].sort());
+    assertEquals(dataOf(second).totals.bing.in_search, 6);
+    assertEquals(dataOf(second).calls.bing_traffic_deferred, 0);
+  } finally {
+    net.restore();
+    fastPacing();
   }
 });
