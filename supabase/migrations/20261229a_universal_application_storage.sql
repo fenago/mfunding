@@ -192,3 +192,29 @@ on conflict (key) do nothing;
 --       three dependants (deal_application_status, application_claims_vs_evidence,
 --       stage_evidence_dryrun) from pg_get_functiondef — never from this repo's
 --       migration text.
+--
+-- ---------------------------------------------------------------------------
+-- DECIDED 2026-12-29 (comment only — this adds no SQL; nothing to apply)
+-- ---------------------------------------------------------------------------
+--   (a) The read-back for a link send is GoHighLevel's EMAIL RECORD for the
+--       message that carried the link: application_links.ghl_message_id
+--       (20261229c) is read back by the application-link function's `status`
+--       action and reported as delivery confirmed / unconfirmed / failed /
+--       unreadable. first_opened_at and completed_at are shown beside it as what
+--       our merchant page recorded. sent_at is shown as OUR send record and is
+--       never called proof of delivery.
+--   (b) deal_send_evidence() is NOT changed. 'has_evidence' keeps its one
+--       meaning (an application document read back out of GoHighLevel), so the
+--       three dependants and the stage-advance rule are untouched. A link send
+--       is reported as its OWN evidence line, next to the document verdict and
+--       never folded into it: the Revenue Playbook's Send step reads
+--       `application-link status` (src/lib/applicationLinkEvidence.ts) and may
+--       say "no document was ever sent" only when the document read is complete
+--       and empty AND the link read came back saying there is no link. A link
+--       read that failed is shown as "could not be read".
+--   Once the merchant finishes the questions GoHighLevel holds a real document
+--   (MCA V3 / Loan V2 — both match is_application_doc_name), and
+--   deal_send_evidence reports it like any other.
+--   STILL OPEN: surfaces that read ONLY deal_application_status (list badges)
+--   do not see a link send during the window between the send and the merchant
+--   finishing. They need the same second read before the mode leaves "legacy".

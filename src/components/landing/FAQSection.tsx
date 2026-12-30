@@ -26,7 +26,7 @@ const faqs: FAQItem[] = [
   },
   {
     question: "What documents do I need to apply?",
-    answer: "Our application is simple. You'll need: 3 months of business bank statements, a valid ID, and basic business information. That's it. No tax returns, no lengthy financial statements, no waiting weeks for a decision. Most applications are completed in under 5 minutes.",
+    answer: "Our application is simple. You'll need: 4 months of business bank statements, a valid ID, and basic business information. That's it. No tax returns, no lengthy financial statements, no waiting weeks for a decision. Most applications are completed in under 5 minutes.",
     keywords: ["business funding documents", "MCA application requirements"],
   },
   {

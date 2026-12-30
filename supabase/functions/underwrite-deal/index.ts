@@ -1071,7 +1071,7 @@ Deno.serve(async (req) => {
           error += " On file instead: " + others.map((o) => `${o.n} ${noun(o.type, o.n)} (e.g. "${o.sample}")`).join("; ")
             + " — none of these are bank statements.";
         }
-        error += " Ask the merchant for the last 3–4 months of business bank statements (every page, PDF from the bank), or to connect their bank.";
+        error += " Ask the merchant for the last 4 months of business bank statements (every page, PDF from the bank), or to connect their bank.";
       }
       return json({
         error,

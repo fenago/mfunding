@@ -109,7 +109,7 @@ const MCA_DETAILS: Record<string, StageDetail> = {
   },
   submitted_to_funder: {
     whatHappens:
-      'The deal package (signed app + 3 months statements + stips) is sent to 3–5 funders in parallel. This is driven by the submit-to-funders edge function, not a GHL workflow — it emails each selected funder via GHL and starts a 5-day SLA timer.',
+      'The deal package (signed app + 4 months statements + stips) is sent to 3–5 funders in parallel. This is driven by the submit-to-funders edge function, not a GHL workflow — it emails each selected funder via GHL and starts a 5-day SLA timer.',
     owners: ['ops', 'automation'],
     sla: '5-day SLA timer; per-funder follow-up at ~4h, Day 1 (+ call underwriter), Day 2.',
     advances: 'ANY funder returns an offer → moves to Offer Received.',

@@ -3,8 +3,26 @@
 // the brokerage playbook, and the VCF call scripts.
 //
 // Channel note: outreach and follow-up are EMAIL + PHONE only right now.
+// (Company texting is off — src/lib/smsAvailability.ts. The `smsSend` flags below
+// are kept so it comes back in one place.)
 // Each step lists the exact app screen to use, the pipeline stage it maps to,
 // and the GHL automation that supports it.
+//
+// TWO APPLICATION PROCESSES, ONE FILE. `platform_settings.application_send_mode`
+// decides which the team is on (src/lib/applicationSendMode.ts):
+//   legacy            the three send buttons + GoHighLevel workflows. The plain
+//                     fields on each step describe THIS, and nothing else.
+//   both / universal  the one application: Qualify → Send → Sign → Submit → Fund.
+//                     A step's `universal` block replaces its fields, and
+//                     `universalOnly` steps appear.
+// Screens never read PLAYBOOKS' steps raw for a live deal — they go through
+// stepsForMode() / playbookForMode() at the foot of this file, with the same mode
+// the send buttons use (useApplicationSendMode).
+//
+// Automation facts were checked against docs/data/ghl-workflow-inventory-2026-12-29.md
+// and the edge functions. Do not write a reminder, a sequence or a workflow name
+// here that the inventory does not show.
+import type { ApplicationSendMode } from "../lib/applicationSendMode";
 
 export type StepTone = "leak" | "win" | "branch" | "speed";
 
@@ -34,7 +52,7 @@ export interface PlaybookExplain {
 export const APPROVAL_SIZING_EXPLAIN: PlaybookExplain = {
   label: "How much will they approve?",
   intro:
-    "Rule of thumb: a clean FIRST-position MCA approves ≈ 70–110% of average monthly revenue — funders compute that average themselves from the 3–4 months of statements. Set the merchant's expectation at about one month of revenue.",
+    "Rule of thumb: a clean FIRST-position MCA approves ≈ 70–110% of average monthly revenue — funders compute that average themselves from the 4 months of statements. Set the merchant's expectation at about one month of revenue.",
   rows: [
     ["⬇ Existing positions", "The biggest cut — each open advance eats repayment capacity", "2+ open positions → maybe 30–50% of monthly, or a decline (route to VCF)"],
     ["⬇ Weak banking", "Low daily balances, NSFs, lumpy/declining deposits shrink offers", "Funders read the statements harder than the revenue number"],
@@ -92,6 +110,12 @@ export interface PlaybookStep {
   /** Tiny "what does this mean?" popovers next to the title — for jargon like
    * BANT-F or sizing rules. rows = [term, meaning, detail/question]. */
   explain?: PlaybookExplain | PlaybookExplain[];
+  /** The one-application process (application_send_mode "both" / "universal").
+   * Each field given here REPLACES the same field above; a field set to
+   * `undefined` removes it. Never shown in legacy mode. */
+  universal?: Partial<Omit<PlaybookStep, "n" | "universal" | "universalOnly">>;
+  /** A step that exists only in the one-application process (e.g. Sign). */
+  universalOnly?: boolean;
 }
 
 // Shared field sets so MCA flows capture the same qualifiers.
@@ -140,18 +164,18 @@ const MCA_CLOSE_STEPS: PlaybookStep[] = [
     n: 4,
     title: "Send the application + e-sign docs",
     stageKey: "application_sent",
-    automation: "MCA 04 — Application + Disclosure",
+    automation: "Send buttons → MCA 04 (blank) · MCA 04C (partial) · MCA V2 / LOAN V1 PREFILL (filled in)",
     sla: "Same day; submit target < 24h",
-    cta: "Send the docs (moves to Application Sent)",
     do: [
-      "Hit the button below — THAT is the send. It moves the deal to Application Sent, pushes it to GHL, and MCA 04 emails the merchant everything. Nothing else to click.",
-      "MCA 04 auto-sends the merchant: (1) the Merchant Funding Application to complete + e-sign — your full application (all 7 sections) in GHL Documents & Contracts; this is the exact document funders accept, and they fill the fields and sign in one flow; (2) the Broker Compensation Disclosure to e-sign; and (3) a secure link to the 'Bank Statements & Documents Upload' form for their last 4 months of statements, photo ID, and voided check.",
-      "OPTIONAL white-glove: want the app to arrive pre-filled? BEFORE you hit send, open their GHL contact (button below) and type the app fields — SSN, DOB, driver's license, home address, bank — as they read them to you. Then send, and all they do is tap to sign.",
-      "Confirm it went out on the deal's Activity / Conversations tab. Reminders auto-fire at +4h and Day 1 until they sign + submit.",
+      "Send with one of the three buttons on this card — the button IS the send, and it moves the deal to Application Sent. Moving the stage by hand (the pipeline stepper, or “Mark Application Sent done” at the foot of this card) sends NOTHING.",
+      "Which button: Send partial (the default) — we prefill what the lead told us and the merchant completes the rest on the document (workflow MCA 04C). Send blank — the merchant fills everything (MCA 04). Fill it in for them first — you fill the application here as they read you the details, and the filled-in document goes out (MCA V2 PREFILL for an advance, LOAN V1 PREFILL for a loan product).",
+      "Whichever you press, the merchant gets the same three things: the application to e-sign, the Broker Compensation Disclosure to e-sign, and ONE email with the secure link to the 'Bank Statements & Documents Upload' form for their last 4 months of business bank statements, photo ID and voided check.",
+      "There is NO automatic reminder for the application — none of those workflows sends one. If it has not been signed, the follow-up is yours: call, or resend from this card.",
+      "Check it went: after the send, this card shows what GoHighLevel actually holds for this merchant, read back, with the document names. Trust that, not the stage.",
       "STAY ON THE LINE until they confirm the email landed. Not in the inbox within ~60 seconds? It's almost certainly in SPAM — have them check spam, drag it to the inbox, and reply 'got it'. That reply + drag is what trains Gmail to trust our sending domain; every merchant who does it makes the next send land cleaner.",
       "Point them at the portal too: everything the email delivers — the application, e-sign, and the upload link — is ALSO in their portal at my.mfunding.net (same email, one-tap sign-in link, no password). The portal is in addition to email, never instead of it.",
     ],
-    say: "Based on what you told me, you look like a solid fit. I'm emailing you the funding application to complete and e-sign, a quick disclosure, and a secure link to upload your documents. Let's knock out the e-signature right now while I'm on with you — it takes about three minutes — and if you can snap photos of your ID and a voided check, we're 90% done. The bank statements you can upload tonight from the same link; it keeps working and each upload just adds on. I just hit send — if it's not in your inbox within a minute, check your spam folder; if it landed there, drag it to your inbox and reply 'got it' so I know you have it. And by the way — everything I just sent also lives in your secure portal at my.mfunding.net. Sign in with this same email, no password needed, and you can upload, e-sign, and watch exactly where your funding stands. Everything still comes by email too.",
+    say: "Based on what you told me, the next step is your application. I'm emailing you the funding application to complete and e-sign, a quick disclosure, and a secure link to upload your documents. Let's knock out the e-signature right now while I'm on with you — it takes about three minutes — and if you can snap photos of your ID and a voided check, we're most of the way there. The bank statements — your last 4 months — you can upload tonight from the same link; it keeps working and each upload just adds on. I just hit send — if it's not in your inbox within a minute, check your spam folder; if it landed there, drag it to your inbox and reply 'got it' so I know you have it. And by the way — everything I just sent also lives in your secure portal at my.mfunding.net. Sign in with this same email, no password needed, and you can upload, e-sign, and watch exactly where your funding stands. Everything still comes by email too.",
     note: "The signed application + disclosure come back automatically into GHL (signed PDFs attach to their contact). Bank statements / ID / voided check are NOT e-signed — they come back via the upload form (see step 5).",
     howto: {
       title: "Need to fix or update a doc you already sent (not signed yet)?",
@@ -162,19 +186,52 @@ const MCA_CLOSE_STEPS: PlaybookStep[] = [
       ],
       warn: "The old link stops working the moment you move it to Draft — tell them to use the newest email. Don't use 'Mark as Completed' (that force-completes WITHOUT a signature). And note: updating contact fields does NOT change an already-sent doc — pre-fill freezes at send time, so re-send if you filled fields late.",
     },
+    universal: {
+      title: "Send the application — one link",
+      automation: "Application → Send application (one emailed link; no GoHighLevel workflow)",
+      sla: "On the call",
+      do: [
+        "Press Application on this card. Fill in what you know while the merchant is on the phone, then press Send application — THAT is the send. It emails the merchant ONE link and moves the deal to Application Sent. Moving the stage by hand sends nothing.",
+        "Send application refuses until the product is chosen and the qualifying and send answers are in — the Application screen lists exactly what is still missing.",
+        "What the merchant sees: their page shows what we already have, asks only what is still missing, then they sign right there in the browser. The broker compensation disclosure is INSIDE the application they sign — there is no separate disclosure to send.",
+        "Do NOT ask for the Social Security number. The owner types it themselves on the signing page of the document; our screens do not ask for it.",
+        "Check it went: this card shows the link's own record — emailed, GoHighLevel's delivery read-back, opened, questions finished. Until the merchant finishes the questions there is no e-sign document yet; that is expected, not a failed send.",
+        "STAY ON THE LINE until they confirm the email landed. Not in the inbox within about a minute? Have them check SPAM, drag it to the inbox, and reply 'got it'.",
+        "The link stays open for 14 days. Pressing Send application again re-sends the SAME link and refreshes its life — no second link is created.",
+      ],
+      say: "Based on what you told me, the next step is your application. I'm emailing you one secure link right now. What we talked about is already filled in — it asks you only for what's still missing, then you review it and sign, right there on your phone or computer. Let's do it together while I'm on the line. I just hit send — if it's not in your inbox within a minute, check your spam folder; if it landed there, drag it to your inbox and reply 'got it' so I know you have it. One thing: on the signing page you'll type your Social Security number yourself — I won't ask you for it over the phone. After you sign, the next step is your last 4 months of business bank statements.",
+      note: "One link, one document. The application the merchant signs carries the broker compensation disclosure, so nothing else goes out at this step. Signed is read back from GoHighLevel's completed documents — never assumed from the stage.",
+      howto: undefined,
+    },
+  },
+  {
+    n: 5,
+    universalOnly: true,
+    title: "Sign — stay on the line",
+    automation: "Signed in the browser · GoHighLevel reports the completed document",
+    sla: "On the same call when you can",
+    do: [
+      "Keep the merchant on the phone while they open the link, answer the few remaining questions and sign. Finishing the questions is what creates the document; they can sign straight away in the browser, and GoHighLevel also emails them the signing link as a backup.",
+      "The owner types their own Social Security number on the signing page. Do not take it over the phone and do not type it for them.",
+      "Watch it land: the Send step's card and the Application screen show opened → questions finished → signed. “Signed” is read back from GoHighLevel's completed documents. If a status says it could not be read, it means exactly that — not “unsigned”.",
+      "Not signing on this call? Get a time from them and call back then. There is no automatic reminder for an unsigned application — the follow-up is yours. Re-sending from Application sends the same link again.",
+      "Once the signed application is back, the merchant is asked for their last 4 months of business bank statements (next step).",
+    ],
+    say: "Do you have the email open? Tap “Open your application”. It only asks what we still need, then it takes you to sign. On the signing page you'll type your Social Security number yourself. Take your time — I'll stay on the line while you finish, in case anything is unclear.",
+    note: "Sign is its own step in the one application: Qualify → Send → Sign → Submit → Fund. Nothing is submitted to a funder on an unsigned application.",
   },
   {
     n: 5,
     title: "Collect docs + bank statements",
     stageKey: "bank_statements",
-    automation: "MCA 06 — Bank Statements (Sequence A) ⭐",
-    sla: "14-day email chase — stop the instant statements arrive",
+    automation: "MCA 05 (on Docs Collected) · MCA 06 — Bank Statements (on Bank Statements)",
+    sla: "One email + one reminder 2 days later — then the chase is yours",
     tone: "leak",
     smsSend: true, // stips/statements chase + secure upload link — text-appropriate
     do: [
       "Get the stips + last 4 months of bank statements via the secure 'Bank Statements & Documents Upload' link.",
       "Review what's in via Admin → Doc Review (/admin/documents) and the deal's Documents tab.",
-      "Move Status → Docs Collected, then → Bank Statements as items arrive. The Sequence A email cadence chases anything missing.",
+      "Move Status → Docs Collected, then → Bank Statements as items arrive. What those two moves send: Docs Collected sends ONE email (MCA 05 — “Got your signed application — one last step”, with the connect-bank link). Bank Statements starts MCA 06: ONE email asking for the 4 most recent statements, then ONE reminder two days later if none have arrived. That is all the automation there is — there is no 14-day sequence. After the reminder, the chase is you.",
       "Statements in? Run Product Fit below — it reads the statements and gives you the product recommendation, the affordability verdict, revenue-padding read, red flags, and funder fit BEFORE you burn submissions.",
       "ASK FOR THE DATE — don't leave it open-ended. Get them to name a day for the statements, then type it into “Statements promised by” below. That date is your chase clock: My Day flags the deal the moment it slips.",
       "PORTAL SHORTCUT: if the merchant has portal access (check the Portal chip in the context bar), send their sign-in link and say: 'fastest way is your portal — my.mfunding.net; snap photos right from your phone, no attachments.' The email upload link keeps working too.",
@@ -183,15 +240,32 @@ const MCA_CLOSE_STEPS: PlaybookStep[] = [
     fields: [
       { key: "stips_promised_by", label: "Statements promised by", kind: "date", target: "deal", column: "stips_promised_by", hint: "The day THEY committed to. If it passes with no statements, My Day surfaces this deal as an overdue chase." },
     ],
-    say: "Quick follow-up [First Name] — I've got a funder reviewing files today and I'd love to get yours in. Upload your last 4 statements with the secure link in my email, or reply with photos. When do you think you can get those bank statements over to me — today, or tomorrow? … Perfect, I'll put you down for [day]. Can I count on that? I'll watch for them and follow up with you that afternoon if anything's missing. Fastest way is your portal — my.mfunding.net; snap photos right from your phone, no attachments needed.",
+    say: "Quick follow-up [First Name] — I'd love to get your file in front of a funder. Upload your last 4 months of business bank statements with the secure link in my email, or reply with photos. When do you think you can get those bank statements over to me — today, or tomorrow? … Perfect, I'll put you down for [day]. Can I count on that? I'll watch for them and follow up with you that afternoon if anything's missing. Fastest way is your portal — my.mfunding.net; snap photos right from your phone, no attachments needed.",
     route: { to: "/admin/documents", label: "Admin → Doc Review" },
-    note: "TWO RAILS for docs coming back: (1) the Merchant Funding Application + Broker Compensation Disclosure return automatically e-signed via GHL Documents & Contracts — signed PDFs attach to the contact. (2) Bank statements + ID + voided check + proof of ownership arrive via the GHL 'Bank Statements & Documents Upload' form. PARTIAL IS FINE: the upload link keeps working and every new submission ADDS files to the same contact — get the e-sign + ID + voided check while they're on the phone, and Sequence A chases whatever's still missing. #1 FUNNEL LEAK — chase fast.",
+    note: "TWO RAILS for docs coming back: (1) the Merchant Funding Application + Broker Compensation Disclosure return automatically e-signed via GHL Documents & Contracts — signed PDFs attach to the contact. (2) Bank statements + ID + voided check + proof of ownership arrive via the GHL 'Bank Statements & Documents Upload' form. PARTIAL IS FINE: the upload link keeps working and every new submission ADDS files to the same contact — get the e-sign + ID + voided check while they're on the phone. MCA 06 sends one email and one reminder; everything still missing after that is yours to chase. #1 FUNNEL LEAK — chase fast.",
+    universal: {
+      title: "Bank statements — the last 4 months",
+      automation: "Automatic statements request after signing · MCA 06 if the deal reaches Bank Statements",
+      sla: "No statements, no submission",
+      do: [
+        "After the signed application comes back, the system emails the merchant ONE request for bank statements — connect the bank, upload, or reply to the email with the PDFs — unless GoHighLevel's own email already went out or statements are already on file. The Sign step on the Application screen shows what happened and whether GoHighLevel delivered it.",
+        "What is asked for: the 4 most recent months of business bank statements, for every business account. Submit refuses without them.",
+        "Reminders: our own automatic reminder stays off unless the owner switches it on. If the deal is moved to the Bank Statements stage, GoHighLevel's MCA 06 sends one email and one reminder two days later. After that the chase is yours — “Request bank statements” on this card sends the request by email.",
+        "Review what's in via Admin → Doc Review (/admin/documents) and the deal's Documents tab.",
+        "Statements in? Run Product Fit below — the full run. Submit also refuses without a Product Fit result.",
+        "ASK FOR THE DATE — don't leave it open-ended. Get them to name a day for the statements, then type it into “Statements promised by” below. That date is your chase clock: My Day flags the deal the moment it slips.",
+        "Bank numbers, a voided check and photo ID belong to the Fund step. Collect them when it is easy, but they never hold up a submission.",
+      ],
+      collect: ["Signed application (it carries the broker compensation disclosure)", "Last 4 months business bank statements — every business account", "Proof of business ownership", "Owner photo ID (Fund step — never holds up submission)", "Voided business check (Fund step — never holds up submission)"],
+      say: "Quick follow-up [First Name] — your signed application is in, thank you. The last piece is your last 4 months of business bank statements, for every business account. The email I sent has a secure link: you can connect your bank, upload the PDFs, or just reply to the email with them attached. When do you think you can get those over to me — today, or tomorrow? … Perfect, I'll put you down for [day]. Can I count on that? I'll watch for them and follow up with you that afternoon if anything's missing.",
+      note: "No statements, no submission — 4 months on every deal. Partial is fine while you chase: every upload adds to the same file. Bank numbers, voided check and photo ID are Fund-step items. #1 FUNNEL LEAK — chase fast.",
+    },
   },
   {
     n: 6,
     title: "Submit to 3–5 funders",
     stageKey: "submitted_to_funder",
-    automation: "MCA 07 — Submission Orchestrator (submit-to-funders fn)",
+    automation: "Submit to funders (in-app — submit-to-funders; not a GoHighLevel workflow)",
     sla: "5-day SLA per funder",
     do: [
       "Open the deal → Submissions tab. Review the matched lenders (auto-scored) and pick 3–5.",
@@ -200,6 +274,17 @@ const MCA_CLOSE_STEPS: PlaybookStep[] = [
     ],
     route: { to: "/admin/deals", label: "Deal → Submissions tab" },
     say: "Great news — your file is with our internal underwriting and is being sent to our top funding partners. They usually respond in 24–48 hours, and I'll email you the moment offers come in.",
+    universal: {
+      title: "Submit — after statements and Product Fit",
+      do: [
+        "Open the deal → Submissions tab (or the funder picker on this card). Review the matched funders and pick.",
+        "Submit checks the file first and refuses if a rule fails: (1) 4 months of business bank statements, counted from the newest underwriting run — this cannot be overridden, though an admin can confirm the count by hand when underwriting could not read it; (2) a full Product Fit result — cannot be overridden; (3) if Product Fit says nothing fits, a named admin's override with a reason.",
+        "Bank numbers, a voided check and photo ID never hold up a submission — they belong to the Fund step.",
+        "When Submit refuses, it says which rule and why. Fix that rule; do not work around it.",
+        "If all decline → resubmit to the tier-2 / specialty set, or route to VCF if stacked.",
+      ],
+      say: "Your file is complete on our side and is going to our funding partners now. I'll email you as soon as I hear back from them.",
+    },
   },
   {
     n: 7,
@@ -221,7 +306,7 @@ const MCA_CLOSE_STEPS: PlaybookStep[] = [
     automation: "MCA 10 — Offer Accepted",
     do: [
       "Mark the chosen offer Accepted on the Submissions tab; Status → Offer Accepted.",
-      "Send the funder agreement for e-signature; the automation emails reminders at +4h, Day 1, Day 2. Ops coordinates funding.",
+      "The funder agreement goes to the merchant for e-signature; Ops coordinates funding. Moving to Offer Accepted sends MCA 10's one email — it sends NO reminders, so if the contract sits unsigned, the follow-up is yours.",
     ],
     say: "Perfect — I'm emailing the contract now. Quick e-signature, about 2 minutes. Once you sign, the funder finalizes and you should see funds by [date].",
   },
@@ -376,7 +461,7 @@ export const PLAYBOOKS: Playbook[] = [
       screen: "Open the deal record and work from it the whole call",
       route: "/admin/deals",
       appNote:
-        "You live on the deal page (Admin → Deals → click the deal): move the status, collect stips, submit to funders, log every call. KEY: moving a status is what FIRES that stage's email/automation in GHL — there are NO separate 'send email' buttons, and every send is logged in the deal's Activity / Conversations tab so you can confirm it went out. The merchant fills the application themselves at /apply — you never fill it for them.",
+        "You live on the deal page (Admin → Deals → click the deal): move the status, collect stips, submit to funders, log every call. KEY: moving a status keeps GoHighLevel in step and sends that stage's follow-up email where the stage has one — but a stage move NEVER sends the application. The application goes out only from the send buttons on the Send step, and that card shows what was actually sent, read back.",
     },
     steps: [
       {
@@ -468,9 +553,9 @@ export const PLAYBOOKS: Playbook[] = [
         automation: "MCA 03 — Qualifying",
         do: [
           "Rapid-fire, conversational — type each answer into the fields below as they say it. Listen for disqualifiers (exit politely if they fail).",
-          "If they pass, prime them for what's coming so the emails don't surprise them — the application to e-sign + a secure upload link. Saving this step marks them Qualifying.",
+          "If they pass, prime them for what's coming so the emails don't surprise them — the application to finish and e-sign, then their last 4 months of business bank statements. Saving this step marks them Qualifying.",
         ],
-        say: "How long have you been running [Business Name]? … Ballpark monthly revenue? … And what would the capital go toward — payroll, inventory, cash flow? … Based on that, you qualify — stay with me two minutes, I'll grab a couple details and send your application over already filled out; all you'll do is tap to sign.",
+        say: "How long have you been running [Business Name]? … Ballpark monthly revenue? … And what would the capital go toward — payroll, inventory, cash flow? … Based on that, the next step is your application — stay with me two minutes, I'll grab a couple details and email it to you with what you've told me already filled in; you finish anything that's still missing and sign.",
         collect: ["6+ months in business", "$15K+/mo revenue", "Use of funds", "Not a prohibited industry"],
         fields: MCA_QUALIFY_FIELDS,
         explain: APPROVAL_SIZING_EXPLAIN,
@@ -533,9 +618,9 @@ export const PLAYBOOKS: Playbook[] = [
         automation: "MCA 03 — Qualifying",
         do: [
           "Numbers check out → Status → Qualifying and send the application same call (< 24h hard).",
-          "Set expectations: app to e-sign + secure upload link.",
+          "Set expectations: the application to finish and e-sign, then their last 4 months of business bank statements.",
         ],
-        say: "Everything lines up — you're a fit. Two minutes and I'll send your application pre-filled; just tap to sign.",
+        say: "Everything lines up. Two minutes and I'll email your application with what you've told me already filled in — you finish anything that's still missing and sign.",
       },
       ...MCA_CLOSE_STEPS,
     ],
@@ -592,9 +677,9 @@ export const PLAYBOOKS: Playbook[] = [
         automation: "MCA 03 — Qualifying",
         do: [
           "Still qualifies on today's numbers → Status → Qualifying and send the app.",
-          "Set expectations: e-sign app + secure upload link.",
+          "Set expectations: the application to finish and e-sign, then their last 4 months of business bank statements.",
         ],
-        say: "Perfect — you still qualify, and terms are better than before. Two minutes and I'll send your application pre-filled to sign.",
+        say: "Perfect — that still lines up. Two minutes and I'll email your application with what you've told me already filled in — you finish anything that's still missing and sign.",
       },
       ...MCA_CLOSE_STEPS,
     ],
@@ -655,9 +740,9 @@ export const PLAYBOOKS: Playbook[] = [
         automation: "MCA 03 — Qualifying",
         do: [
           "Everything checks → Status → Qualifying and send the app on THIS call while they're hot.",
-          "Set expectations: e-sign app + secure upload link.",
+          "Set expectations: the application to finish and e-sign, then their last 4 months of business bank statements.",
         ],
-        say: "You're a strong fit. Stay with me two minutes — I'll send your application pre-filled right now; just tap to sign.",
+        say: "That all lines up. Stay with me two minutes — I'll email your application right now with what you've told me already filled in; you finish anything that's still missing and sign.",
       },
       ...MCA_CLOSE_STEPS,
     ],
@@ -714,9 +799,9 @@ export const PLAYBOOKS: Playbook[] = [
         automation: "MCA 03 — Qualifying",
         do: [
           "Passed BANT-F → Status → Qualifying and send the application (< 24h).",
-          "Set expectations: e-sign app + secure upload link.",
+          "Set expectations: the application to finish and e-sign, then their last 4 months of business bank statements.",
         ],
-        say: "Great — you qualify. Give me two minutes and I'll send your application pre-filled; all you do is tap to sign.",
+        say: "Great — that lines up. Give me two minutes and I'll email your application with what you've told me already filled in; you finish anything that's still missing and sign.",
       },
       ...MCA_CLOSE_STEPS,
     ],
@@ -1028,7 +1113,7 @@ export const PLAYBOOKS: Playbook[] = [
         n: 4,
         title: "Docs light — usually 1–2 recent months",
         stageKey: "bank_statements",
-        automation: "MCA 06 — Bank Statements (Sequence A)",
+        automation: "MCA 06 — Bank Statements (one email + one reminder after 2 days)",
         sla: "Short chase — most of the file already exists",
         tone: "leak",
         smsSend: true, // stips request + secure upload link — text-appropriate
@@ -1036,7 +1121,7 @@ export const PLAYBOOKS: Playbook[] = [
         do: [
           "The incumbent funder already has the original application and history, so a renewal typically needs just the 1–2 MOST RECENT months of statements to show current activity — not a fresh 4-month package.",
           "Send the secure 'Bank Statements & Documents Upload' link (same link as a new deal); move Status → Bank Statements as they arrive.",
-          "Review what's in via Admin → Doc Review (/admin/documents). Sequence A chases anything missing, but there's far less to chase here.",
+          "Review what's in via Admin → Doc Review (/admin/documents). MCA 06 sends one email and one reminder two days later; anything still missing after that is yours to chase — but there's far less to chase here.",
           "Pin them to a day for the statements and type it into “Statements promised by” below — even on an easy renewal, an open-ended “I'll get to it” is how a 48-hour deal turns into a 2-week deal.",
         ],
         collect: ["Last 1–2 months bank statements (upload)", "Updated voided check ONLY if their bank changed"],
@@ -1046,12 +1131,30 @@ export const PLAYBOOKS: Playbook[] = [
         say: "Almost nothing to gather since you're already in our system — just your last month or two of statements so the funder sees current activity. I'll email you the secure link; upload takes about a minute. When can you get those over to me? … Great, I'll put you down for [day] — can I count on that?",
         route: { to: "/admin/documents", label: "Admin → Doc Review" },
         note: "Way less friction than a new deal — the funder already holds the original file. Don't over-ask; requesting a full 4-month package on a renewal is the #1 way to stall an easy deal.",
+        // The one-application process has ONE statements rule and no renewal
+        // exception: submit-to-funders refuses any deal — renewals included —
+        // without 4 months (_shared/submitGates.ts, STATEMENT_MONTHS_REQUIRED).
+        // So the "1–2 recent months" advice above is legacy-only; here the text
+        // matches the gate that is live.
+        universal: {
+          title: "Statements — the 4 most recent months",
+          sla: "No statements, no submission — renewals included",
+          do: [
+            "A renewal needs the same statements as any other deal: the 4 MOST RECENT months of business bank statements. Submit refuses without them — there is no renewal exception.",
+            "Send the secure 'Bank Statements & Documents Upload' link (same link as a new deal); move Status → Bank Statements as they arrive.",
+            "Review what's in via Admin → Doc Review (/admin/documents). MCA 06 sends one email and one reminder two days later; anything still missing after that is yours to chase.",
+            "Pin them to a day for the statements and type it into “Statements promised by” below — even on an easy renewal, an open-ended “I'll get to it” is how a 48-hour deal turns into a 2-week deal.",
+          ],
+          collect: ["Last 4 months bank statements (upload)", "Updated voided check ONLY if their bank changed"],
+          say: "Not much to gather since you're already in our system — just your last 4 months of business bank statements so the funder sees current activity. I'll email you the secure link; upload takes about a minute. When can you get those over to me? … Great, I'll put you down for [day] — can I count on that?",
+          note: "Less friction than a new deal — the funder already holds the original file — but the statements rule is the same on every deal: 4 months, or Submit refuses.",
+        },
       },
       {
         n: 5,
         title: "Submit — incumbent funder FIRST",
         stageKey: "submitted_to_funder",
-        automation: "MCA 07 — Submission Orchestrator (submit-to-funders fn)",
+        automation: "Submit to funders (in-app — submit-to-funders; not a GoHighLevel workflow)",
         sla: "Incumbent usually responds fastest",
         do: [
           "Open the deal → Submissions tab. Submit to the INCUMBENT funder first — the one who holds the current advance. They know the payment history, approve fastest, and usually give the best renewal terms.",
@@ -1061,6 +1164,14 @@ export const PLAYBOOKS: Playbook[] = [
         route: { to: "/admin/deals", label: "Deal → Submissions tab" },
         say: "Good news — I'm putting your renewal in front of your current funder first since they already know your history, which usually means the fastest yes and the best terms. I'll have numbers back to you within a day.",
         note: "Net-funding math matters most here: new advance − remaining balance = what the merchant actually receives. When you compare two offers, rank them by that net number, and that's the only number you quote.",
+        universal: {
+          do: [
+            "Open the deal → Submissions tab. Submit to the INCUMBENT funder first — the one who holds the current advance. They know the payment history, approve fastest, and usually give the best renewal terms.",
+            "Submit checks the file first, on renewals too: 4 months of business bank statements (from the newest underwriting run) and a full Product Fit result. Neither can be overridden; if Product Fit says nothing fits, it takes a named admin's override with a reason.",
+            "Only go wide (3–5 funders, like a new deal) if the incumbent's offer is weak or they pass.",
+            "When offers land, compare on NET dollars to the merchant, not gross approval — a bigger gross with a bigger payoff can net LESS. Present the net side-by-side.",
+          ],
+        },
       },
       {
         n: 6,
@@ -1086,3 +1197,40 @@ export const PLAYBOOKS: Playbook[] = [
 ];
 
 export const getPlaybook = (id: string) => PLAYBOOKS.find((p) => p.id === id);
+
+// ─────────────────────────── WHICH PROCESS IS LIVE ───────────────────────────
+/**
+ * A playbook's steps as the team should read them in `mode`.
+ *
+ *   legacy            exactly the steps written above: `universalOnly` steps are
+ *                     left out, `universal` blocks are ignored. Every other step
+ *                     is returned as the SAME object, so legacy is unchanged.
+ *   both / universal  `universalOnly` steps are in, and each step's `universal`
+ *                     block replaces the fields it names.
+ *
+ * A one-application-only step takes the number of the step it is written in
+ * front of, and every later step moves up one — so no two steps share a number.
+ * (The page keys a step's saved "collected" ticks by step number, so ticks made
+ * on a later step in one process do not carry to the other.)
+ */
+export function stepsForMode(steps: PlaybookStep[], mode: ApplicationSendMode): PlaybookStep[] {
+  if (mode === "legacy") {
+    // Untouched: the same objects, the same numbers.
+    return steps.some((s) => s.universalOnly) ? steps.filter((s) => !s.universalOnly) : steps;
+  }
+  let added = 0; // one-application-only steps seen so far — each pushes later numbers up by one
+  return steps.map((s) => {
+    const n = s.n + added;
+    if (s.universalOnly) added += 1;
+    if (!s.universal) return s.n === n ? s : { ...s, n };
+    const merged: PlaybookStep = { ...s, ...s.universal, n };
+    // A field the block sets to undefined is REMOVED, not left as an own key.
+    for (const k of Object.keys(merged) as (keyof PlaybookStep)[]) if (merged[k] === undefined) delete merged[k];
+    return merged;
+  });
+}
+
+export function playbookForMode(pb: Playbook, mode: ApplicationSendMode): Playbook {
+  const steps = stepsForMode(pb.steps, mode);
+  return steps.length === pb.steps.length && steps.every((s, i) => s === pb.steps[i]) ? pb : { ...pb, steps };
+}

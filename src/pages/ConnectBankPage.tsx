@@ -37,10 +37,11 @@ import { MAX_UPLOAD_BYTES, friendlyUploadError } from "../data/docRequests";
  * which writes both the storage object and the row (a logged-out browser can
  * write neither: there is no `anon` policy on either).
  *
- * THE ASK IS ONE PHRASE: the last 3–4 months. Soft on purpose — most funders
- * only require 3 and a hard ask for 4 adds friction for no gain, but we take 4
- * happily. Nothing on this page says "3 most recent" or "3-month", because four
- * different live emails each said something different.
+ * THE ASK IS ONE PHRASE: the last 4 months — the number every other message
+ * asks for and the number Submit checks (STATEMENT_MONTHS_REQUIRED in
+ * supabase/functions/_shared/submitGates.ts). It used to say "3–4"; a merchant
+ * who sent 3 was then asked again. Nothing on this page says "3 most recent" or
+ * "3-month", because four different live emails each said something different.
  *
  * NOTHING here tells a merchant they are finished unless we can read back that
  * we hold their statements. Plaid's Statements product covers only part of the
@@ -55,7 +56,7 @@ const DOCS_EMAIL = "sales@send.mfunding.net";
 
 /** What a merchant may file from here. Ops classification stays with ops. */
 const UPLOAD_TYPES: Array<{ value: string; label: string }> = [
-  { value: "bank_statement", label: "Bank statements (last 3–4 months)" },
+  { value: "bank_statement", label: "Bank statements (last 4 months)" },
   { value: "id", label: "Driver's licence / photo ID" },
   { value: "voided_check", label: "Voided check or bank letter" },
   { value: "other", label: "Something else they asked for" },
@@ -204,7 +205,7 @@ export default function ConnectBankPage() {
           {/* ── The ask. One headline, one number. ── */}
           <div>
             <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 dark:text-white">
-              Send us <u>the last 3–4 months</u> of business bank statements
+              Send us <u>the last 4 months</u> of business bank statements
             </h1>
             {bizName && (
               <p className="mt-1.5 text-sm text-gray-500 dark:text-gray-400">
@@ -350,7 +351,7 @@ export default function ConnectBankPage() {
               </h2>
               <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
                 PDFs from your online banking, or <strong>photos taken with your phone</strong> —
-                both are fine. Send <strong>the last 3–4 months</strong>; one file per month is
+                both are fine. Send <strong>the last 4 months</strong>; one file per month is
                 normal.
               </p>
 
@@ -460,7 +461,7 @@ export default function ConnectBankPage() {
                   <strong>
                     {uploadedNow} file{uploadedNow === 1 ? "" : "s"}
                   </strong>{" "}
-                  landed on your file. Keep going until <strong>the last 3–4 months</strong> are in.
+                  landed on your file. Keep going until <strong>the last 4 months</strong> are in.
                 </p>
               )}
             </section>
@@ -476,7 +477,7 @@ export default function ConnectBankPage() {
               {token ? "Option 3 — Email them to us" : "Email them to us"}
             </h2>
             <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
-              Attach <strong>the last 3–4 months</strong> and send them to:
+              Attach <strong>the last 4 months</strong> and send them to:
             </p>
 
             <dl className="mt-4 space-y-3">
@@ -636,19 +637,19 @@ function ConnectedNotice({
           {held === null ? (
             <p className="mt-1.5 text-sm text-emerald-900 dark:text-emerald-200">
               We <strong>couldn't check</strong> which statements are on your file just now. Please
-              send <strong>the last 3–4 months</strong> with Option 2 or Option 3 so nothing waits on
+              send <strong>the last 4 months</strong> with Option 2 or Option 3 so nothing waits on
               us.
             </p>
           ) : held > 0 ? (
             <p className="mt-1.5 text-sm text-emerald-900 dark:text-emerald-200">
               We now hold <strong>{held} statement{held === 1 ? "" : "s"}</strong> for you. If any
-              of <strong>the last 3–4 months</strong> are missing, add them with Option 2 below.
+              of <strong>the last 4 months</strong> are missing, add them with Option 2 below.
             </p>
           ) : (
             <p className="mt-1.5 text-sm text-emerald-900 dark:text-emerald-200">
               Your revenue is now verifiable — but{" "}
               <strong>we don't have your statements yet</strong>. Not every bank releases statement
-              PDFs through Plaid. Please send <strong>the last 3–4 months</strong> with Option 2 or
+              PDFs through Plaid. Please send <strong>the last 4 months</strong> with Option 2 or
               Option 3.
             </p>
           )}

@@ -36,7 +36,7 @@ const QA: { q: string; a: string }[] = [
   },
   {
     q: "What documents do I need?",
-    a: "3 months of business bank statements, a valid ID, and basic business info. No tax returns, no lengthy financials. Most applications are done in under 5 minutes.",
+    a: "4 months of business bank statements, a valid ID, and basic business info. No tax returns, no lengthy financials. Most applications are done in under 5 minutes.",
   },
 ];
 

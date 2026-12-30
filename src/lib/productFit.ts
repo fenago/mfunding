@@ -1468,7 +1468,7 @@ function sayTo(best: LineFit | null, ctx: Ctx, reality: RealityCheck, stops: Har
     default:
       if (reality.tone === "red")
         return `"Based on your deposits, the funding we can place right now is around ${amount}. Bigger amounts need more revenue or a different product — let's start with what you'll actually get approved for."`;
-      return `"Based on what you've told me, you're looking at around ${amount} in working capital, and we can usually get you a decision in a day or two. Let's get your last 3 months of statements."`;
+      return `"Based on what you've told me, you're looking at around ${amount} in working capital, and the funder decides once it has your file. Let's get your last 4 months of business bank statements."`;
   }
 }
 

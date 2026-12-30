@@ -23,6 +23,7 @@ import { loadActiveSmsLines, defaultLine, type SmsLine } from "@/lib/smsLines";
 import { isApplicationDoc } from "@/utils/signing";
 import { readDocsStatus, type GhlDocsStatus } from "@/lib/ghlDocs";
 import { invokeThrow } from "@/utils/invokeError";
+import { SMS_AVAILABLE } from "@/lib/smsAvailability";
 
 /**
  * Text a merchant on the company line — an inline compose that goes out through
@@ -118,7 +119,21 @@ interface Props {
 const DEFAULT_BUTTON_CLS =
   "inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-200 dark:hover:bg-indigo-900/60 transition-colors";
 
-export default function TextMerchantPanel({
+/**
+ * THE GATE. While company texting cannot deliver (SMS_AVAILABLE is false —
+ * src/lib/smsAvailability.ts has the date and the reason) this button is not
+ * offered on ANY screen that hosts it: `sms-send` would queue the text, the
+ * panel would say it sent, and the carrier would refuse it afterwards. Every
+ * host places this beside "Email merchant" / other buttons, so rendering nothing
+ * leaves no hole. The real panel below is untouched and comes back by flipping
+ * the one constant.
+ */
+export default function TextMerchantPanel(props: Props) {
+  if (!SMS_AVAILABLE) return null;
+  return <TextMerchantPanelLive {...props} />;
+}
+
+function TextMerchantPanelLive({
   merchantPhone,
   additionalPhones,
   customerId,
@@ -408,7 +423,7 @@ export default function TextMerchantPanel({
             : null;
 
   const statementsAsk = (lead: string) =>
-    `${lead} your last 3-4 months of business bank statements (a photo of your driver's license helps too). ` +
+    `${lead} your last 4 months of business bank statements (a photo of your driver's license helps too). ` +
     (uploadLink
       ? `Upload securely here: ${uploadLink} — or just email everything to ${DOCS_EMAIL}.`
       : `Just email everything to ${DOCS_EMAIL}.`);
@@ -436,8 +451,8 @@ export default function TextMerchantPanel({
         `Hi ${ctx.first}, it's ${ctx.closerFirst} with Momentum Funding — great speaking with you about working capital for ${ctx.business}. Two quick steps to get your options:\n` +
         `1) Review + e-sign your application: ${appSignUrl}\n` +
         `2) ${uploadLink
-          ? `Send your last 3-4 months of business bank statements + driver's license — upload: ${uploadLink} or email them to ${DOCS_EMAIL}.`
-          : `Email your last 3-4 months of business bank statements + driver's license to ${DOCS_EMAIL}.`}\n` +
+          ? `Send your last 4 months of business bank statements + driver's license — upload: ${uploadLink} or email them to ${DOCS_EMAIL}.`
+          : `Email your last 4 months of business bank statements + driver's license to ${DOCS_EMAIL}.`}\n` +
         `Questions? Just reply here.`,
     },
     { id: "blank", label: "Blank", disabled: null, build: () => "" },

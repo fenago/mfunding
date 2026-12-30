@@ -37,7 +37,7 @@ import {
   BuildingOfficeIcon,
   BanknotesIcon,
 } from "@heroicons/react/24/outline";
-import { PLAYBOOKS, playbookIdForLeadSource, FALLBACK_PLAYBOOK_ID, coldDialOpener, COLD_DIAL_VARIANT_LABEL, type ColdDialVariant, type Playbook, type PlaybookStep, type StepField } from "../../data/playbooks";
+import { PLAYBOOKS, stepsForMode, playbookIdForLeadSource, FALLBACK_PLAYBOOK_ID, coldDialOpener, COLD_DIAL_VARIANT_LABEL, type ColdDialVariant, type Playbook, type PlaybookStep, type StepField } from "../../data/playbooks";
 import { sourceMeta, SOURCE_TONE_CLASS, leadSourceOptionsFor } from "../../lib/sourceLabel";
 import { MCA_PIPELINE, VCF_PIPELINE, PIPELINES } from "../../data/pipelines";
 import PlaybookCapture from "../../components/admin/PlaybookCapture";
@@ -74,6 +74,8 @@ import EnrichmentCard from "../../components/admin/EnrichmentCard";
 import AppSendButtons from "../../components/admin/AppSendButtons";
 import { ApplicationButton, ApplicationDoor, OldSendOptions } from "../../components/admin/application/ApplicationDoor";
 import { useApplicationSendMode } from "../../hooks/useApplicationSendMode";
+import { readLinkStatus, type StatusRead } from "../../lib/applicationLinkClient";
+import { hasLinkEvidence, linkEvidenceFrom, linkReadProvesNoLink, linkReceipt } from "../../lib/applicationLinkEvidence";
 import BookAppointmentControl from "../../components/admin/BookAppointmentControl";
 import { getDealStats, getAllDeals, getDealById, updateDealStatus, updateCustomerAdditionalEmails, updateCustomerAdditionalPhones, addDealNote, syncDealNoteToGhl, isHumanNoteSubject, CLOSER_NOTE_SUBJECT, listActiveCloserOptions, reassignDealCloser, updateDealProducts, fetchHandoffStates, setHandoffDropFlag, updateExistingPositions, resyncDealPositions, setContactDnd, type CloserOption } from "../../services/dealService";
 import { useLeadAlerts } from "../../context/LeadAlertContext";
@@ -190,6 +192,9 @@ export default function PlaybooksPage() {
   const [active, setActive] = useState<Playbook>(
     PLAYBOOKS.find((p) => p.id === "live-transfer") ?? PLAYBOOKS[0],
   );
+  // Which application process the team is on — the one read the send buttons
+  // use (unreadable = legacy). Decides the step wording further down.
+  const pageSendMode = useApplicationSendMode();
   const [deal, setDeal] = useState<DealWithCustomer | null>(null);
   // Does the merchant already hold a live application link? Drives the send
   // dialogs' "Resend application (same link, first sent …)" wording + the
@@ -568,10 +573,15 @@ export default function PlaybooksPage() {
   // Live Transfer: the greeting already happens IN the intake capture when the
   // closer creates the lead, so its step is removed from the data entirely — here
   // we just renumber so the guided steps read 1..n starting at Qualify.
+  //
+  // The step TEXT follows the application process that is live — the same
+  // `application_send_mode` the send buttons read. Legacy returns the steps
+  // exactly as written; otherwise the one-application wording and its Sign step.
+  const modeSteps = stepsForMode(active.steps, pageSendMode);
   const flowSteps =
     active.id === "live-transfer"
-      ? active.steps.map((s, idx) => ({ ...s, n: idx + 1 }))
-      : active.steps;
+      ? modeSteps.map((s, idx) => ({ ...s, n: idx + 1 }))
+      : modeSteps;
 
   // The deal is "live" in this playbook only when its pipeline matches the open tab.
   const dealMatchesPlaybook = !!deal && pipelineOf(deal.deal_type) === active.pipeline;
@@ -3603,7 +3613,7 @@ function buildScripts(firstName: string, business: string): Record<LeadType, Scr
         `And how much capital would actually move the needle for you?`,
       ],
       transition:
-        `Great — based on that, I think we can help. The next step is a quick application and your last few `
+        `Great — based on that, I think we can help. The next step is a quick application and your last 4 `
         + `months of bank statements; it takes about ten minutes, and there's no impact to your credit just `
         + `to see what you qualify for.`,
     },
@@ -3629,7 +3639,7 @@ function buildScripts(firstName: string, business: string): Record<LeadType, Scr
         `And how much are you looking to get?`,
       ],
       transition:
-        `Perfect — that's exactly what we do. The fastest path is a quick application plus your last few months `
+        `Perfect — that's exactly what we do. The fastest path is a quick application plus your last 4 months `
         + `of bank statements; most owners see options within 24–48 hours, and checking has no impact on your credit.`,
     },
     neutral: {
@@ -3641,7 +3651,7 @@ function buildScripts(firstName: string, business: string): Record<LeadType, Scr
         `Are you carrying any advances at the moment — anybody pulling daily or weekly?`,
       ],
       transition:
-        `Got it — that's exactly what we do. The next step is a short application and your last few months of `
+        `Got it — that's exactly what we do. The next step is a short application and your last 4 months of `
         + `bank statements; there's no impact to your credit just to see what you qualify for.`,
     },
   };
@@ -5212,12 +5222,47 @@ function StepCard({
   // all of them.
   const wantsVerdict = step.stageKey === "application_sent" && !!deal?.id;
   const verdictIds = useMemo(() => (wantsVerdict && deal ? [deal.id] : []), [wantsVerdict, deal]);
-  const { statusFor: sendStatusFor } = useApplicationSignatures(verdictIds);
+  const { statusFor: sendStatusFor, signatureFor } = useApplicationSignatures(verdictIds);
+
+  // ── THE ONE-LINK APPLICATION IS EVIDENCE TOO ──────────────────────────────
+  // A universal send emails a LINK; the GoHighLevel document is only made when
+  // the merchant finishes the questions. Until then the document read above
+  // finds nothing — correctly — and on its own would print "no document was
+  // ever sent" over an application that went out a minute ago. So this step
+  // also asks `application-link status` (the same read the Application screen
+  // uses: our link record + GoHighLevel's delivery read-back).
+  //
+  // Asked in EVERY mode: a link can exist while the team setting says legacy
+  // ("try it on this browser"), and the claim below must be true either way.
+  // null = still asking. A failed read is "unreadable" and is shown as that —
+  // it never licenses "nothing sent". Only this step asks; the read costs
+  // GoHighLevel calls only when a link was actually emailed.
+  const wantsLink = step.stageKey === "application_sent" && interactive && !!deal?.id;
+  const linkDealId = wantsLink ? deal!.id : null;
+  const [linkRead, setLinkRead] = useState<StatusRead | null>(null);
+  const [linkTick, setLinkTick] = useState(0);
+  useEffect(() => {
+    setLinkRead(null);
+    if (!linkDealId) return;
+    let alive = true;
+    void readLinkStatus(linkDealId).then((r) => {
+      if (alive) setLinkRead(r);
+    });
+    return () => {
+      alive = false;
+    };
+    // doneAt / status: a send moves the deal, so the answer is asked again then.
+  }, [linkDealId, doneAt, deal?.status, linkTick]);
+  const linkEv = linkEvidenceFrom(linkRead);
   /** 'has_evidence' is the ONLY verdict that licenses the strong headline.
    *  Everything else — including both unknowns and a read that never ran —
    *  leaves the receipt exactly as it shipped: the names, and the reader
    *  judging. An upgrade on the good path, never a new failure mode. */
   const appVerdict = wantsVerdict ? sendStatusFor(deal!.id)?.send_evidence ?? null : null;
+  // "never_sent" is a verdict about DOCUMENTS. It may be said out loud as "the
+  // application was NOT sent" only when the link read also came back and says
+  // there is no link; otherwise the document names are shown without it.
+  const docVerdict = appVerdict === "never_sent" && !linkReadProvesNoLink(linkEv) ? null : appVerdict;
 
   const [values, setValues] = useState<Record<string, string>>({});
   const [note, setNote] = useState("");
@@ -5451,12 +5496,21 @@ function StepCard({
             Application Sent). Replaces the old "open the GHL contact" busywork. */}
         {step.stageKey === "application_sent" && interactive && !done && (
           <div className="mt-3 rounded-md bg-ocean-blue/5 dark:bg-ocean-blue/10 border border-ocean-blue/30 px-3 py-3 text-xs text-gray-700 dark:text-gray-200">
+            {sendMode === "legacy" ? (
             <p>
               <span className="font-semibold text-ocean-blue">Do it here:</span> fill the merchant's application while
               they're on the phone — it comes pre-filled with everything we already know, so you're just confirming and
               adding SSN, DOB, driver's license, and address as they read them to you. Then send it and all they do is{" "}
               <b>tap to sign</b>.
             </p>
+            ) : (
+            <p>
+              <span className="font-semibold text-ocean-blue">Do it here:</span> open the application while the merchant
+              is on the phone — it comes filled in with everything we already know, so you're confirming and adding what
+              is missing. <b>Do not ask for the Social Security number</b>: the owner types it on the signing page.
+              Then send — they get <b>one link</b>, answer only what is still missing, and sign.
+            </p>
+            )}
             <AppSendButtons
               className="mt-2"
               onSendPartial={() => onSendPartial(false)}
@@ -5497,6 +5551,51 @@ function StepCard({
           <CallHistoryPanel ghlContactId={deal.ghl_contact_id} dealId={deal.id} />
         )}
 
+        {/* ── THE ONE-LINK APPLICATION'S OWN RECEIPT ───────────────────────
+            Shown whenever this deal has an application link, in any mode and
+            whether or not the stage moved. Each line names whose record it is:
+            the send time is OURS; delivery is GoHighLevel's email record, read
+            back; opened / questions finished are what our merchant page
+            recorded; signed is GoHighLevel's completed documents. A status
+            that could not be read says so. */}
+        {step.stageKey === "application_sent" && interactive && hasLinkEvidence(linkEv) && (() => {
+          const receipt = linkReceipt(linkEv, fmtWhen);
+          const sig = deal ? signatureFor(deal.id) : null;
+          const box =
+            receipt.tone === "bad"
+              ? "bg-red-50 dark:bg-red-900/20 border-red-300 dark:border-red-800"
+              : receipt.tone === "good"
+                ? "bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800"
+                : "bg-sky-50 dark:bg-sky-900/20 border-sky-200 dark:border-sky-800";
+          return (
+            <div className={`mt-3 rounded-md border px-3 py-2 text-xs space-y-1.5 ${box}`}>
+              <div className="font-semibold text-gray-800 dark:text-gray-100">📨 {receipt.headline}</div>
+              <ul className="list-disc pl-5 space-y-0.5 text-gray-700 dark:text-gray-300">
+                {receipt.lines.map((l) => (
+                  <li key={l}>{l}</li>
+                ))}
+                <li>
+                  {sig?.kind === "signed"
+                    ? `Signed${sig.signedAt ? ` ${fmtWhen(sig.signedAt)}` : ""} — read back from GoHighLevel's completed documents.`
+                    : sig?.kind === "unsigned"
+                      ? "Signed: not yet, as of the last read of GoHighLevel's completed documents."
+                      : `Signed: could not be read${sig?.kind === "unknown" && sig.message ? ` (${sig.message})` : ""}. That is not “unsigned”.`}
+                </li>
+              </ul>
+              <div className="flex flex-wrap items-center gap-2">
+                <ApplicationButton onClick={onFillApplication} size="sm" title="Open the application — see its full status, correct an answer, or send the same link again" />
+                <button
+                  type="button"
+                  onClick={() => setLinkTick((t) => t + 1)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 px-2.5 py-1 font-semibold hover:bg-gray-50 dark:hover:bg-gray-800"
+                >
+                  ↻ Check again
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+
         {/* ── DOCS RECEIPT — IT MAY ONLY CLAIM WHAT WAS LOOKED UP ──────────
             This block used to read "📨 Application sent to e-sign {date} — app
             + disclosure + upload link" off `doneAt`, which is just the stage
@@ -5523,7 +5622,7 @@ function StepCard({
             could have happened INSIDE the cache window demotes the claim to
             "cannot verify". Joyce's stamp is hours old and still reads "never
             sent"; a send from thirty seconds ago does not. */}
-        {step.stageKey === "application_sent" && done && docEvidence.kind === "none" &&
+        {step.stageKey === "application_sent" && done && docEvidence.kind === "none" && !hasLinkEvidence(linkEv) &&
           doneAt !== null && Date.parse(doneAt) > docEvidence.asOf - DOC_READ_CACHE_MS && (
           <div className="mt-3 rounded-md bg-amber-50 dark:bg-amber-900/20 border border-amber-300 dark:border-amber-800 px-3 py-2 text-xs">
             <b className="text-amber-700 dark:text-amber-300">Sent moments ago — we cannot confirm it yet.</b>{" "}
@@ -5534,16 +5633,49 @@ function StepCard({
             </span>
           </div>
         )}
+        {/* ── NO DOCUMENT, AND THE LINK QUESTION IS UNANSWERED ─────────────
+            The document read is complete and found nothing. That used to be
+            enough for the red box below. It is not: a one-link application
+            leaves no document until the merchant finishes it, so "no document"
+            only means "nothing sent" when the link read ALSO came back and
+            says there is no link. While that read is in flight or failed, the
+            honest answer is "could not be read". */}
         {step.stageKey === "application_sent" && done && docEvidence.kind === "none" &&
-          !(doneAt !== null && Date.parse(doneAt) > docEvidence.asOf - DOC_READ_CACHE_MS) && (
+          !(doneAt !== null && Date.parse(doneAt) > docEvidence.asOf - DOC_READ_CACHE_MS) &&
+          (linkEv.kind === "checking" || linkEv.kind === "unreadable") && (
+          <div className="mt-3 rounded-md bg-amber-50 dark:bg-amber-900/20 border border-amber-300 dark:border-amber-800 px-3 py-2 text-xs space-y-1.5">
+            <b className="text-amber-700 dark:text-amber-300">
+              The stage says sent{doneAt ? ` ${fmtWhen(doneAt)}` : ""}. There is no e-sign document on this merchant —
+              {linkEv.kind === "checking" ? " checking for an application link…" : " and the application link could not be read."}
+            </b>
+            {linkEv.kind === "unreadable" && (
+              <p className="text-amber-700/90 dark:text-amber-300/90">
+                We could not read whether a one-link application was sent ({linkEv.why}). That is <b>unknown</b> — it
+                is <b>not</b> a finding that nothing was sent. Check again before sending another.
+              </p>
+            )}
+            {linkEv.kind === "unreadable" && (
+              <button
+                type="button"
+                onClick={() => setLinkTick((t) => t + 1)}
+                className="inline-flex items-center gap-1 rounded-lg border border-amber-400 dark:border-amber-700 text-amber-800 dark:text-amber-200 px-2.5 py-1 font-semibold hover:bg-amber-100 dark:hover:bg-amber-900/40"
+              >
+                ↻ Check again
+              </button>
+            )}
+          </div>
+        )}
+        {step.stageKey === "application_sent" && done && docEvidence.kind === "none" &&
+          !(doneAt !== null && Date.parse(doneAt) > docEvidence.asOf - DOC_READ_CACHE_MS) &&
+          linkReadProvesNoLink(linkEv) && (
           <div className="mt-3 rounded-md bg-red-50 dark:bg-red-900/20 border border-red-300 dark:border-red-800 px-3 py-2 text-xs space-y-1.5">
             <div className="font-semibold text-red-700 dark:text-red-300">
               ⚠ The stage was moved{doneAt ? ` ${fmtWhen(doneAt)}` : ""} — but <u>no document was ever sent</u>.
             </div>
             <p className="text-red-700/90 dark:text-red-300/90">
-              We looked at this merchant's e-sign documents and there are <b>none</b>. Moving the pipeline stage
-              stamps the deal; it does not send anything. Nothing is waiting for their signature because nothing
-              reached them — <b>send it below</b>.
+              We looked at this merchant's e-sign documents and there are <b>none</b>, and this deal has <b>no
+              application link</b> either. Moving the pipeline stage stamps the deal; it does not send anything.
+              Nothing is waiting for their signature because nothing reached them — <b>send it below</b>.
             </p>
             <div className="flex flex-wrap items-center gap-3">
               <OldSendOptions mode={sendMode} primary={<ApplicationButton onClick={onFillApplication} size="sm" title="Open the application — check what is filled in, then send or resend the one link" />}>
@@ -5614,13 +5746,13 @@ function StepCard({
             out and the merchant really did receive something. */}
         {step.stageKey === "application_sent" && done && docEvidence.kind === "sent" && (
           <div className={`mt-3 rounded-md border px-3 py-2 text-xs space-y-1.5 ${
-            appVerdict === "never_sent"
+            docVerdict === "never_sent"
               ? "bg-amber-50 dark:bg-amber-900/20 border-amber-300 dark:border-amber-700"
               : "bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800"
           }`}>
             <div className="flex flex-wrap items-center gap-3">
               <span className={`font-medium ${
-                appVerdict === "never_sent"
+                docVerdict === "never_sent"
                   ? "text-amber-700 dark:text-amber-300"
                   : "text-emerald-700 dark:text-emerald-300"
               }`}>
@@ -5641,9 +5773,9 @@ function StepCard({
                     exactly what shipped before: the names, and the reader
                     judging. The strong claim is an upgrade on the good path and
                     is never allowed to become a new failure mode on a bad one. */}
-                {appVerdict === "has_evidence"
+                {docVerdict === "has_evidence"
                   ? <>✅ <b>Application sent</b> to e-sign{doneAt ? ` ${fmtWhen(doneAt)}` : ""} — confirmed against GHL:{" "}</>
-                  : appVerdict === "never_sent"
+                  : docVerdict === "never_sent"
                   ? <>⚠ <b>The funding application was NOT sent.</b> Documents did go out{doneAt ? ` ${fmtWhen(doneAt)}` : ""}, but the application is not among them:{" "}</>
                   : <>📨 Sent to e-sign{doneAt ? ` ${fmtWhen(doneAt)}` : ""} — read back from GHL:{" "}</>}
                 <b>{docEvidence.names.join(", ")}</b>
@@ -5672,21 +5804,31 @@ function StepCard({
             <p className="text-[11px] text-gray-500 dark:text-gray-400">
               Those are the documents VibeReach holds for this merchant, read back after the fact —{" "}
               <b>not a list of what we meant to send</b>.{" "}
-              {appVerdict === "has_evidence" ? (
+              {docVerdict === "has_evidence" ? (
                 <>
                   The funding application <b>is</b> among them — checked by name across every contact this merchant
                   is known by, not by eye.
                 </>
-              ) : appVerdict === "never_sent" ? (
+              ) : docVerdict === "never_sent" ? (
                 <>
                   Checked by name across every contact this merchant is known by: <b>no funding application</b>. A
                   disclosure or upload link on its own is not the application and cannot be signed in its place —{" "}
                   <b>send the application before chasing a signature</b>.
                 </>
               ) : (
-                <>
-                  Check the names: if the funding application is not among them, it was not sent.
-                </>
+                hasLinkEvidence(linkEv) ? (
+                  <>
+                    None of these may be the application itself: this merchant also has a <b>one-link application</b>{" "}
+                    (its record is shown above), and its document is only made when they finish the questions.
+                  </>
+                ) : (
+                  <>
+                    Check the names: if the funding application is not among them, it was not sent
+                    {linkEv.kind === "checking" || linkEv.kind === "unreadable"
+                      ? " as a document — whether a one-link application was sent could not be read"
+                      : ""}.
+                  </>
+                )
               )}{" "}
               The live status above says which are signed. <b>Sent is not signed.</b>
             </p>
@@ -5882,9 +6024,11 @@ function StepCard({
 
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-[11px] text-gray-400">
-                    {step.stageKey && !done
-                      ? `Save note = log only. “${step.cta ? step.cta : `Mark ${stageLabel} done`}” moves the deal + fires the automation.`
-                      : "Saves the info and logs it to the deal."}
+                    {step.stageKey === "application_sent" && !done
+                      ? `Save note = log only. “Mark ${stageLabel} done” only moves the stage — it sends NOTHING to the merchant. Send with the buttons above.`
+                      : step.stageKey && !done
+                        ? `Save note = log only. “${step.cta ? step.cta : `Mark ${stageLabel} done`}” moves the deal + fires the automation.`
+                        : "Saves the info and logs it to the deal."}
                   </p>
                   <div className="flex items-center gap-2">
                     {/* Log-only save — for touches that shouldn't move the deal */}

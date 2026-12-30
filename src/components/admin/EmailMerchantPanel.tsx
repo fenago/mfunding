@@ -77,7 +77,7 @@ const TEMPLATES: Template[] = [
       (c.bestTime
         ? `You mentioned ${c.bestTime} is the best time to reach you, so I'll give you a call then.\n\nIf you'd rather talk sooner, just reply to this email and I'll ring you right away.\n\n`
         : `I'll give you a call shortly. If there's a better time to reach you, just reply and let me know.\n\n`) +
-      `To move fast, the only thing I'll need is your last 3-4 months of business bank statements.\n\n` +
+      `To move fast, the only thing I'll need is your last 4 months of business bank statements.\n\n` +
       `Talk soon,\n${c.closer}\nMomentum Funding`,
   },
   {
@@ -96,7 +96,7 @@ const TEMPLATES: Template[] = [
     subject: (c) => `Last piece for ${c.business}`,
     body: (c) =>
       `Hi ${c.first},\n\n` +
-      `Quick one — to get your funding options in front of you, I just need your last 3-4 months of business bank statements.\n\n` +
+      `Quick one — to get your funding options in front of you, I just need your last 4 months of business bank statements.\n\n` +
       `You can reply to this email with PDFs, or upload them in your portal — whichever is easier.\n\n` +
       `As soon as those are in, I can get you numbers.\n\n` +
       `Thanks,\n${c.closer}\nMomentum Funding`,

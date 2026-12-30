@@ -71,7 +71,7 @@ const REPLIES: Reply[] = [
     when: "“Interested” / “Yes” / “Tell me more”",
     text:
       "Hi [First name], thanks for getting back to me. I'm [Your name] with Momentum Funding — I just tried calling you.\n\n" +
-      "We fill out the application together on the phone — it takes about 10 minutes — and then all we need is your last 3–4 months of business bank statements.\n\n" +
+      "We fill out the application together on the phone — it takes about 10 minutes — and then all we need is your last 4 months of business bank statements.\n\n" +
       "What's the best number and time to reach you? I'll call you right back.",
     then: (
       <>
@@ -83,7 +83,7 @@ const REPLIES: Reply[] = [
     id: "howmuch",
     when: "“How much can I get?” / “What's the rate?”",
     text:
-      "Fair question. Honestly, the amount and the cost both depend on your application and what your last few months of bank statements show, so I can't give you a number until we've seen those — anyone who quotes you one before that is guessing.\n\n" +
+      "Fair question. Honestly, the amount and the cost both depend on your application and what your last 4 months of bank statements show, so I can't give you a number until we've seen those — anyone who quotes you one before that is guessing.\n\n" +
       "What I can tell you: this program runs from $2,000 to $100,000, there are no upfront fees, and filling out the application with us doesn't touch your credit.\n\n" +
       "Want to do the application together now? It takes about 10 minutes.",
     then: (
@@ -271,7 +271,7 @@ export function ColdEmailReplies() {
         <span className="fp-cr-chip">$2,000 – $100,000</span>
         <span className="fp-cr-chip">Open at least a year</span>
         <span className="fp-cr-chip">One application</span>
-        <span className="fp-cr-chip">Last 3–4 months of bank statements</span>
+        <span className="fp-cr-chip">Last 4 months of bank statements</span>
         <span className="fp-cr-chip">Credit doesn't have to be perfect</span>
         <span className="fp-cr-chip">No upfront fees — the funder pays us</span>
         <span className="fp-cr-chip">Brand: Momentum Micro / Momentum Funding</span>
@@ -338,7 +338,7 @@ export function ColdEmailReplies() {
             Didn't arrive? Check the email address before you send again.
           </li>
           <li>
-            Ask for the <b>last 3–4 months of business bank statements</b> before you hang up.
+            Ask for the <b>last 4 months of business bank statements</b> before you hang up.
           </li>
         </ol>
       </div>

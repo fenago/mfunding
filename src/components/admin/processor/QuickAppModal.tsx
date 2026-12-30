@@ -8,7 +8,7 @@ import { normalizePhoneForStorage } from "@/lib/phone";
 import { REQUIRED_APPLICATION_FIELDS, SECTION_LABEL, type AppSection } from "@/lib/applicationCompleteness";
 import { applyAppAutofill } from "@/lib/appAutofill";
 import { dealFieldOf } from "@/lib/maskedDeal";
-import { PLAYBOOKS } from "@/data/playbooks";
+import { PLAYBOOKS, stepsForMode } from "@/data/playbooks";
 import DocLanePicker from "@/components/admin/application/DocLanePicker";
 import { LaneRequiredError, throwIfLaneRequired, type DocLane } from "@/lib/docLane";
 
@@ -48,7 +48,9 @@ const s = (v: unknown): string => (v === null || v === undefined ? "" : String(v
  *  drifts from the Revenue Playbook. */
 function ltScript(): { title: string; say: string }[] {
   const lt = PLAYBOOKS.find((p) => p.id === "live-transfer");
-  return (lt?.steps ?? [])
+  // The Quick App is the OLD application form, so it reads the legacy steps —
+  // never the one-application-only steps (e.g. Sign).
+  return stepsForMode(lt?.steps ?? [], "legacy")
     .filter((st) => st.say)
     .map((st) => ({ title: st.title, say: st.say as string }));
 }

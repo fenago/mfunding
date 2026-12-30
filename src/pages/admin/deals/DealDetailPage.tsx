@@ -52,7 +52,7 @@ import OneWestDealLinks from "@/components/admin/onewest/OneWestDealLinks";
 
 // Required stip document types for a deal
 const REQUIRED_STIPS = [
-  { key: "bank_statement", label: "Bank Statements (3-6 months)" },
+  { key: "bank_statement", label: "Bank Statements (last 4 months)" },
   { key: "application", label: "Signed Application" },
   { key: "id", label: "Driver's License / ID" },
   { key: "voided_check", label: "Voided Check" },

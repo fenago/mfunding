@@ -105,7 +105,7 @@ const DOCTRINE: Doctrine[] = [
     say: (
       <>
         “I want to get you the most you actually qualify for, so before I quote anything I need to see
-        the real deposits. <strong className="font-semibold text-emerald-800 dark:text-emerald-300">Send me the last 3 months of
+        the real deposits. <strong className="font-semibold text-emerald-800 dark:text-emerald-300">Send me the last 4 months of
         bank statements</strong> or connect the account through the secure link — takes 60 seconds.
         Once I see the numbers I’ll tell you exactly what the funders will do.”
       </>

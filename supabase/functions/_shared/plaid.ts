@@ -230,4 +230,4 @@ export function isOAuthBlocked(r: { errorCode?: string; errorType?: string }): b
  * "loan" language; steers them to the upload link. */
 export const OAUTH_BLOCKED_MESSAGE =
   "This bank needs our full bank-connection access, which is coming soon. For now, " +
-  "please use your secure upload link to send your last 3 months of bank statements instead.";
+  "please use your secure upload link to send your last 4 months of business bank statements instead.";

@@ -57,6 +57,7 @@ import {
   type SmsDocAttachment,
 } from "@/lib/sms";
 import { loadActiveSmsLines, defaultLine, type SmsLine } from "@/lib/smsLines";
+import { SMS_AVAILABLE } from "@/lib/smsAvailability";
 
 const SELECT =
   "id,direction,phone,body,media_url,status,error,customer_id,created_by,created_at,sent_at,deleted_at";
@@ -384,7 +385,10 @@ export default function TextMessagesPage() {
   }, []);
 
   // ── Send ──────────────────────────────────────────────────────────────────
-  const canSend = !!activePhone && !sending && (!!body.trim() || !!attachment) && body.length <= MAX_CHARS;
+  // SMS_AVAILABLE: while the carrier refuses every text, Send stays off — sms-send
+  // would queue it and this page would show it as sent (src/lib/smsAvailability.ts).
+  // The inbox stays readable: old threads are history.
+  const canSend = SMS_AVAILABLE && !!activePhone && !sending && (!!body.trim() || !!attachment) && body.length <= MAX_CHARS;
 
   async function send() {
     const to = activePhone;
@@ -812,6 +816,12 @@ export default function TextMessagesPage() {
                     {sending ? "Sending…" : "Send"}
                   </button>
                 </div>
+                {!SMS_AVAILABLE && (
+                  <p className="mt-1.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                    Sending is switched off — the company line has been blocked by the carrier since Sep 3, 2026, so a
+                    text sent here would not reach the merchant. Use email.
+                  </p>
+                )}
                 <div className="mt-1.5 flex items-center gap-2 text-[11px] text-gray-400">
                   <span>
                     Enter sends · Shift+Enter for a new line. Goes to {prettyPhone(activePhone)}

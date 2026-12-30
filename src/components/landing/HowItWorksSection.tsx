@@ -23,7 +23,7 @@ const steps = [
     backTitle: 'What You Need',
     backItems: [
       'Business name & info',
-      'Last 3 months bank statements',
+      'Last 4 months bank statements',
       'Basic owner information',
       'No collateral required',
     ],

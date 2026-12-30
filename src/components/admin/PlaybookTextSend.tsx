@@ -10,6 +10,7 @@ import { parseEdgeError } from "@/lib/edgeError";
 import { normalizePhoneForStorage } from "@/lib/phone";
 import { prettyPhone } from "@/lib/sms";
 import { loadActiveSmsLines, defaultLine, type SmsLine } from "@/lib/smsLines";
+import { SMS_AVAILABLE, SMS_OFF_NOTE } from "@/lib/smsAvailability";
 
 /**
  * The playbook's script card, made SENDABLE.
@@ -71,9 +72,13 @@ export default function PlaybookTextSend({
   additionalPhones,
   customerId,
   interactive,
-  sendable,
+  sendable: stepIsTextable,
   onSent,
 }: Props) {
+  // Texting is offered only while it can actually deliver (smsAvailability.ts).
+  // When it cannot, a text-appropriate step shows where to send the same words
+  // by email instead of a Send button that would report a false "sent".
+  const sendable = stepIsTextable && SMS_AVAILABLE;
   const [open, setOpen] = useState(false);
 
   // Every distinct number we could text this merchant on, canonicalised.
@@ -180,6 +185,9 @@ export default function PlaybookTextSend({
       {/* ── Text-it affordance — only on SMS-appropriate steps (step.smsSend).
              On a live phone / talk-track script this whole block is absent, so
              the card is a plain read-aloud script exactly as it was before. ── */}
+      {stepIsTextable && !SMS_AVAILABLE && (
+        <p className="px-3 pb-2 text-[11px] text-gray-500 dark:text-gray-400">{SMS_OFF_NOTE}</p>
+      )}
       {sendable && (
       <div className="flex flex-wrap items-center gap-2 px-3 pb-2">
         <button
