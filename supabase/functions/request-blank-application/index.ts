@@ -14,6 +14,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { corsHeaders, serviceClient, getGhlConfig, ghlFetch } from "../_shared/ghl.ts";
 import { recordSentDocument } from "../_shared/documentIndex.ts";
+import { portalApplicationLink } from "../_shared/applicationCutover.ts";
 
 // MCA_Merchant_Funding_Application (the blank fillable variant).
 const TEMPLATE_ID = "6a457dd566f3ba043829e318";
@@ -43,6 +44,17 @@ Deno.serve(async (req) => {
     const { data: userData, error: userErr } = await db.auth.getUser(token);
     const caller = userData?.user;
     if (userErr || !caller) return json({ ok: false, message: "Invalid session" }, 401);
+
+    // ── CUTOVER. Outside legacy the old blank template is retired: the merchant
+    // gets their OWN application link to open (resolved from their login, never a
+    // client-supplied id). No email — the old function never sent one either; it
+    // returned a URL for the portal to open. Legacy, or a mode we cannot read,
+    // falls through to the old path below, unchanged.
+    const cut = await portalApplicationLink({ db, secret: Deno.env.get("APPLICATION_LINK_SECRET") ?? null }, caller.id);
+    if (cut.handled) {
+      const { handled: _handled, ...out } = cut;
+      return json(out);
+    }
 
     // Resolve the merchant's own contact — never trust a client-supplied id.
     // A merchant can own several customer rows (one owner, several businesses),

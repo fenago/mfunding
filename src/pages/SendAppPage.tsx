@@ -52,6 +52,10 @@ export default function SendAppPage() {
   const [email, setEmail] = useState<string | null>(null);
   const [message, setMessage] = useState<string>("");
   const [missing, setMissing] = useState<string[]>([]);
+  // "link" = the server sends the merchant's application link (the team has left
+  // the old pre-filled document). The server decides; this page only reports it.
+  const [linkFlow, setLinkFlow] = useState(false);
+  const [undelivered, setUndelivered] = useState(false);
 
   // PEEK — load the merchant name (GET never sends).
   useEffect(() => {
@@ -68,6 +72,7 @@ export default function SendAppPage() {
         if (res.ok && data.ok) {
           setBusiness(data.business || "this merchant");
           setEmail(data.email ?? null);
+          setLinkFlow(data.flow === "application_link");
           setPhase("confirm");
         } else {
           setPhase("error");
@@ -92,8 +97,15 @@ export default function SendAppPage() {
       if (res.ok && data.ok) {
         setBusiness(data.business || business);
         setEmail(data.sent_to ?? email);
+        const isLink = data.flow === "application_link";
+        setLinkFlow(isLink);
+        setUndelivered(isLink && data.delivery === "failed");
+        // The link flow's sentence is written by the server from what it read back
+        // (our stored send + GoHighLevel's email record) — shown as is.
         setMessage(
-          data.verification === "confirmed"
+          isLink
+            ? (data.message || "The server did not say what was sent — check the deal's timeline.")
+            : data.verification === "confirmed"
             ? `Confirmed — GHL created "${data.template || "04B MCA PREFILL"}".`
             : "Sending is in progress; it should arrive shortly.",
         );
@@ -122,11 +134,13 @@ export default function SendAppPage() {
 
         {(phase === "confirm" || phase === "sending") && (
           <>
-            <h1 className="text-lg font-semibold text-[#0b1f3a]">Send the pre-filled application to</h1>
+            <h1 className="text-lg font-semibold text-[#0b1f3a]">{linkFlow ? "Send the application link to" : "Send the pre-filled application to"}</h1>
             <div className="my-2 break-words text-2xl font-extrabold text-[#0b1f3a]">{business}</div>
             {email && <div className="break-all text-sm text-[#516079]">✉️ {email}</div>}
             <p className="mt-2 text-sm leading-relaxed text-[#516079]">
-              This e-mails the merchant their MCA application to review and e-sign.
+              {linkFlow
+                ? "This e-mails the merchant the link to their application, to finish and e-sign."
+                : "This e-mails the merchant their MCA application to review and e-sign."}
             </p>
             <button
               onClick={send}
@@ -141,8 +155,12 @@ export default function SendAppPage() {
 
         {phase === "sent" && (
           <>
-            <div className="mb-2 text-5xl leading-none text-[#0f8a4f]">✅</div>
-            <h1 className="text-lg font-semibold text-[#0b1f3a]">Application sent to {business}</h1>
+            <div className={`mb-2 text-5xl leading-none ${undelivered ? "text-[#b3261e]" : "text-[#0f8a4f]"}`}>{undelivered ? "⚠️" : "✅"}</div>
+            <h1 className="text-lg font-semibold text-[#0b1f3a]">
+              {undelivered
+                ? `Application link did not deliver — ${business}`
+                : linkFlow ? `Application link sent — ${business}` : `Application sent to ${business}`}
+            </h1>
             {email && <div className="mt-1 break-all text-sm text-[#516079]">✉️ {email}</div>}
             <p className="mt-2 text-sm leading-relaxed text-[#516079]">{message}</p>
             <p className="mt-2 text-sm text-[#516079]">You can close this tab.</p>

@@ -11,6 +11,7 @@
 // Compliance: MCA = purchase of future receivables, NOT a loan. This module only
 // transports data into GHL merge fields; it makes no product claims.
 
+import { readApplicationSendMode } from "./applicationSendMode.ts";
 import {
   ghlFetch, getContact, listCustomFields, updateContactCustomFields,
   addContactTags, lastEmailFailure, bounceMessage,
@@ -927,6 +928,19 @@ export async function sendPrefillApplication(
     bank_link_url: null as string | null,
     bank_link_expires_at: null as string | null,
   };
+
+  // ── CUTOVER GUARD. This function enrols the merchant into the 04B workflow.
+  // Once the team has left "legacy" that workflow is retired, and an enrolment
+  // would "succeed" while nothing goes out. So outside legacy it refuses before
+  // touching GoHighLevel. Its callers route to the application link instead
+  // (applicationCutover.ts sendApplicationForContact); this is the backstop for
+  // any caller that does not.
+  if ((await readApplicationSendMode(db)) !== "legacy") {
+    return {
+      ...base, ok: false, status: 409, verification: "unconfirmed",
+      error: "The pre-filled 04B application is retired — applications now go out as the merchant's application link. The application was NOT sent.",
+    };
+  }
 
   // ── Fetch the contact and read its custom-field VALUES (keyed by field id). ──
   const got = await getContact(cfg, contactId);

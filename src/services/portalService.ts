@@ -577,6 +577,8 @@ export interface BlankApplicationResult {
   ok: boolean;
   url?: string | null;
   message?: string;
+  /** "application_link" = the URL is the merchant's own application page, not a new blank document. */
+  kind?: "application_link";
 }
 
 /** Ask the backend to send a fresh BLANK fillable application to the merchant's

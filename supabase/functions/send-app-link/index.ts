@@ -26,7 +26,7 @@
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { serviceClient, getGhlConfig } from "../_shared/ghl.ts";
-import { peekContact, sendPrefillApplication } from "../_shared/application-fields.ts";
+import { peekForContact, sendApplicationForContact } from "../_shared/applicationCutover.ts";
 
 // CORS: called from the React app (mfunding.net) via fetch. Allow GET+POST.
 const cors = {
@@ -83,14 +83,20 @@ Deno.serve(async (req) => {
   try { cfg = await getGhlConfig(db); } catch { cfg = null; }
   if (!cfg) return json({ ok: false, error: "Couldn't reach the CRM. Try again in a moment." }, 502);
 
+  const deps = { db, secret: Deno.env.get("APPLICATION_LINK_SECRET") ?? null };
+
   // ── GET → PEEK (never sends). Lets the confirm page show the merchant name. ──
   if (!isPost) {
-    const p = await peekContact(cfg, c);
-    return json({ ok: p.ok, business: p.business, email: p.email, contactId: c, error: p.ok ? undefined : `Couldn't load the contact (${p.error}).` }, p.ok ? 200 : 502);
+    // Legacy: the contact's own name + email (as before). Otherwise: the address
+    // the application link will go to, or why it cannot be sent.
+    const p = await peekForContact(deps, cfg, c);
+    return json({ ...p, contactId: c }, p.ok || p.flow ? 200 : 502);
   }
 
-  // ── POST → RUN THE SEND (shared single-source orchestration). ──
-  const r = await sendPrefillApplication(cfg, db, c);
+  // ── POST → RUN THE SEND. Legacy (or a mode we cannot read): the 04B prefill,
+  // exactly as before. Otherwise: the merchant's application link, by the staff
+  // screen's own send — never an enrolment into a retired workflow. ──
+  const r = await sendApplicationForContact(deps, cfg, c);
   const { status, ...bodyOut } = r;
   return json(bodyOut, status);
 });

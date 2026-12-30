@@ -17,6 +17,7 @@
 // Compliance: MCA = purchase of future receivables, NOT a loan. This function is a
 // data transport into GHL; it adds no product claims.
 
+import { oldSenderRefusal } from "../_shared/applicationCutover.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {
   corsHeaders, serviceClient, getGhlConfig, upsertContact, updateContactCustomFields, ghlFetch, addContactTags,
@@ -264,6 +265,16 @@ Deno.serve(async (req) => {
   const callerRole = callerProfile?.role as string | undefined;
   if (!callerRole || !["closer", "admin", "super_admin"].includes(callerRole)) {
     return json({ error: "Forbidden — staff only" }, 403);
+  }
+
+  // ── CUTOVER. Every send from here enrols the merchant into one of the old
+  // application workflows. In "universal" those are retired: an enrolment would
+  // report success and send nothing. Refuse before the deal is loaded or anything
+  // is written. A field-only save enrols nobody, so it is not refused. Returned
+  // as a readable { error } — every screen that calls this shows `error`.
+  if (!fieldsOnly) {
+    const retired = await oldSenderRefusal(db);
+    if (retired) return json(retired);
   }
 
   // Load the deal + its merchant. ghl_opportunity_id tells us whether the caller's

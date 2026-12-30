@@ -23,7 +23,7 @@
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { corsHeaders, serviceClient, getGhlConfig } from "../_shared/ghl.ts";
-import { sendPrefillApplication } from "../_shared/application-fields.ts";
+import { sendApplicationForContact } from "../_shared/applicationCutover.ts";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -79,7 +79,9 @@ Deno.serve(async (req) => {
   if (!cfg) return json({ ok: false, error: `GHL not configured: ${cfgErr ?? "missing credentials"}` }, 502);
 
   // ── Delegate the entire send to the shared single-source orchestration. ──
-  const r = await sendPrefillApplication(cfg, db, contactId);
+  // Legacy: the 04B prefill, as before. Otherwise the merchant's application link
+  // (applicationCutover.ts) — the 04B workflow is retired outside legacy.
+  const r = await sendApplicationForContact({ db, secret: Deno.env.get("APPLICATION_LINK_SECRET") ?? null }, cfg, contactId);
   const { status, ...bodyOut } = r;
   return json(bodyOut, status);
 });

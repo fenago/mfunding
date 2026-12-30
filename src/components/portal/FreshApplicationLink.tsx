@@ -30,7 +30,7 @@ export default function FreshApplicationLink({
     setBusy(false);
     if (res.ok && res.url) {
       openGhlDoc(res.url);
-      setMsg("Opened a fresh application in a new tab.");
+      setMsg(res.kind === "application_link" ? "Opened your application in a new tab." : "Opened a fresh application in a new tab.");
     } else {
       setMsg(res.message ?? "We couldn't do that right now — please try again.");
     }

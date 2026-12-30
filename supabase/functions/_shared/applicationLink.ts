@@ -210,6 +210,14 @@ export interface LinkDeps {
   secret: string | null | undefined;
   now?: () => Date;
   getCfg?: (db: Db) => Promise<GhlConfig>;
+  /**
+   * A trusted server-side caller acting with no staff login — the setter's
+   * one-press link (applicationCutover.ts), which has already checked its own
+   * link token. Skips the staff check; the send is recorded with no staff id.
+   * NEVER set from anything a request carries: application-link/index.ts does not
+   * set it, so the HTTP function always requires a signed-in staff member.
+   */
+  system?: { label: string };
 }
 
 export const STAFF_ROLES = ["closer", "admin", "super_admin", "employee"];
@@ -220,7 +228,7 @@ const str = (v: unknown): string => (v === null || v === undefined ? "" : String
 // where it is: this function never moves a deal backward (20260926b backstop).
 const BEFORE_APPLICATION_SENT = new Set(["new", "contacted", "qualifying"]);
 
-type StaffCaller = { id: string; role: string };
+type StaffCaller = { id: string | null; role: string };
 
 async function authStaff(db: Db, authHeader: string | null, dealId: string): Promise<{ ok: true; caller: StaffCaller } | { ok: false; reply: Reply }> {
   const token = (authHeader ?? "").replace(/^Bearer\s+/i, "");
@@ -374,9 +382,15 @@ export async function handleApplicationLink(
   if (!["send", "status", "revoke", "saveOwner2"].includes(action)) return reply({ ok: false, error: "action must be send, status, revoke or saveOwner2" }, 400);
   if (!UUID_RE.test(dealId)) return reply({ ok: false, error: "dealId is required" }, 400);
 
-  const auth = await authStaff(db, req.authHeader, dealId);
-  if (!auth.ok) return auth.reply;
-  const caller = auth.caller;
+  let caller: StaffCaller;
+  if (deps.system) {
+    if (action !== "send") return reply({ ok: false, error: "Only send may be run without a staff login" }, 403);
+    caller = { id: null, role: "system" };
+  } else {
+    const auth = await authStaff(db, req.authHeader, dealId);
+    if (!auth.ok) return auth.reply;
+    caller = auth.caller;
+  }
 
   // Fail closed BEFORE touching anything: without the secret no link can be made or checked.
   // (saveOwner2 makes and checks no link, so it does not need it.)
@@ -580,7 +594,7 @@ export async function handleApplicationLink(
     const { error } = await db.from("activity_log").insert({
       entity_type: "deal", entity_id: dealId, interaction_type: "email",
       subject: `merchant:email — ${mail.subject}`,
-      content: `Sent the application link to ${sendTo}${reused ? " (same link as before, life refreshed)" : ""}.` + sendMarker(sr.data),
+      content: `Sent the application link to ${sendTo}${reused ? " (same link as before, life refreshed)" : ""}${deps.system ? ` — ${deps.system.label}` : ""}.` + sendMarker(sr.data),
       logged_by: caller.id,
     });
     if (error) console.warn("[application-link] activity log failed:", error.message);
