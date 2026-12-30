@@ -26,6 +26,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import supabase from "@/supabase";
 import { signatureUnknown, type SignatureState } from "@/lib/applicationSignature";
 import type { AppSentAttribution } from "@/lib/applicationQueueRow";
+import useApplicationLinkBoards from "@/hooks/useApplicationLinkBoards";
+import type { LinkBoard } from "@/lib/applicationLinkBoard";
 
 /** One row of public.deal_application_status(uuid[]). */
 export interface DealApplicationStatus {
@@ -110,7 +112,11 @@ export interface ApplicationSignatures {
     signature: SignatureState;
     sentAt: string | null;
     sendEvidence: BadgeSendEvidence;
+    link: LinkBoard;
   };
+  /** The deal's application LINK (the one application every send uses now), read
+   *  from our own table. `checking` / `unreadable` are never "no link". */
+  linkFor: (dealId: string | null | undefined) => LinkBoard;
   loading: boolean;
   /** Set when the read failed — surfaces may show one banner instead of N chips. */
   error: string | null;
@@ -143,6 +149,7 @@ export default function useApplicationSignatures(
   dealIds: (string | null | undefined)[],
 ): ApplicationSignatures {
   const [state, setState] = useState<State>({ kind: "idle" });
+  const { linkFor, reload: reloadLinks } = useApplicationLinkBoards(dealIds);
 
   // Stable key so the effect fires on a real change of membership, not on every
   // parent render handing us a fresh array.
@@ -218,8 +225,9 @@ export default function useApplicationSignatures(
       signature: signatureFor(dealId),
       sentAt: sentAtFor(dealId),
       sendEvidence: sendEvidenceFor(dealId),
+      link: linkFor(dealId),
     }),
-    [signatureFor, sentAtFor, sendEvidenceFor],
+    [signatureFor, sentAtFor, sendEvidenceFor, linkFor],
   );
 
   return {
@@ -228,8 +236,12 @@ export default function useApplicationSignatures(
     sentAtFor,
     sendEvidenceFor,
     badgePropsFor,
+    linkFor,
     loading: state.kind === "loading" || state.kind === "idle",
     error: state.kind === "error" ? state.message : null,
-    reload: () => void load(),
+    reload: () => {
+      void load();
+      reloadLinks();
+    },
   };
 }

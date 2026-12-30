@@ -20,6 +20,7 @@
 import { CheckBadgeIcon, ExclamationTriangleIcon, QuestionMarkCircleIcon } from "@heroicons/react/24/solid";
 import type { SignatureState } from "@/lib/applicationSignature";
 import { dateTimeET } from "@/utils/time";
+import { linkBadge, type LinkBadgeTone, type LinkBoard } from "@/lib/applicationLinkBoard";
 
 export type BadgeSize = "xs" | "sm";
 
@@ -81,6 +82,19 @@ interface Props {
    * when it ran, not that it is current, and "never sent" is a claim about NOW.
    */
   evidenceAgeSeconds?: number | null;
+  /**
+   * The deal's application LINK — the one application every send has used since
+   * the cutover (src/lib/applicationLinkBoard.ts). A link send has no e-sign
+   * document until the merchant finishes, so without this the badge reads "not
+   * sent" about an application that is out, opened, even finished.
+   *
+   * Leave it off and the badge renders exactly as it always did. Pass it and:
+   *   · a deal with a link shows how far the merchant got with it;
+   *   · a link read that FAILED stops "not sent" / "NEVER SENT" being printed;
+   *   · a deal with no link, or an older link than its last old-style send,
+   *     still renders exactly as it always did.
+   */
+  link?: LinkBoard;
   /** Suppress the badge entirely when nothing has been sent AND nothing signed.
    *  Lists use this so rows with no application at all stay quiet. */
   hideWhenNothingSent?: boolean;
@@ -90,6 +104,13 @@ interface Props {
 const SIZE_CLS: Record<BadgeSize, string> = {
   xs: "text-[10px] px-1.5 py-0.5 gap-0.5",
   sm: "text-[11px] px-2 py-0.5 gap-1",
+};
+
+const LINK_TONE: Record<LinkBadgeTone, string> = {
+  red: "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300 ring-1 ring-inset ring-red-300 dark:ring-red-800",
+  amber: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200",
+  sky: "bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300",
+  gray: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300",
 };
 
 const ICON_CLS: Record<BadgeSize, string> = {
@@ -121,11 +142,30 @@ export default function ApplicationSignatureBadge({
   showSent = false,
   sendEvidence,
   evidenceAgeSeconds = null,
+  link,
   hideWhenNothingSent = false,
   className = "",
 }: Props) {
   const base = `inline-flex items-center rounded-full font-bold whitespace-nowrap ${SIZE_CLS[size]}`;
   const icon = ICON_CLS[size];
+
+  // ── THE APPLICATION LINK. Asked first, because every old-flow branch below
+  //    judges "sent" from a stage stamp or an e-sign document, and a link send
+  //    has neither until the merchant finishes. `null` = nothing to say here
+  //    (no link, an older link, already signed) → the old rendering, untouched. ──
+  const viaLink = linkBadge(link, signature, sentAt, sendEvidence);
+  if (viaLink && !(viaLink.pending && hideWhenNothingSent)) {
+    return (
+      <span className={`${base} ${LINK_TONE[viaLink.tone]} ${className}`} title={viaLink.title}>
+        {viaLink.tone === "red" ? (
+          <ExclamationTriangleIcon className={icon} />
+        ) : viaLink.tone === "amber" ? (
+          <QuestionMarkCircleIcon className={icon} />
+        ) : null}
+        {viaLink.label}
+      </span>
+    );
+  }
 
   // ── UNREADABLE. Amber, and it says so. Never "unsigned". ──
   if (signature.kind === "unknown") {

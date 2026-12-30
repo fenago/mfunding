@@ -68,6 +68,7 @@
 
 import { queueRowCompleteness, isRealSend, type ApplicationQueueRow } from "@/lib/applicationQueueRow";
 import type { SignatureState } from "@/lib/applicationSignature";
+import { linkGoverns, linkDay, linkWhen, type LinkBoard, type LinkFacts } from "@/lib/applicationLinkBoard";
 
 export type ChaseBucket = "partial" | "unsigned" | "signed" | "statements" | "decided";
 
@@ -176,8 +177,24 @@ export interface ChaseVerdict {
   realSend: boolean;
   /** The phantom case specifically — stamped, but by the mirror, not by a send. */
   phantomSend: boolean;
-  /** No stamp at all. */
+  /** No stamp at all — and no application link either. */
   neverSent: boolean;
+  /**
+   * THE APPLICATION LINK, when it is what describes this deal's application
+   * (src/lib/applicationLinkBoard.ts). Every send since the cutover is a link:
+   * it has no stage stamp when the merchant starts on the website, no e-sign
+   * document until they finish, and the old completeness rule does not measure
+   * it. When this is set, "sent" and "complete" come from it — our own record —
+   * and the instruction is written from it. Signed still comes only from
+   * GoHighLevel's signed documents.
+   */
+  link: LinkFacts | null;
+  /**
+   * The link read failed or has not come back, AND nothing else shows a send.
+   * The row may not then say "nothing was sent" — it says it could not read.
+   * null whenever the read succeeded or the old record already shows a send.
+   */
+  linkUnread: string | null;
 }
 
 /**
@@ -190,9 +207,28 @@ export interface ChaseVerdict {
 export function chaseVerdict(
   row: ApplicationQueueRow,
   signature: SignatureState,
+  /** The deal's application link. Left off, the verdict is exactly the old one. */
+  linkBoard?: LinkBoard,
 ): ChaseVerdict {
-  const { pct, missing } = queueRowCompleteness(row);
-  const real = isRealSend(row);
+  const measured = queueRowCompleteness(row);
+  const oldReal = isRealSend(row);
+  const link = linkGoverns(linkBoard, oldReal ? row.app_sent_at : null);
+  // The document to sign is only made from an application the merchant has
+  // finished — so a finished link WITH a document is a complete application,
+  // whatever the old rule (which asks for fields the new application never
+  // asks) makes of the same row.
+  const linkComplete = !!(link && link.finishedAt && link.documentMade);
+  const pct = linkComplete ? 100 : measured.pct;
+  const missing = linkComplete ? [] : measured.missing;
+  // Emailed, opened or finished: a link the merchant was sent or used.
+  const linkSent = !!(link && (link.sentAt || link.openedAt || link.finishedAt));
+  const real = oldReal || linkSent;
+  const unread =
+    !real && linkBoard && (linkBoard.kind === "checking" || linkBoard.kind === "unreadable")
+      ? linkBoard.kind === "unreadable"
+        ? linkBoard.why
+        : "still reading the application links"
+      : null;
   const base = {
     appPct: pct,
     missingCount: missing.length,
@@ -201,7 +237,9 @@ export function chaseVerdict(
     isSigned: signature.kind === "signed",
     realSend: real,
     phantomSend: row.born_at_application_sent,
-    neverSent: row.app_sent_at === null,
+    neverSent: row.app_sent_at === null && !link,
+    link,
+    linkUnread: unread,
   };
 
   // Backwards down the ladder — furthest genuine progress wins.
@@ -233,7 +271,13 @@ export function chaseVerdict(
   // silently become re-sendable, with no error and no test to catch it (this
   // repo has no test runner). Cheap insurance against the same shape of bug as
   // the phantom predicate that used to depend on mutable state.
-  if (missing.length === 0 && real && !base.isSigned) return { ...base, bucket: "unsigned" };
+  //
+  // A LINK THE MERCHANT HAS NOT FINISHED has nothing to sign yet, however full
+  // the old rule finds the row — so it stays in `partial` ("chase them to
+  // finish"), and only a finished link with its document made comes here.
+  if (missing.length === 0 && real && !base.isSigned && (!link || linkComplete)) {
+    return { ...base, bucket: "unsigned" };
+  }
   return { ...base, bucket: "partial" };
 }
 
@@ -241,6 +285,14 @@ export function chaseVerdict(
 export function chaseInstruction(v: ChaseVerdict): string {
   switch (v.bucket) {
     case "partial":
+      // THE APPLICATION LINK FIRST. None of the sentences below can describe it:
+      // they speak of a stage stamp and of the old application's percent.
+      if (v.link) return linkPartialInstruction(v, v.link);
+      // COULD NOT READ the links, and nothing else shows a send. Every sentence
+      // below would say nothing was sent — which is exactly what we do not know.
+      if (v.linkUnread && !v.isSigned) {
+        return `Could not read whether an application link was sent to this merchant (${v.linkUnread}). That is not “nothing was sent”. Open the Application before sending one.`;
+      }
       // A PHANTOM must never be described as something that "went out" — the
       // stage was stamped by the VibeReach mirror when the deal was created, not
       // by a send. MF-2026-0324 is still sitting at status application_sent with
@@ -266,6 +318,12 @@ export function chaseInstruction(v: ChaseVerdict): string {
         ? "The application went out and nothing has come back — no draft on file at all. Get them on the phone and fill it in with them."
         : `Application is ${v.appPct}% done — ${v.missingCount} mandatory field${v.missingCount === 1 ? "" : "s"} still missing. Chase the rest.`;
     case "unsigned":
+      if (v.link?.finishedAt) {
+        const fin = `The merchant finished the application ${linkWhen(v.link.finishedAt)} (our record) and the document to sign is out.`;
+        return v.signatureKnown
+          ? `${fin} GoHighLevel's signed documents show no signature — chase it. Do not send another application.`
+          : `${fin} Nobody has checked this merchant's signed documents yet, so we cannot say whether they signed. Hit “Check signature” before chasing them for one they may already have given.`;
+      }
       return v.signatureKnown
         ? "Every mandatory field is filled and the merchant has NOT signed it. The signature is the only thing between this deal and bank statements — chase it."
         : "Every mandatory field is filled, but nobody has ever checked this merchant's signed documents, so we cannot say whether they signed. Hit “Check signature” before chasing them for one they may already have given.";
@@ -282,4 +340,29 @@ export function chaseInstruction(v: ChaseVerdict): string {
     case "decided":
       return "A GO / NO-GO decision has been made. Nothing to chase unless it stalled after the call.";
   }
+}
+
+/** The `partial` instruction for a deal whose application is a link. */
+function linkPartialInstruction(v: ChaseVerdict, l: LinkFacts): string {
+  // The no-re-send invariant, enforced here too: sentences below tell someone
+  // to send a link, and none may be said about a merchant who has signed.
+  if (v.isSigned) {
+    return "Signed. Do NOT send another application. Chase the bank statements.";
+  }
+  if (l.finishedAt) {
+    return `The merchant finished the application ${linkWhen(l.finishedAt)} (our record), but no document to sign has been made for it. Open the Application — it shows what is still needed before the document can go out. Do not send another application.`;
+  }
+  const emailed = l.sentAt
+    ? `Application link emailed ${linkDay(l.sentAt)}${l.sentTo ? ` to ${l.sentTo}` : ""} (our record)`
+    : "An application link was made (our record holds no email for it)";
+  if (l.dead) {
+    return `${emailed}, and it ${l.dead === "cancelled" ? "was cancelled" : "expired"}${l.deadAt ? ` ${linkDay(l.deadAt)}` : ""} before the merchant finished. Open the Application and send a new link.`;
+  }
+  if (l.openedAt) {
+    return `${emailed}. The merchant opened it ${l.openCount > 1 ? `${l.openCount} times, first ` : ""}${linkWhen(l.openedAt)} and has not finished. Chase them to finish it — do not send another application.`;
+  }
+  if (l.sentAt) {
+    return `${emailed}. The merchant has not opened it. Chase them to open it; check delivery on the Application screen before sending it again.`;
+  }
+  return `${emailed}. Open the Application to email it to the merchant.`;
 }

@@ -59,6 +59,7 @@ import useUnderwritingSummaries from "@/hooks/useUnderwritingSummaries";
 import FunderWorkspace from "@/components/admin/FunderWorkspace";
 import FunderPicker from "@/components/admin/FunderPicker";
 import type { SignatureState } from "@/lib/applicationSignature";
+import type { LinkBoard } from "@/lib/applicationLinkBoard";
 
 // ── The QA checklist — UI-owned, stable keys (persisted as jsonb via
 // processor_save_qa). Every item must be ticked before QA can be marked passed.
@@ -257,6 +258,7 @@ export default function ProcessorDetailDrawer({
   signature,
   signatureSentAt,
   signatureSendEvidence,
+  signatureLink,
   signatureEvidenceAgeSeconds,
   onClose,
   onChanged,
@@ -278,6 +280,8 @@ export default function ProcessorDetailDrawer({
    *  signature so the drawer and the row can never disagree about whether a
    *  document exists. Both unknowns must render as unknown, never UNSIGNED. */
   signatureSendEvidence?: "confirmed" | "none" | "unknown";
+  /** The deal's application link, read once on the page with the rest of the verdict. */
+  signatureLink?: LinkBoard;
   /** Age of the evidence behind a negative verdict. */
   signatureEvidenceAgeSeconds?: number | null;
   onClose: () => void;
@@ -747,6 +751,7 @@ export default function ProcessorDetailDrawer({
                   (row ? hasReachedApplicationSent(row) || null : null)
                 }
                 sendEvidence={signatureSendEvidence}
+                link={signatureLink}
                 evidenceAgeSeconds={signatureEvidenceAgeSeconds ?? null}
                 size="sm"
               />

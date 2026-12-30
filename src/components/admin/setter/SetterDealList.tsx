@@ -28,6 +28,7 @@ import { DEAL_STATUS_CONFIG, LOST_REASON_OPTIONS, isParkedStatus, type DealStatu
 import { sourceLabel, sourceMeta, SOURCE_TONE_CLASS } from "@/lib/sourceLabel";
 import { dateTimeET, etWallClockToUtcIso } from "@/utils/time";
 import ApplicationSignatureBadge from "@/components/admin/ApplicationSignatureBadge";
+import useApplicationLinkBoards from "@/hooks/useApplicationLinkBoards";
 import {
   signatureFromStatus,
   badgeSendEvidence,
@@ -298,6 +299,10 @@ export default function SetterDealList({
   // A deal absent from this map was not answered for, which renders "signature
   // unknown" — never "unsigned". See src/hooks/useApplicationSignatures.ts.
   const [appStatus, setAppStatus] = useState<Map<string, DealApplicationStatus>>(new Map());
+  // The application LINK per deal — every send since the cutover is one, and the
+  // status above cannot see it until the merchant finishes and a document exists.
+  const linkDealIds = useMemo(() => (state.kind === "ready" ? state.rows.map((r) => r.id) : []), [state]);
+  const { linkFor } = useApplicationLinkBoards(linkDealIds);
   // Documents on file per customer: total + bank-statement count.
   //
   // ⚠ THIS COUNTS ONE STORE, AND IT CAN FAIL. `customer_documents` holds what
@@ -814,6 +819,7 @@ export default function SetterDealList({
                               // unknowns render as "Sent? not verified", never
                               // as UNSIGNED.
                               sendEvidence={badgeSendEvidence(st)}
+                              link={linkFor(r.id)}
                               evidenceAgeSeconds={st?.send_evidence_age_seconds ?? null}
                               hideWhenNothingSent
                             />

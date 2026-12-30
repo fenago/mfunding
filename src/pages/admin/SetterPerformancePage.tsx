@@ -130,6 +130,7 @@ import {
   type DealApplicationStatus,
 } from "@/hooks/useApplicationSignatures";
 import ApplicationSignatureBadge from "@/components/admin/ApplicationSignatureBadge";
+import useApplicationLinkBoards from "@/hooks/useApplicationLinkBoards";
 import { signatureUnknown, type SignatureState } from "@/lib/applicationSignature";
 import { isPhantomApplicationSend, checkPhantomMirror } from "@/lib/phantomApplicationSend";
 import { loadCallHistory, type CallHistory } from "@/lib/callHistory";
@@ -3902,6 +3903,11 @@ export default function SetterPerformancePage() {
       .sort((a, b) => (b.application_sent_at ?? "").localeCompare(a.application_sent_at ?? ""));
   }, [productiveDeals, range]);
 
+  // The application LINK for each row in that list — every send since the
+  // cutover is one, and the stage stamp alone cannot say how far the merchant got.
+  const applicationRowIds = useMemo(() => (applicationRows ?? []).map((d) => d.id), [applicationRows]);
+  const { linkFor } = useApplicationLinkBoards(applicationRowIds);
+
   /** The in-range stamps the list and the rung BOTH excluded — kept so the panel
    *  can name them rather than letting a smaller number go unexplained. These
    *  are never offered a chase action: there is no send here to follow up, and
@@ -6398,6 +6404,7 @@ export default function SetterPerformancePage() {
                                         signature={signature}
                                         sentAt={d.application_sent_at}
                                         sendEvidence={badgeSendEvidence(appStatus?.get(d.id))}
+                                        link={linkFor(d.id)}
                                         evidenceAgeSeconds={appStatus?.get(d.id)?.send_evidence_age_seconds ?? null}
                                         size="xs"
                                       />

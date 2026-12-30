@@ -276,7 +276,7 @@ export default function ProcessorPage() {
   // safe on a list, and returns the real three-state verdict plus the phantom
   // flag — so the board says the same thing the Application chase tab says.
   const rowDealIds = useMemo(() => allRows.map((r) => r.id), [allRows]);
-  const { signatureFor, sentAtFor, sendEvidenceFor, statusFor } = useApplicationSignatures(rowDealIds);
+  const { signatureFor, sentAtFor, sendEvidenceFor, statusFor, linkFor } = useApplicationSignatures(rowDealIds);
 
   // HAS THIS FILE ALREADY BEEN UNDERWRITTEN? One lean read for the whole board
   // (ids + the two verdict ratings, no jsonb) so a row can offer "View
@@ -999,6 +999,7 @@ export default function ProcessorPage() {
                                 // didn't answer for.
                                 sentAt={sentAtFor(r.id) ?? (hasReachedApplicationSent(r) || null)}
                                 sendEvidence={sendEvidenceFor(r.id)}
+                                link={linkFor(r.id)}
                                 evidenceAgeSeconds={statusFor(r.id)?.send_evidence_age_seconds ?? null}
                                 hideWhenNothingSent
                               />
@@ -1292,6 +1293,7 @@ export default function ProcessorPage() {
         signature={signatureFor(selectedDealId)}
         signatureSentAt={sentAtFor(selectedDealId)}
         signatureSendEvidence={sendEvidenceFor(selectedDealId)}
+        signatureLink={linkFor(selectedDealId)}
         signatureEvidenceAgeSeconds={statusFor(selectedDealId)?.send_evidence_age_seconds ?? null}
         onClose={() => { setSelectedDealId(null); setDrawerFocus(null); }}
         onChanged={reloadAll}

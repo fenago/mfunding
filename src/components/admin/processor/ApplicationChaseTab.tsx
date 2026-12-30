@@ -89,6 +89,8 @@ import ApplicationSignatureBadge from "@/components/admin/ApplicationSignatureBa
 import MerchantLinks from "@/components/admin/MerchantLinksMenu";
 import RequestBankStatements from "@/components/admin/RequestBankStatements";
 import { signatureFromQueueRow, type SignatureState } from "@/lib/applicationSignature";
+import useApplicationLinkBoards from "@/hooks/useApplicationLinkBoards";
+import { linkDay, linkWhen, type LinkBoard } from "@/lib/applicationLinkBoard";
 import UnderwritingLauncher from "@/components/shared/UnderwritingLauncher";
 import useUnderwritingSummaries, { type UWVerdict } from "@/hooks/useUnderwritingSummaries";
 import {
@@ -129,6 +131,8 @@ interface ScoredRow {
   v: ChaseVerdict;
   signature: SignatureState;
   hist: CallHistory | null;
+  /** The deal's application link, as read. `checking` / `unreadable` are never "no link". */
+  link: LinkBoard;
 }
 
 const PARKED = new Set<string>(QUEUE_CLOSED_STATUSES);
@@ -220,10 +224,20 @@ export default function ApplicationChaseTab({
     return () => clearInterval(t);
   }, []);
 
+  // THE APPLICATION LINKS. Every send since the cutover is a link, and the queue
+  // above cannot see one: no stage stamp when the merchant starts on the
+  // website, no e-sign document until they finish. Read alongside, in one batch.
+  const queueDealIds = useMemo(
+    () => (queue.kind === "ready" ? queue.rows.map((r) => r.deal_id) : []),
+    [queue],
+  );
+  const { linkFor, reload: reloadLinks } = useApplicationLinkBoards(queueDealIds);
+
   const reload = useCallback(() => {
     void load(false);
+    reloadLinks();
     onChanged();
-  }, [load, onChanged]);
+  }, [load, onChanged, reloadLinks]);
 
   const scored = useMemo<ScoredRow[]>(() => {
     const rows = queue.kind === "ready" ? queue.rows : [];
@@ -235,10 +249,11 @@ export default function ApplicationChaseTab({
         signature,
         // null = UNREADABLE, never "no calls" — see loadCallHistory.
         hist: byDeal ? (byDeal[r.deal_id] ?? null) : null,
-        v: chaseVerdict(r, signature),
+        link: linkFor(r.deal_id),
+        v: chaseVerdict(r, signature, linkFor(r.deal_id)),
       };
     });
-  }, [queue, history]);
+  }, [queue, history, linkFor]);
 
   // THE AI UNDERWRITER ON THE DEFAULT VIEW. This tab is what a processor lands
   // on, so an underwriter she cannot reach from here is an underwriter she does
@@ -695,7 +710,12 @@ function ChaseRowCard({
   uwVerdict: UWVerdict;
   onUwClosed: () => void;
 }) {
-  const { r, v, signature, hist } = s;
+  const { r, v, signature, hist, link } = s;
+  // "Since sent" figures (days, calls) are counted by the server from the stage
+  // stamp. A link the merchant started on the website has no stamp, so for it
+  // those figures do not exist — and a zero that was never counted must not be
+  // printed as "NOT CHASED SINCE IT WAS SENT".
+  const stampedSend = isRealSend(r);
   // application_send_mode: anything but "legacy" → the row button opens the one application.
   const sendMode = useApplicationSendMode();
   const meta = CHASE_BUCKETS[v.bucket];
@@ -724,7 +744,7 @@ function ChaseRowCard({
           </span>
           {r.deal_number && <span className="text-[10px] text-gray-400">#{r.deal_number}</span>}
           {/* THE BADGE. Every surface that says "application sent" now says this too. */}
-          <ApplicationSignatureBadge signature={signature} sentAt={r.app_sent_at} />
+          <ApplicationSignatureBadge signature={signature} sentAt={r.app_sent_at} link={link} />
           {/* NO SEND ON RECORD. Four live deals carry an application_sent_at the
               VibeReach mirror stamped during deal creation — 12-15ms BEFORE
               created_at, no sending user, no draft. They are spread across
@@ -733,7 +753,7 @@ function ChaseRowCard({
               It means "we have no record of sending it", NOT "the merchant never
               got it": MF-2026-0273 is flagged AND signed, so a send happened
               inside GHL. The wording says which. */}
-          {v.phantomSend && (
+          {v.phantomSend && !v.link && (
             <span
               className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200 ring-1 ring-inset ring-amber-300 dark:ring-amber-800"
               title={
@@ -779,21 +799,37 @@ function ChaseRowCard({
                 : "text-gray-500 dark:text-gray-400"
           }`}
           title={
-            v.phantomSend
-              ? r.app_sent_attribution_basis ??
-                "The Application Sent stage was stamped by the VibeReach mirror when this deal was created, not by a send we made."
-              : v.realSend && r.app_sent_at
-                ? `Application sent ${dateTimeET(r.app_sent_at)}`
-                : "No application has been sent to this merchant."
+            v.link
+              ? v.link.finishedAt
+                ? `Our record: the merchant finished the application ${linkWhen(v.link.finishedAt)}.`
+                : v.link.sentAt
+                  ? `Our record: application link emailed ${linkWhen(v.link.sentAt)}. Delivery is checked on the Application screen.`
+                  : "Our record holds an application link for this merchant and no email for it."
+              : v.linkUnread
+                ? `Whether an application link was sent could not be read (${v.linkUnread}). Not a claim that nothing was sent.`
+                : v.phantomSend
+                  ? r.app_sent_attribution_basis ??
+                    "The Application Sent stage was stamped by the VibeReach mirror when this deal was created, not by a send we made."
+                  : v.realSend && r.app_sent_at
+                    ? `Application sent ${dateTimeET(r.app_sent_at)}`
+                    : "No application has been sent to this merchant."
           }
         >
-          {!v.realSend
-            ? "⚠ no send on record"
-            : days === null
-              ? "sent"
-              : overdue
-                ? `${days}d since sent — 14 days up`
-                : `${days}d since sent · ${14 - days}d left`}
+          {v.link && !stampedSend
+            ? v.link.finishedAt
+              ? `finished ${linkDay(v.link.finishedAt)}`
+              : v.link.sentAt
+                ? `link emailed ${linkDay(v.link.sentAt)}`
+                : "link not emailed"
+            : v.linkUnread
+              ? "send: could not read"
+              : !v.realSend
+                ? "⚠ no send on record"
+                : days === null
+                  ? "sent"
+                  : overdue
+                    ? `${days}d since sent — 14 days up`
+                    : `${days}d since sent · ${14 - days}d left`}
         </span>
       </div>
 
@@ -816,18 +852,18 @@ function ChaseRowCard({
             never happened. */}
         <span
           className={`font-bold ${
-            v.realSend && (r.attempts_since_sent ?? 0) === 0
+            stampedSend && (r.attempts_since_sent ?? 0) === 0
               ? "text-red-600 dark:text-red-400"
               : "text-gray-700 dark:text-gray-200"
           }`}
           title={
-            v.realSend
+            stampedSend
               ? "Real dials on this merchant since the application went out — WAVV, VibeReach/LeadConnector and anything logged by hand, deduped."
               : "No send to count from, so there is no since-sent figure. Open the merchant to see their full call history."
           }
         >
           📞{" "}
-          {!v.realSend
+          {!stampedSend
             ? "—"
             : (r.attempts_since_sent ?? 0) === 0
               ? "NOT CHASED SINCE IT WAS SENT"
