@@ -167,7 +167,7 @@ export const SYNERGY_PRODUCTS: SynergyProduct[] = [
   {
     id: "telemarketing",
     name: "Telemarketing Agents",
-    channel: "other",
+    channel: "telemarketing",
     pricingModel: "hourly",
     unitLabel: "hour",
     qtyLabel: "Hours per week",
@@ -217,6 +217,8 @@ export interface PricingSnapshot {
   age_band: string | null;
   hours_per_week: number | null;
   weeks: number | null;
+  /** hourly products: number of agents (budget = agents × hrs/wk × weeks × rate) */
+  agents?: number | null;
   budget: number;
   bonus_pct: number | null;
   bonus_leads: number | null;
@@ -230,6 +232,7 @@ export interface PlanInput {
   ageBandValue?: string;  // age_band
   hoursPerWeek?: number;  // hourly
   weeks?: number;         // hourly
+  agents?: number;        // hourly (default 1)
 }
 
 const fmtQty = (n: number) => n.toLocaleString();
@@ -259,13 +262,15 @@ export function computePlan(input: PlanInput): PricingSnapshot {
   if (product.pricingModel === "hourly") {
     const hpw = Math.max(input.hoursPerWeek ?? 0, 0);
     const weeks = Math.max(input.weeks ?? 0, 0);
+    const agents = Math.max(input.agents ?? 1, 0);
     const rate = product.hourlyRate ?? 0;
-    const budget = hpw * weeks * rate;
+    const budget = agents * hpw * weeks * rate;
+    const who = agents === 1 ? "" : `${agents} agents × `;
     return {
-      ...base, unit_price: rate, quantity: hpw * weeks || null, tier_label: null,
-      age_band: null, hours_per_week: hpw || null, weeks: weeks || null, budget,
+      ...base, unit_price: rate, quantity: agents * hpw * weeks || null, tier_label: null,
+      age_band: null, hours_per_week: hpw || null, weeks: weeks || null, agents, budget,
       bonus_pct: null, bonus_leads: null,
-      math: hpw && weeks ? `${hpw} hrs/wk × ${weeks} wks × ${fmtUnit(rate)}/hr = ${fmtMoney(budget)}` : "",
+      math: hpw && weeks ? `${who}${hpw} hrs/wk × ${weeks} wks × ${fmtUnit(rate)}/hr = ${fmtMoney(budget)}` : "",
     };
   }
 

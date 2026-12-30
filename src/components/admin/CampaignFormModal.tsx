@@ -10,6 +10,14 @@
 // Writes go through saveCampaign (mustWrite). campaigns RLS allows writes for
 // super_admin only, so callers render the triggers for super admins only.
 //
+// SYNERGY (Kyle = Synergy): when the partner is Synergy or the type is one
+// Synergy sells, a "Synergy product" picker shows the rate card
+// (data/synergyCatalog.ts) and prices the campaign with computePlan. The
+// Telemarketing Agents product (hourly) asks for the schedule — agents, work
+// days, hours/week, start/end — and writes ONE cost line per scheduled week
+// (services/campaignSchedule.ts). A week only counts toward cost once it has
+// started; editing the schedule regenerates only the not-yet-started weeks.
+//
 // Tracking is the point of this form: an attribution tag, UTMs and a tagged
 // link are suggested from the name + channel the moment you type, and stay
 // editable. A field the user has typed in stops following the suggestion.
@@ -21,8 +29,16 @@ import {
 } from "@/services/campaignService";
 import { COST_KIND_LABEL, saveCampaignCost, taggedLink } from "@/services/scorecardService";
 import {
-  CAMPAIGN_TYPES, CAMPAIGN_TYPE_META, WORKED_BY_SUGGESTIONS, type CostTemplateLine, type TrackingField,
+  CAMPAIGN_TYPES, CAMPAIGN_TYPE_META, SYNERGY_PARTNER, SYNERGY_PRODUCT_TYPE, SYNERGY_TEAM, SYNERGY_TYPES, WORKED_BY_SUGGESTIONS,
+  isSynergyPartner, type CostTemplateLine, type TrackingField,
 } from "@/services/campaignTypes";
+import {
+  SYNERGY_PRODUCTS, computePlan, getProduct, matchTier, suggestCampaignName, type PricingSnapshot,
+} from "@/data/synergyCatalog";
+import {
+  DAYS, DEFAULT_AGENTS, DEFAULT_HOURS_PER_WEEK, DEFAULT_SCHEDULE_DAYS, endForWeeks, hoursPerDay, nextMonday, scheduleWeeks,
+  syncScheduleCosts, weeklyCost, weeksBetween, type CampaignSchedule, type DayKey,
+} from "@/services/campaignSchedule";
 
 const inputCls =
   "mt-0.5 w-full px-2 py-1.5 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-xs text-gray-900 dark:text-gray-100 disabled:opacity-60";
@@ -80,6 +96,33 @@ const costRowsFor = (type: CampaignType | "", leadsPurchased: string): CostRow[]
 const rowAmount = (r: CostRow) => Number(r.quantity) * Number(r.unit_cost);
 
 const numStr = (n: number | null | undefined) => (n == null ? "" : String(n));
+const usd = (n: number, max = 0) => n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: max });
+
+/** Synergy product selection as edited in the form (strings keep inputs controlled). */
+type ProductSel = { id: string; qty: string; tier: string; band: string };
+type SchedForm = { agents: string; days: DayKey[]; hpw: string; weeks: string };
+
+/** Field-wise compare — jsonb reorders keys, so never compare JSON strings. */
+function sameSchedule(a: CampaignSchedule | null, b: CampaignSchedule | null): boolean {
+  if (!a || !b) return a === b;
+  return a.agents === b.agents && a.hours_per_week === b.hours_per_week && a.start === b.start && a.end === b.end
+    && a.rate === b.rate && a.days.join(",") === b.days.join(",");
+}
+
+function productSelOf(c: Campaign | null): ProductSel {
+  const s = (c?.pricing_snapshot ?? null) as Partial<PricingSnapshot> | null;
+  return { id: c?.product_id ?? "", qty: numStr(s?.quantity ?? null), tier: s?.tier_label ?? "", band: s?.age_band ?? "" };
+}
+function schedFormOf(c: Campaign | null): SchedForm {
+  const s = c?.schedule ?? null;
+  const w = s?.start && s?.end ? weeksBetween(s.start, s.end) : 4;
+  return {
+    agents: String(s?.agents ?? DEFAULT_AGENTS),
+    days: s?.days?.length ? s.days : DEFAULT_SCHEDULE_DAYS,
+    hpw: String(s?.hours_per_week ?? DEFAULT_HOURS_PER_WEEK),
+    weeks: String(Math.round(w * 100) / 100),
+  };
+}
 
 function formOf(c: Campaign | null): Form {
   if (!c) {
@@ -137,6 +180,14 @@ export default function CampaignFormModal({
   // first cost line(s) from the type's template (create only)
   const [costRows, setCostRows] = useState<CostRow[]>([]);
   const [costDate, setCostDate] = useState(new Date().toISOString().slice(0, 10));
+  // Synergy product + (hourly) schedule
+  const [prod, setProd] = useState<ProductSel>(() => productSelOf(campaign));
+  const [sched, setSched] = useState<SchedForm>(() => schedFormOf(campaign));
+  // true once the user changes product inputs — only then does the plan push
+  // budget / CPL / quantities into the form (opening an edit never rewrites them)
+  const [prodDirty, setProdDirty] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [schedResult, setSchedResult] = useState<string | null>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
@@ -146,6 +197,38 @@ export default function CampaignFormModal({
 
   const meta = form.campaign_type ? CAMPAIGN_TYPE_META[form.campaign_type] : null;
   const tracking = new Set<TrackingField>(meta?.tracking ?? (isEmailChannel(form.channel) ? ["instantly_id", "utm"] : ["utm"]));
+
+  // ── Synergy product + schedule (derived) ──
+  const product = prod.id ? getProduct(prod.id) ?? null : null;
+  const isHourly = product?.pricingModel === "hourly";
+  const showSynergy = isSynergyPartner(form.partner) || (form.campaign_type !== "" && SYNERGY_TYPES.has(form.campaign_type)) || !!product;
+  const hourlyRate = product?.hourlyRate ?? 0;
+  const schedule: CampaignSchedule | null = useMemo(() => (isHourly && form.start_date && form.end_date
+    ? {
+      agents: Math.max(0, Math.round(Number(sched.agents) || 0)), days: sched.days,
+      hours_per_week: Math.max(0, Number(sched.hpw) || 0), start: form.start_date, end: form.end_date,
+      rate: hourlyRate,
+    }
+    : null), [isHourly, form.start_date, form.end_date, sched.agents, sched.days, sched.hpw, hourlyRate]);
+  const weeks = useMemo(() => (schedule ? scheduleWeeks(schedule) : []), [schedule]);
+  const schedTotal = weeks.reduce((s, w) => s + w.amount, 0);
+  const schedHours = weeks.reduce((s, w) => s + w.hours, 0);
+  const plan: PricingSnapshot | null = useMemo(() => {
+    if (!product) return null;
+    const p = computePlan({
+      productId: product.id, quantity: Number(prod.qty) || 0, tierLabel: prod.tier || undefined, ageBandValue: prod.band || undefined,
+      hoursPerWeek: Number(sched.hpw) || 0, agents: Number(sched.agents) || 0,
+      weeks: form.start_date && form.end_date ? Math.round(weeksBetween(form.start_date, form.end_date) * 100) / 100 : 0,
+    });
+    if (product.pricingModel !== "hourly") return p;
+    // Hourly: the budget is the exact sum of the scheduled weeks (a partial last
+    // week only counts its work days), not hrs × weeks.
+    return {
+      ...p, budget: schedTotal,
+      math: weeks.length ? `${p.agents ?? 1} agent${(p.agents ?? 1) === 1 ? "" : "s"} × ${p.hours_per_week ?? 0} hrs/wk × $${product.hourlyRate}/hr = ${usd(weeklyCost({ agents: p.agents ?? 1, hours_per_week: p.hours_per_week ?? 0, rate: product.hourlyRate ?? 0 }))}/wk · ${weeks.length} week${weeks.length === 1 ? "" : "s"} (${schedHours} hrs) = ${usd(schedTotal)}` : "",
+    };
+  }, [product, prod.qty, prod.tier, prod.band, sched.hpw, sched.agents, form.start_date, form.end_date, weeks, schedTotal, schedHours]);
+  const isPerLeadProduct = !!product && !isHourly && product.unitLabel !== "record";
 
   // Re-derive suggestions whenever name / channel / partner / type move.
   useEffect(() => {
@@ -183,11 +266,87 @@ export default function CampaignFormModal({
         if (!touched.has("channel")) next.channel = m.channel;
         if (!touched.has("worked_by")) next.worked_by = m.worked_by ?? "";
         if (!touched.has("servicing_mode")) next.servicing_mode = m.servicing_mode;
+        if (m.partner && !touched.has("partner") && (!f.partner.trim() || f.partner === "House")) next.partner = m.partner;
       }
       return next;
     });
     if (isNew) setCostRows(costRowsFor(t, form.leads_purchased));
     setPickingType(false);
+  }
+
+  /** Pick a Synergy product. On create it also moves the type / channel /
+   *  partner / team to match (untouched fields only); on edit it only prices. */
+  function pickProduct(id: string) {
+    const p = getProduct(id);
+    if (!p) return;
+    setProd((s) => ({ ...s, id, tier: "", band: p.ageBands?.[0]?.value ?? "" }));
+    setProdDirty(true);
+    if (!isNew) return;
+    const cur = form.campaign_type;
+    const target = p.unitLabel === "record" && (cur === "list_dial_inhouse" || cur === "list_dial_outsourced") ? cur : SYNERGY_PRODUCT_TYPE[id] ?? cur;
+    if (target && target !== cur) pickType(target);
+    else if (target) setCostRows(costRowsFor(target, form.leads_purchased)); // re-price from a clean template
+    const typeMeta = target ? CAMPAIGN_TYPE_META[target] : null;
+    let start = form.start_date;
+    setForm((f) => {
+      const next = { ...f };
+      if (!touched.has("channel") && (!typeMeta || typeMeta.channels.includes(p.channel))) next.channel = p.channel;
+      if (!touched.has("partner")) next.partner = SYNERGY_PARTNER;
+      if (p.pricingModel === "hourly") {
+        if (!touched.has("worked_by")) next.worked_by = SYNERGY_TEAM;
+        if (!next.start_date) { next.start_date = nextMonday(); start = next.start_date; }
+        if (!next.end_date) next.end_date = endForWeeks(next.start_date, Number(sched.weeks) || 4);
+      }
+      if (!touched.has("name") && !f.name.trim()) next.name = suggestCampaignName(SYNERGY_PARTNER, id, start || undefined);
+      return next;
+    });
+    // the schedule replaces the template's single "Telemarketer hours" line
+    if (p.pricingModel === "hourly") setCostRows((rs) => rs.filter((r) => r.kind !== "hourly_labor"));
+  }
+
+  // Plan → form: budget, contracted CPL, quantities, and the matching cost-template row.
+  useEffect(() => {
+    if (!plan || !product || !prodDirty) return;
+    setForm((f) => {
+      const next = { ...f };
+      if (!touched.has("budget")) next.budget = plan.budget > 0 ? String(Math.round(plan.budget * 100) / 100) : "";
+      if (product.pricingModel !== "hourly") {
+        if (!touched.has("cpl")) next.cpl = plan.unit_price != null ? String(plan.unit_price) : "";
+        if (product.unitLabel === "record") { if (!touched.has("list_size")) next.list_size = plan.quantity ? String(plan.quantity) : ""; }
+        else if (!touched.has("leads_purchased")) next.leads_purchased = plan.quantity ? String(plan.quantity) : "";
+      }
+      return next;
+    });
+    if (isNew && product.pricingModel !== "hourly") {
+      const kind = product.unitLabel === "record" ? "list_purchase" : "per_lead";
+      setCostRows((rs) => rs.map((r) => (r.kind === kind
+        ? { ...r, on: true, quantity: plan.quantity ? String(plan.quantity) : "", unit_cost: plan.unit_price != null ? String(plan.unit_price) : r.unit_cost }
+        : r)));
+    }
+  }, [plan, product, prodDirty, touched, isNew]);
+
+  const setSchedField = (patch: Partial<SchedForm>) => { setSched((s) => ({ ...s, ...patch })); setProdDirty(true); };
+  const toggleDay = (d: DayKey) => setSchedField({
+    days: sched.days.includes(d) ? sched.days.filter((x) => x !== d) : DAYS.map((x) => x.key).filter((k) => k === d || sched.days.includes(k)),
+  });
+  /** Schedule dates are the campaign's start/end. Weeks ↔ end date stay in step. */
+  function setSchedStart(v: string) {
+    const w = Number(sched.weeks);
+    setForm((f) => ({ ...f, start_date: v, end_date: v && w > 0 ? endForWeeks(v, w) : f.end_date }));
+    setTouched((t) => new Set(t).add("start_date"));
+    setProdDirty(true);
+  }
+  function setSchedEnd(v: string) {
+    setForm((f) => ({ ...f, end_date: v }));
+    setTouched((t) => new Set(t).add("end_date"));
+    if (v && form.start_date && v >= form.start_date) setSched((s) => ({ ...s, weeks: String(Math.round(weeksBetween(form.start_date, v) * 100) / 100) }));
+    setProdDirty(true);
+  }
+  function setSchedWeeks(v: string) {
+    setSched((s) => ({ ...s, weeks: v }));
+    const w = Number(v);
+    if (w > 0 && form.start_date) setForm((f) => ({ ...f, end_date: endForWeeks(f.start_date, w) }));
+    setProdDirty(true);
   }
 
   const link = useMemo(
@@ -215,6 +374,13 @@ export default function CampaignFormModal({
       if (v.trim() !== "" && (!Number.isFinite(Number(v)) || Number(v) < 0)) { setErr(`${k} must be a number ≥ 0`); return; }
     }
     if (form.end_date && form.start_date && form.end_date < form.start_date) { setErr("End date is before start date"); return; }
+    if (isHourly) {
+      if (!form.start_date || !form.end_date) { setErr("Telemarketing schedule: set a start date and an end date (or number of weeks)"); return; }
+      if (!(Number(sched.agents) >= 1)) { setErr("Telemarketing schedule: at least 1 agent"); return; }
+      if (sched.days.length === 0) { setErr("Telemarketing schedule: pick at least one work day"); return; }
+      if (!(Number(sched.hpw) > 0)) { setErr("Telemarketing schedule: enter hours per week"); return; }
+      if (weeks.length === 0) { setErr("Telemarketing schedule: no work days fall between the start and end dates"); return; }
+    }
     const lines = isNew ? costRows.filter((r) => r.on) : [];
     for (const r of lines) {
       const a = rowAmount(r);
@@ -251,6 +417,15 @@ export default function CampaignFormModal({
       utm_campaign: form.utm_campaign.trim() || null, utm_content: form.utm_content.trim() || null,
     };
     if (dialChanged) payload.dial_tag = dialTag || null;
+    // Synergy product: price snapshot (+ the schedule for the hourly product).
+    // On edit it is only rewritten when the product inputs were changed.
+    if (product && plan && (isNew || prodDirty)) {
+      payload.product_id = product.id;
+      payload.pricing_snapshot = { ...plan, ...(schedule ? { schedule } : {}) } as unknown as Record<string, unknown>;
+      if (isHourly) payload.schedule = schedule;
+    }
+    const scheduleChanged = isHourly && prodDirty && !sameSchedule(schedule, campaign?.schedule ?? null);
+    const team = form.worked_by.trim() || SYNERGY_TEAM;
     // Only send instantly_campaign_id when there is something to write, so a save
     // never depends on that column for campaigns that don't use it.
     const iid = form.instantly_campaign_id.trim();
@@ -273,9 +448,26 @@ export default function CampaignFormModal({
             failed.push(`${r.description}: ${e instanceof Error ? e.message : String(e)}`);
           }
         }
-        if (failed.length) setErr(`Campaign created, but ${failed.length} cost line(s) didn't save — add them in Campaign setup. ${failed.join(" · ")}`);
+        if (isHourly && schedule) {
+          try {
+            const r = await syncScheduleCosts(c.id, schedule, "create", team);
+            setSchedResult(`${r.added} weekly cost line${r.added === 1 ? "" : "s"} scheduled`);
+          } catch (e) {
+            failed.push(`weekly schedule lines: ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
+        if (failed.length) setErr(`Campaign created, but ${failed.length} cost item(s) didn't save — add them in Campaign setup. ${failed.join(" · ")}`);
       } else {
         c = await saveCampaign(campaign.id, payload);
+        setNotice("Saved.");
+        if (scheduleChanged) {
+          try {
+            const r = await syncScheduleCosts(c.id, schedule, "edit", team);
+            setNotice(`Saved. Schedule: ${r.removed} not-started week line(s) replaced by ${r.added}; ${r.kept} started week(s) kept as they were.`);
+          } catch (e) {
+            setErr(`Campaign saved, but the weekly cost lines didn't update: ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
       }
       setSaved(c);
       onSaved(c);
@@ -322,6 +514,8 @@ export default function CampaignFormModal({
                 {saved.utm_campaign && <Chip>utm_campaign <b className="font-mono">{saved.utm_campaign}</b></Chip>}
                 <Chip>{saved.setup_checklist.length} setup reminders attached</Chip>
                 {savedLines > 0 && <Chip>{savedLines} cost line(s) logged</Chip>}
+                {saved.product_id && <Chip>Synergy product <b>{getProduct(saved.product_id)?.name ?? saved.product_id}</b></Chip>}
+                {schedResult && <Chip>{schedResult} — each counts once its week starts</Chip>}
               </div>
             </div>
             {link && utmVisible && (
@@ -370,7 +564,7 @@ export default function CampaignFormModal({
             {/* ── Basics ── */}
             <Section title="Campaign">
               <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                <label className={`col-span-2 ${labelCls}`}>Name<input autoFocus className={inputCls} value={form.name} onChange={set("name")} placeholder="e.g. Kyle's agents — CA UCC list Jan" /></label>
+                <label className={`col-span-2 ${labelCls}`}>Name<input autoFocus className={inputCls} value={form.name} onChange={set("name")} placeholder="e.g. Synergy agents (Kyle) — CA UCC list Jan" /></label>
                 <label className={labelCls}>Channel
                   <select className={inputCls} value={form.channel} onChange={set("channel")} disabled={!isNew} title={!isNew ? "Channel is fixed after create (the code is minted from it)" : undefined}>
                     {typeChannels.map((ch) => <option key={ch} value={ch}>{ch === "email" ? "Cold Email (Instantly)" : CHANNEL_META[ch]?.label ?? ch}</option>)}
@@ -381,10 +575,134 @@ export default function CampaignFormModal({
                 <label className={labelCls}>Status
                   <select className={inputCls} value={form.status} onChange={set("status")}>{STATUSES.map((s) => <option key={s}>{s}</option>)}</select>
                 </label>
-                <label className={labelCls}>Start<input type="date" className={inputCls} value={form.start_date} onChange={set("start_date")} /></label>
-                <label className={labelCls}>End<input type="date" className={inputCls} value={form.end_date} onChange={set("end_date")} /></label>
+                <label className={labelCls}>Start<input type="date" className={inputCls} value={form.start_date} onChange={isHourly ? (e) => setSchedStart(e.target.value) : set("start_date")} /></label>
+                <label className={labelCls}>End<input type="date" className={inputCls} value={form.end_date} onChange={isHourly ? (e) => setSchedEnd(e.target.value) : set("end_date")} /></label>
               </div>
             </Section>
+
+            {/* ── Synergy product (Kyle = Synergy) ── */}
+            {showSynergy && (
+              <Section title="Synergy product" subtitle="Kyle's rate card — pick what you're buying; it prices the campaign"
+                right={plan && plan.budget > 0 ? <span className="text-[11px] font-semibold text-gray-700 dark:text-gray-200">{usd(plan.budget, 2)}</span> : undefined}>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {SYNERGY_PRODUCTS.map((p) => {
+                    const on = prod.id === p.id;
+                    const lockedOut = !isNew && !!campaign?.product_id && campaign.product_id !== p.id;
+                    if (lockedOut) return null;
+                    return (
+                      <button key={p.id} type="button" onClick={() => pickProduct(p.id)} disabled={!isNew && on}
+                        className={`text-left rounded-lg border p-2.5 transition ${on ? "border-fuchsia-500 ring-1 ring-fuchsia-500 bg-fuchsia-50 dark:bg-fuchsia-900/20" : "border-gray-200 dark:border-gray-700 hover:border-fuchsia-400"}`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-gray-800 dark:text-gray-100">{p.name}</span>
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200 font-semibold whitespace-nowrap">{p.priceRange}</span>
+                        </div>
+                        <div className="text-[10px] text-gray-500 dark:text-gray-400 mt-0.5">{p.blurb}</div>
+                        <div className="text-[10px] text-gray-400 dark:text-gray-500 mt-0.5"><span className="font-semibold">Includes:</span> {p.includes}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+                {!isNew && campaign?.product_id && <p className="text-[10px] text-gray-400 mt-1">The product is fixed after create (the channel and code came from it). Quantities and the schedule stay editable.</p>}
+
+                {product && !isHourly && (
+                  <div className="mt-3 grid grid-cols-2 md:grid-cols-4 gap-2">
+                    <label className={labelCls}>{product.qtyLabel}
+                      <input type="number" min="0" className={inputCls} value={prod.qty} placeholder={product.unitLabel + "s"}
+                        onChange={(e) => { setProd((s) => ({ ...s, qty: e.target.value })); setProdDirty(true); }} />
+                    </label>
+                    {product.tiers && (
+                      <label className={`col-span-1 md:col-span-2 ${labelCls}`}>Price tier
+                        <select className={inputCls} value={prod.tier} onChange={(e) => { setProd((s) => ({ ...s, tier: e.target.value })); setProdDirty(true); }}>
+                          <option value="">Auto from quantity{matchTier(product, Number(prod.qty) || 0) ? ` — ${matchTier(product, Number(prod.qty) || 0)!.label}` : ""}</option>
+                          {product.tiers.map((t) => <option key={t.label} value={t.label}>{t.label} · ${t.unit} / {product.unitLabel}</option>)}
+                        </select>
+                      </label>
+                    )}
+                    {product.ageBands && (
+                      <label className={`col-span-1 md:col-span-2 ${labelCls}`}>Lead age
+                        <select className={inputCls} value={prod.band} onChange={(e) => { setProd((s) => ({ ...s, band: e.target.value })); setProdDirty(true); }}>
+                          {product.ageBands.map((b) => <option key={b.value} value={b.value}>{b.label} · ${b.unit} / {product.unitLabel}</option>)}
+                        </select>
+                      </label>
+                    )}
+                  </div>
+                )}
+
+                {product && isHourly && (
+                  <div className="mt-3 space-y-2">
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                      <label className={labelCls}>Agents
+                        <input type="number" min="1" step="1" className={inputCls} value={sched.agents} onChange={(e) => setSchedField({ agents: e.target.value })} />
+                      </label>
+                      <label className={labelCls}>Hours / week (each agent)
+                        <input type="number" min="0" step="1" className={inputCls} value={sched.hpw} onChange={(e) => setSchedField({ hpw: e.target.value })} />
+                      </label>
+                      <div className={`col-span-2 ${labelCls}`}>Work days
+                        <div className="mt-0.5 flex flex-wrap gap-1">
+                          {DAYS.map((d) => {
+                            const on = sched.days.includes(d.key);
+                            return (
+                              <button key={d.key} type="button" onClick={() => toggleDay(d.key)} aria-pressed={on}
+                                className={`px-2 py-1 rounded-full text-[11px] font-semibold border ${on ? "bg-fuchsia-600 border-fuchsia-600 text-white" : "border-gray-300 dark:border-gray-600 text-gray-500 dark:text-gray-400"}`}>
+                                {d.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <label className={labelCls}>Start<input type="date" className={inputCls} value={form.start_date} onChange={(e) => setSchedStart(e.target.value)} /></label>
+                      <label className={labelCls}>Weeks<input type="number" min="1" step="1" className={inputCls} value={sched.weeks} onChange={(e) => setSchedWeeks(e.target.value)} /></label>
+                      <label className={labelCls}>…or end date<input type="date" className={inputCls} value={form.end_date} onChange={(e) => setSchedEnd(e.target.value)} /></label>
+                      <div className={`${labelCls} flex flex-col justify-end`}>
+                        <span className="text-[11px] text-gray-700 dark:text-gray-200">
+                          <b>{Math.round(hoursPerDay({ hours_per_week: Number(sched.hpw) || 0, days: sched.days }) * 100) / 100}</b> hrs/day × <b>{sched.days.length}</b> days
+                        </span>
+                      </div>
+                    </div>
+
+                    {product.minHours != null && (Number(sched.hpw) || 0) < product.minHours && (
+                      <div className="text-[11px] rounded-md px-2 py-1.5 bg-amber-50 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200 border border-amber-200 dark:border-amber-800">
+                        ⚠ <b>{Number(sched.hpw) || 0} hrs/week</b> is under Synergy's <b>{product.minHours} hr/week minimum</b> per agent.
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap gap-1.5 text-[11px]">
+                      <Pill>weekly <b>{usd(weeklyCost({ agents: Number(sched.agents) || 0, hours_per_week: Number(sched.hpw) || 0, rate: hourlyRate }))}</b> <span className="opacity-60">({Number(sched.agents) || 0} × {Number(sched.hpw) || 0} hrs × ${hourlyRate})</span></Pill>
+                      <Pill>total <b>{usd(schedTotal)}</b> <span className="opacity-60">· {weeks.length} week{weeks.length === 1 ? "" : "s"} · {schedHours} hrs</span></Pill>
+                      <Pill>accrues <b>weekly</b> <span className="opacity-60">· a week counts once it starts</span></Pill>
+                    </div>
+
+                    {weeks.length > 0 && (
+                      <details className="text-[11px]">
+                        <summary className="cursor-pointer text-gray-500 dark:text-gray-400">Weekly cost lines ({weeks.length})</summary>
+                        <table className="w-full mt-1">
+                          <tbody>
+                            {weeks.map((w) => (
+                              <tr key={w.start} className="border-t border-gray-100 dark:border-gray-700 text-gray-700 dark:text-gray-300">
+                                <td className="p-1 font-mono">{w.start} → {w.end}</td>
+                                <td className="p-1">{w.workdays} day{w.workdays === 1 ? "" : "s"}</td>
+                                <td className="p-1">{w.hours} hrs</td>
+                                <td className="p-1 text-right font-semibold tabular-nums">{usd(w.amount, 2)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </details>
+                    )}
+                    <p className="text-[10px] text-gray-400">
+                      Each week is logged as its own labor cost line dated on the week's first day. The scorecard ignores a line until that date, so cost/lead only reflects weeks already started.
+                      {!isNew && " Saving a changed schedule replaces only the weeks that haven't started; started weeks and lines you typed by hand are never changed."}
+                    </p>
+                  </div>
+                )}
+
+                {plan?.math && <div className="mt-2 text-[11px] text-gray-700 dark:text-gray-200"><span className="text-gray-400">Price:</span> <b>{plan.math}</b>
+                  {plan.bonus_pct ? <span className="ml-1 text-green-700 dark:text-green-300">+{plan.bonus_pct}% bonus ≈ {plan.bonus_leads} leads</span> : null}</div>}
+                {product && !isHourly && isPerLeadProduct && (
+                  <p className="text-[10px] text-gray-400 mt-1">Per-lead: quantity × tier price is the planned budget{isNew ? " and the first per-lead cost line" : ""}. Lead deliveries do not create cost lines automatically — adjust the line in Campaign setup if Synergy delivers a different count.</p>
+                )}
+              </Section>
+            )}
 
             {/* ── Who works it / where the list came from ── */}
             <Section title="Source & team" subtitle="Who works the leads, where the list came from — what the scorecard's Compare by groups on">
@@ -528,6 +846,7 @@ export default function CampaignFormModal({
             </>}
 
             {err && <div className="text-[11px] text-red-600 dark:text-red-400">{err}</div>}
+            {!isNew && notice && !err && <div className="text-[11px] text-green-700 dark:text-green-300">{notice}</div>}
             <div className="flex items-center justify-end gap-2 pt-1">
               <button onClick={onClose} className="px-3 py-1.5 rounded-lg text-xs text-gray-600 dark:text-gray-300">Cancel</button>
               <button onClick={save} disabled={saving || !form.campaign_type} className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold disabled:opacity-50">
@@ -571,4 +890,8 @@ function Chip({ children, onCopy, copied }: { children: React.ReactNode; onCopy?
       {onCopy && <button type="button" onClick={onCopy} className="text-blue-600 dark:text-blue-400 text-[10px]">{copied ? "copied ✓" : "copy"}</button>}
     </span>
   );
+}
+
+function Pill({ children }: { children: React.ReactNode }) {
+  return <span className="px-2 py-0.5 rounded-full bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200">{children}</span>;
 }

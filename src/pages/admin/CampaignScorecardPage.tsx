@@ -702,7 +702,12 @@ function CostLines({ campaign, lines, canWrite, onChanged }: { campaign: Campaig
   const [draft, setDraft] = useState<CostDraft>(blankCost());
   const [armed, setArmed] = useState<string | null>(null); // two-step delete
   const [err, setErr] = useState<string | null>(null);
-  const total = lines.reduce((s, l) => s + l.amount, 0);
+  // Lines dated after today haven't been incurred — the scorecard ignores them
+  // (campaign_scorecard: incurred_on <= current_date). Same date basis (UTC).
+  const today = new Date().toISOString().slice(0, 10);
+  const total = lines.filter((l) => l.incurred_on <= today).reduce((s, l) => s + l.amount, 0);
+  const upcoming = lines.filter((l) => l.incurred_on > today);
+  const upcomingTotal = upcoming.reduce((s, l) => s + l.amount, 0);
   const autoAmount = Number(draft.quantity) * Number(draft.unit_cost);
 
   function startEdit(l: CampaignCost) {
@@ -719,6 +724,8 @@ function CostLines({ campaign, lines, canWrite, onChanged }: { campaign: Campaig
         quantity: draft.quantity === "" ? null : Number(draft.quantity), unit: draft.unit.trim() || null,
         unit_cost: draft.unit_cost === "" ? null : Number(draft.unit_cost), incurred_on: draft.incurred_on,
         period_end: draft.period_end || null,
+        // A hand edit makes the line the user's: schedule regeneration never touches it again.
+        source: null,
       });
       setEditing(null); setDraft(blankCost()); onChanged();
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
@@ -749,7 +756,9 @@ function CostLines({ campaign, lines, canWrite, onChanged }: { campaign: Campaig
     <div className="rounded-lg border border-gray-200 dark:border-gray-700 p-3">
       <div className="flex items-center justify-between mb-2">
         <div className="text-xs font-semibold text-gray-700 dark:text-gray-200">
-          Cost lines · {money(total)} {lines.length === 0 && <span className="font-normal text-gray-400">— none yet, so the scorecard uses this campaign's "spent" ({money(Number(campaign.spent ?? 0))})</span>}
+          Cost lines · {money(total)} counted to date
+          {upcoming.length > 0 && <span className="ml-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-normal bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200">+ <b>{money(upcomingTotal)}</b> scheduled · {upcoming.length} week{upcoming.length === 1 ? "" : "s"} not started</span>}
+          {" "}{lines.length === 0 && <span className="font-normal text-gray-400">— none yet, so the scorecard uses this campaign's "spent" ({money(Number(campaign.spent ?? 0))})</span>}
         </div>
         {canWrite && editing == null && <button onClick={() => { setEditing("new"); setDraft(blankCost()); }} className="text-[11px] px-2 py-1 rounded border border-gray-300 dark:border-gray-600">+ Add cost</button>}
       </div>
@@ -758,9 +767,13 @@ function CostLines({ campaign, lines, canWrite, onChanged }: { campaign: Campaig
         <tbody>
           {editing === "new" && editor}
           {lines.map((l) => editing === l.id ? <Fragment key={l.id}>{editor}</Fragment> : (
-            <tr key={l.id} className="border-t border-gray-100 dark:border-gray-700">
+            <tr key={l.id} className={`border-t border-gray-100 dark:border-gray-700 ${l.incurred_on > today ? "opacity-60" : ""}`}>
               <td className="p-1">{COST_KIND_LABEL[l.kind]}</td>
-              <td className="p-1">{l.description ?? "—"}</td>
+              <td className="p-1">
+                {l.description ?? "—"}
+                {l.source === "schedule" && <span className="ml-1 text-[9px] px-1 rounded bg-fuchsia-100 text-fuchsia-800 dark:bg-fuchsia-900/40 dark:text-fuchsia-200">schedule</span>}
+                {l.incurred_on > today && <span className="ml-1 text-[9px] px-1 rounded bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200">not started · not counted</span>}
+              </td>
               <td className="p-1">{l.quantity != null ? `${l.quantity} ${l.unit ?? ""}` : "—"}</td>
               <td className="p-1">{l.unit_cost != null ? money(l.unit_cost, 2) : "—"}</td>
               <td className="p-1 font-semibold">{money(l.amount, 2)}</td>
@@ -776,7 +789,7 @@ function CostLines({ campaign, lines, canWrite, onChanged }: { campaign: Campaig
         </tbody>
       </table>
       {err && <div className="text-[11px] text-red-600 mt-1">{err}</div>}
-      <p className="text-[10px] text-gray-400 mt-1">Examples (default rates): Instantly = list purchase + tooling; Synergy = per-lead (${CAMPAIGN_COST_DEFAULTS.vendorPerLead} × leads); our setters dialing a list = list purchase + labor (${CAMPAIGN_COST_DEFAULTS.setterWeeklyPerPerson}/week × people × weeks) + tooling (WAVV ${CAMPAIGN_COST_DEFAULTS.wavvSeatPerMonth}/seat/month); Kyle's agents = labor (${CAMPAIGN_COST_DEFAULTS.outsourcedHourly}/hr × hours).</p>
+      <p className="text-[10px] text-gray-400 mt-1">Examples (default rates): Instantly = list purchase + tooling; Synergy = per-lead (${CAMPAIGN_COST_DEFAULTS.vendorPerLead} × leads); our setters dialing a list = list purchase + labor (${CAMPAIGN_COST_DEFAULTS.setterWeeklyPerPerson}/week × people × weeks) + tooling (WAVV ${CAMPAIGN_COST_DEFAULTS.wavvSeatPerMonth}/seat/month); Synergy telemarketing agents (Kyle) = one labor line per scheduled week (${CAMPAIGN_COST_DEFAULTS.outsourcedHourly}/hr × agents × hours), written by the campaign form; a week counts only once it has started.</p>
     </div>
   );
 }

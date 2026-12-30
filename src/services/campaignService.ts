@@ -1,5 +1,6 @@
 import supabase from "../supabase";
 import { mustWrite } from "@/supabase/writes";
+import type { CampaignSchedule } from "./campaignSchedule";
 
 export type CampaignChannel =
   | "live_transfer"
@@ -14,7 +15,7 @@ export type CampaignChannel =
   | "social"
   | "trigger"
   | "outbound_dial"
-  // Outsourced telemarketers dialing a list for us (e.g. Kyle's agents, $12/hr).
+  // Outsourced telemarketers dialing a list for us (Synergy's agents — Kyle — $12/hr).
   | "telemarketing"
   | "other"
   // Legacy channel slugs kept so pre-existing rows keep rendering.
@@ -101,6 +102,9 @@ export interface Campaign {
   worked_by?: string | null;   // team working the leads (free text)
   list_source?: string | null; // list vendor / data source; geography = market
   list_size?: number | null;   // records in the list
+  // Hourly schedule (Synergy telemarketing agents), migration 20261229l. Drives
+  // the generated weekly cost lines — see services/campaignSchedule.ts.
+  schedule?: CampaignSchedule | null;
   created_at: string;
   updated_at: string;
 }

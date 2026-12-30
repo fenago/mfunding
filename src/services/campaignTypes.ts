@@ -19,17 +19,23 @@ export const CAMPAIGN_COST_DEFAULTS = {
   setterWeeklyPerPerson: 240,
   /** WAVV dialer, per seat per month. */
   wavvSeatPerMonth: 300,
-  /** Outsourced telemarketer (Kyle's agents), per agent-hour. */
+  /** Synergy telemarketing agents (Kyle), per agent-hour. */
   outsourcedHourly: 12,
   /** Synergy, per lead (live transfer / real-time). */
   vendorPerLead: 10,
 } as const;
 
+/**
+ * Kyle IS Synergy — his telemarketing agents are Synergy's product, not a
+ * separate team. One label for every Synergy-run dial floor / transfer team.
+ */
+export const SYNERGY_TEAM = "Synergy telemarketers (Kyle)";
+export const SYNERGY_PARTNER = "Synergy Direct";
+
 /** Team suggestions for `worked_by` (free text — anything else is allowed). */
 export const WORKED_BY_SUGGESTIONS = [
   "In-house setters (PH)",
-  "Kyle's telemarketers",
-  "Synergy telemarketers",
+  SYNERGY_TEAM,
   "Closers",
   "Automation",
 ];
@@ -61,6 +67,8 @@ export interface CampaignTypeMeta {
   /** other channels that fit this type (the channel select stays editable) */
   channels: CampaignChannel[];
   worked_by: string | null;
+  /** partner pre-filled on create (else the form keeps "House") */
+  partner?: string;
   servicing_mode: ServicingMode;
   utm: { source: string | null; medium: string };
   tracking: TrackingField[];
@@ -91,10 +99,10 @@ export const CAMPAIGN_TYPE_META: Record<CampaignType, CampaignTypeMeta> = {
   },
   list_dial_outsourced: {
     label: "Purchased list → outsourced telemarketers dial",
-    hint: "An outside team (e.g. Kyle's agents) dials a list and transfers/books to us.",
+    hint: "Synergy's telemarketing agents (Kyle) dial a list on an hourly schedule and transfer/book to us.",
     short: "LIST·OUT", chip: "bg-fuchsia-100 text-fuchsia-800 dark:bg-fuchsia-900/40 dark:text-fuchsia-200",
     channel: "telemarketing", channels: ["telemarketing", "outbound_dial"],
-    worked_by: "Kyle's telemarketers", servicing_mode: "broker",
+    worked_by: SYNERGY_TEAM, partner: SYNERGY_PARTNER, servicing_mode: "broker",
     utm: { source: null, medium: "phone" },
     tracking: ["tracking_phone", "dial_tag"],
     costs: [
@@ -107,7 +115,7 @@ export const CAMPAIGN_TYPE_META: Record<CampaignType, CampaignTypeMeta> = {
     hint: "The vendor's callers (e.g. Synergy) qualify and transfer the merchant live to us.",
     short: "VEND·LT", chip: "bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200",
     channel: "live_transfer", channels: ["live_transfer", "aged_transfer"],
-    worked_by: "Synergy telemarketers", servicing_mode: "broker",
+    worked_by: SYNERGY_TEAM, servicing_mode: "broker",
     utm: { source: null, medium: "live-transfer" },
     tracking: ["tracking_phone"],
     costs: [
@@ -212,3 +220,20 @@ export const CAMPAIGN_TYPES = Object.keys(CAMPAIGN_TYPE_META) as CampaignType[];
 
 export const campaignTypeLabel = (t: string | null | undefined): string =>
   t && t in CAMPAIGN_TYPE_META ? CAMPAIGN_TYPE_META[t as CampaignType].label : t || "Not set";
+
+/** Types Synergy sells — the form offers the Synergy product picker for these. */
+export const SYNERGY_TYPES = new Set<CampaignType>(["list_dial_outsourced", "vendor_live_transfer", "vendor_realtime", "aged_or_web_leads"]);
+
+/** The campaign type each Synergy product belongs under (data lists → whoever dials them). */
+export const SYNERGY_PRODUCT_TYPE: Record<string, CampaignType> = {
+  telemarketing: "list_dial_outsourced",
+  live_transfers: "vendor_live_transfer",
+  realtime_leads: "vendor_realtime",
+  web_leads: "aged_or_web_leads",
+  aged_live_transfers: "aged_or_web_leads",
+  aged_leads: "list_dial_inhouse",
+  ucc_leads: "list_dial_inhouse",
+  trigger_leads: "list_dial_inhouse",
+};
+
+export const isSynergyPartner = (p: string | null | undefined) => /synergy|kyle/i.test(p ?? "");

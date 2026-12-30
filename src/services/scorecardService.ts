@@ -101,6 +101,8 @@ export interface CampaignCost {
   unit_cost: number | null;
   incurred_on: string;
   period_end: string | null;
+  /** NULL = entered by hand; 'schedule' = generated weekly line (campaignSchedule.ts). */
+  source?: string | null;
   created_at: string;
 }
 
