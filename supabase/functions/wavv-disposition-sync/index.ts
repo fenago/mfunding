@@ -53,7 +53,7 @@
 //   (lead stays in New Lead for redial; their tags are left untouched).
 
 import { serviceClient, getGhlConfig, ghlFetch, type GhlConfig } from "../_shared/ghl.ts";
-import type { SupabaseClient } from "jsr:@supabase/supabase-js@2";
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { MAPPING, classifyDisposition, wouldRetreat } from "../_shared/wavvDispositions.ts";
 
 const LOCATION = "t7NmVR4WCy927j4Zon4b";
