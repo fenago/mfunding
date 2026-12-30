@@ -714,27 +714,34 @@ export default function SetterGuidePage() {
               </div>
             </li>
           </ol>
+          <div className="note warn">
+            <div className="h">These scripts changed &mdash; re-record before the next session</div>
+            The old drops said &ldquo;currently approving&rdquo;, &ldquo;24 to 48 hours&rdquo; and
+            &ldquo;not your credit&rdquo;. A voicemail can&rsquo;t promise an approval, a speed, an
+            amount or anything about credit, so those words are gone. <b>A recording made from the
+            old script is still playing the old words</b> until it is replaced: every outbound
+            drop, Callback Message and the team greeting has to be <b>re-recorded from the scripts
+            below</b>, and the old recordings deleted in WAVV &rarr; Settings &rarr; Voicemails.
+          </div>
           <div className="vm">
-            <div className="tag">Script A &mdash; primary (~25 seconds)</div>
+            <div className="tag">Script A &mdash; primary (~20 seconds)</div>
             <div className="nm">Working Capital Intro</div>
             <blockquote>
-              &ldquo;Hi, this is <b>[First Name]</b> with MFunding here in South Florida. I&rsquo;m
-              reaching out because we&rsquo;re currently approving working capital for businesses in
-              your industry &mdash; typically $20,000 to $500,000, often funded in as little as 24
-              to 48 hours, and it&rsquo;s based on your revenue, not your credit. If you&rsquo;ve got a
-              project, payroll, or opportunity that needs cash faster than a bank moves, give me a
-              call back at <b>[Callback Number]</b>. Again, that&rsquo;s <b>[First Name]</b> with
-              MFunding, <b>[Callback Number]</b>. Talk soon.&rdquo;
+              &ldquo;Hi, this is <b>[First Name]</b> with MFunding. I&rsquo;m calling about working
+              capital for your business. We&rsquo;re a funding brokerage, so we work with a number
+              of funders rather than just one, and there&rsquo;s no cost to have a conversation. If
+              it&rsquo;s worth a few minutes, call me back at <b>[Callback Number]</b>. Again,
+              that&rsquo;s <b>[First Name]</b> with MFunding, <b>[Callback Number]</b>. Thanks, talk
+              soon.&rdquo;
             </blockquote>
           </div>
           <div className="vm">
-            <div className="tag">Script B &mdash; short test (~15 seconds)</div>
-            <div className="nm">Quick Approvals</div>
+            <div className="tag">Script B &mdash; short test (~12 seconds)</div>
+            <div className="nm">Quick Intro</div>
             <blockquote>
-              &ldquo;Hey, it&rsquo;s <b>[First Name]</b> over at MFunding. Quick call &mdash;
-              we&rsquo;ve got approvals going out this week for business owners in your area, up to
-              $500K based on revenue, not credit. Call me back at <b>[Callback Number]</b> and
-              I&rsquo;ll tell you what you&rsquo;d qualify for. Again, <b>[Callback Number]</b>.
+              &ldquo;Hey, it&rsquo;s <b>[First Name]</b> over at MFunding. Quick call about working
+              capital for your business. I have a couple of questions to see whether there&rsquo;s a
+              fit. Call me back at <b>[Callback Number]</b>. Again, <b>[Callback Number]</b>.
               Thanks.&rdquo;
             </blockquote>
           </div>
@@ -748,15 +755,12 @@ export default function SetterGuidePage() {
             back, so what they hit when they do has to sound like MFunding.
           </p>
           <div className="vm">
-            <div className="tag">Callback Message &mdash; live answer while you&rsquo;re busy (~15 seconds)</div>
+            <div className="tag">Callback Message &mdash; live answer while you&rsquo;re busy (~8 seconds)</div>
             <div className="nm">Busy-Line Callback</div>
             <blockquote>
-              &ldquo;Hi &mdash; so sorry, this is <b>[First Name]</b> with MFunding, and I stepped
-              onto another call right as you picked up. I was calling about working capital
-              approvals for businesses like yours &mdash; up to five hundred thousand, based on
-              revenue, not credit. Call me right back at <b>[Callback Number]</b> &mdash; again,
-              that&rsquo;s <b>[Callback Number]</b> &mdash; or I&rsquo;ll try you again shortly.
-              Thanks!&rdquo;
+              &ldquo;Sorry I missed you &mdash; this is <b>[First Name]</b> with MFunding. Call me
+              back at <b>[Callback Number]</b> &mdash; again, that&rsquo;s{" "}
+              <b>[Callback Number]</b>. Thanks.&rdquo;
             </blockquote>
           </div>
           <div className="vm">
@@ -774,12 +778,10 @@ export default function SetterGuidePage() {
             <div className="tag">Team voicemail &mdash; the shared MFunding line</div>
             <div className="nm">Main Line Greeting</div>
             <blockquote>
-              &ldquo;Thanks for calling MFunding &mdash; business funding made simple. We help
-              business owners access working capital from twenty thousand to five hundred thousand
-              dollars, based on your revenue, not your credit. Leave your name, your business name,
-              and the best callback number, and a funding specialist will get right back to you.
-              You can also visit mfunding-dot-net to get started online. We&rsquo;ll talk
-              soon.&rdquo;
+              &ldquo;Thanks for calling MFunding. This call may be recorded. We help business
+              owners look at their working capital options. Leave your name, your business name,
+              and the best callback number, and a funding specialist will get back to you. You can
+              also visit mfunding-dot-net to get started online. We&rsquo;ll talk soon.&rdquo;
             </blockquote>
           </div>
           <div className="note tip">
@@ -794,8 +796,9 @@ export default function SetterGuidePage() {
             left; use <b>standard mode</b> on days you want VM drops. And in General Settings, set
             the <b>ring timeout to 5&ndash;10 rings</b> so calls actually reach voicemail instead of
             cutting off early. As always: scripts say <span className="say">working capital</span>,{" "}
-            <span className="dont">never &ldquo;a loan&rdquo;</span> &mdash; and DNC requests get
-            honored on the spot.
+            <span className="dont">never &ldquo;a loan&rdquo;</span>; no recording promises an
+            approval, an amount, how fast it funds, anything about credit, or a text &mdash; and
+            DNC requests get honored on the spot.
           </div>
         </section>
 

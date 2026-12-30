@@ -54,7 +54,7 @@ export type SetterCallScript = {
 /** The outcome ladder — best first — and the WAVV disposition that records it. */
 export const OUTCOME_LADDER: { rung: number; outcome: string; disposition: string }[] = [
   { rung: 1, outcome: "Full application + bank statements", disposition: "Full App + Statements" },
-  { rung: 2, outcome: "Full application", disposition: "Full Application" },
+  { rung: 2, outcome: "Full application", disposition: "Full Application (or Application Sent, when you emailed the link)" },
   { rung: 3, outcome: "Appointment with the funding specialist + a confirmed email", disposition: "Appointment Set" },
 ];
 
@@ -72,6 +72,15 @@ export type SetterDisposition = {
   note: ReactNode;
 };
 
+// The three rows WAVV added on 9/25 ("Application Sent", "Follow Up", "Wrong
+// Number") are mapped in the sync but DORMANT: checked live on 2026-12-30, WAVV
+// writes no tag on the contact for them, so no workflow fires and nothing moves.
+// Each needs its tag set on the row in WAVV → Call Dispositions (Agency
+// dashboard). When that is done, delete this constant and the "(once connected)"
+// wording below — until then the pages must not claim a move that does not happen.
+const NOT_CONNECTED_YET =
+  " Not connected to the board yet — pick it anyway so the call is recorded right; the card will not move from this alone.";
+
 export const SETTER_DISPOSITIONS: SetterDisposition[] = [
   {
     label: "Full App + Statements",
@@ -88,6 +97,22 @@ export const SETTER_DISPOSITIONS: SetterDisposition[] = [
     move: "→ Application Sent",
     when: "You took the full application; statements still to come.",
     note: <>Second rung. The statements request is what is still open on this card.</>,
+  },
+  {
+    label: "Application Sent",
+    tag: "wavv-application-sent",
+    kind: "fwd",
+    move: "→ Application Sent (once connected)",
+    when:
+      "You emailed them the application link on this call." + NOT_CONNECTED_YET,
+    note: (
+      <>
+        In WAVV since 9/25 (29 calls to 12/22). Mapped to Application Sent in the sync, but{" "}
+        <b>WAVV is not stamping a tag for this row yet</b>, so the disposition itself moves
+        nothing. The card still reaches Application Sent when the application is sent from the
+        console, because that send moves it.
+      </>
+    ),
   },
   {
     label: "Partial Application",
@@ -119,6 +144,20 @@ export const SETTER_DISPOSITIONS: SetterDisposition[] = [
     note: <>Reached, not yet qualified — it leaves New Lead so it stops being cold-dialed.</>,
   },
   {
+    label: "Follow Up",
+    tag: "wavv-follow-up",
+    kind: "fwd",
+    move: "→ Contacted (once connected)",
+    when: "You reached them and need to call again." + NOT_CONNECTED_YET,
+    note: (
+      <>
+        In WAVV since 9/25 (75 calls to 12/22) &mdash; what setters now pick instead of Callback.
+        Same treatment as Callback in the sync, but <b>WAVV is not stamping a tag for this row
+        yet</b>, so the card does not move.
+      </>
+    ),
+  },
+  {
     label: "Not Interested",
     tag: "wavv-not-interested",
     kind: "lost",
@@ -138,6 +177,21 @@ export const SETTER_DISPOSITIONS: SetterDisposition[] = [
     move: "Lost",
     when: "The number is wrong or dead.",
     note: <>Same treatment — the merchant was never reachable on this record.</>,
+  },
+  {
+    label: "Wrong Number",
+    tag: "wavv-wrong-number",
+    kind: "lost",
+    move: "Lost (once connected)",
+    when: "Someone answered, and it is not this merchant’s number." + NOT_CONNECTED_YET,
+    note: (
+      <>
+        In WAVV since 9/25 (537 calls to 12/22) &mdash; what setters now pick instead of Bad
+        Number. Same treatment as Bad Number in the sync, and <b>not</b> Do Not Contact: a wrong
+        number is a dead record, not an opt-out. <b>WAVV is not stamping a tag for this row
+        yet</b>, so these cards are still open in New Lead and still being redialed.
+      </>
+    ),
   },
   {
     label: "Do Not Contact",
