@@ -71,7 +71,7 @@ export default function OptinPage() {
 
     if (submitError || !data?.ok) {
       console.error('Opt-in submission error:', submitError || data);
-      setError("Sorry — we couldn't complete your opt-in. Please try again or call (954) 737-5692.");
+      setError("Sorry — we couldn't complete your opt-in. Please try again or call (754) 233-3461.");
       return;
     }
 

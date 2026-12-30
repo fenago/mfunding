@@ -11,7 +11,7 @@ import supabase from "../supabase";
 import { trackLead } from "../lib/measure";
 
 const contactInfo = [
-  { label: "PHONE", value: "(954) 737-5692", href: "tel:+19547375692", description: "Mon–Fri · 9am–6pm EST" },
+  { label: "PHONE", value: "(754) 233-3461", href: "tel:+17542333461", description: "Mon–Fri · 9am–6pm EST" },
   { label: "EMAIL", value: "sales@send.mfunding.net", href: "mailto:sales@send.mfunding.net", description: "We respond within 24 hours" },
   { label: "OFFICE", value: "7027 W Broward Blvd, Suite 744", href: null, description: "Plantation, FL 33317" },
   { label: "HOURS", value: "Mon – Fri · 9am – 6pm", href: null, description: "Eastern Standard Time" },
@@ -59,7 +59,7 @@ export default function ContactPage() {
     if (submitError || !data?.ok) {
       console.error("Contact form submission error:", submitError || data);
       setError(
-        "Sorry — we couldn't send your message. Please call us at (954) 737-5692 or email sales@send.mfunding.net."
+        "Sorry — we couldn't send your message. Please call us at (754) 233-3461 or email sales@send.mfunding.net."
       );
       return;
     }
@@ -72,7 +72,7 @@ export default function ContactPage() {
     <div className="os-root">
       <style>{OS_CSS}</style>
       <style>{CONTACT_CSS}</style>
-      <SEO title="Contact Us — Talk to a Funding Advisor" description="Contact Momentum Funding to discuss business funding options. Call (954) 737-5692 or email sales@send.mfunding.net. Mon–Fri, 9am–6pm EST. No upfront fees, no obligation." keywords="contact momentum funding, business funding advisor, talk to funding specialist" />
+      <SEO title="Contact Us — Talk to a Funding Advisor" description="Contact Momentum Funding to discuss business funding options. Call (754) 233-3461 or email sales@send.mfunding.net. Mon–Fri, 9am–6pm EST. No upfront fees, no obligation." keywords="contact momentum funding, business funding advisor, talk to funding specialist" />
       <ScrollToTop />
       <OSNav />
 

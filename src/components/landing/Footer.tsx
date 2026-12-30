@@ -55,8 +55,8 @@ export default function Footer() {
 
             {/* Contact */}
             <div className="mt-5 space-y-1.5 text-sm">
-              <a href="tel:+19547375692" className="block text-white/60 hover:text-white transition-colors">
-                (954) 737-5692
+              <a href="tel:+17542333461" className="block text-white/60 hover:text-white transition-colors">
+                (754) 233-3461
               </a>
               <a href="mailto:sales@send.mfunding.net" className="block text-white/60 hover:text-white transition-colors">
                 sales@send.mfunding.net

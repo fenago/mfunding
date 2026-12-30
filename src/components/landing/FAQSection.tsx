@@ -221,10 +221,10 @@ export default function FAQSection() {
               </motion.span>
             </a>
             <a
-              href="tel:+19547375692"
+              href="tel:+17542333461"
               className="text-ocean-blue hover:text-mint-green transition-colors font-medium"
             >
-              Or call us: (954) 737-5692
+              Or call us: (754) 233-3461
             </a>
           </div>
         </motion.div>
