@@ -83,11 +83,18 @@ export function autoEmailSwitch(
   return { send: false, why: `${kind} in ${AUTO_EMAILS_KEY} is not true or false` };
 }
 
-/** The statements request waits for the owner to leave "legacy". Unreadable = legacy (the rule src/lib/applicationSendMode.ts uses). */
+/**
+ * The statements request waits for the owner to leave "legacy". A setting that is
+ * unreadable, missing or holds something else also sends nothing — but its `why`
+ * says THAT, never "is legacy": the row that records the skipped request is read
+ * by people deciding whether the merchant was asked.
+ */
 export function statementsModeGate(row: { value?: unknown } | null | undefined, error: { message?: string } | null | undefined): Gate {
   if (error) return { send: false, why: `the ${SEND_MODE_KEY} setting could not be read (${error.message ?? "no reason given"})` };
-  if (row?.value === "both" || row?.value === "universal") return { send: true, why: String(row.value) };
-  return { send: false, why: `${SEND_MODE_KEY} is legacy` };
+  if (!row) return { send: false, why: `the ${SEND_MODE_KEY} setting is missing` };
+  if (row.value === "both" || row.value === "universal") return { send: true, why: String(row.value) };
+  if (row.value === "legacy") return { send: false, why: `${SEND_MODE_KEY} is legacy` };
+  return { send: false, why: `the ${SEND_MODE_KEY} setting holds a value that is not legacy, both or universal` };
 }
 
 export async function readSetting(db: Db, key: string): Promise<{ row: { value?: unknown } | null; error: { message?: string } | null }> {

@@ -115,3 +115,79 @@ export const LINK_QUEUE_CARD: Record<LinkVerdict, LinkQueueCard> = {
     why: "No application document was read back, and whether an application link was sent could not be read. That is not a finding that nothing was sent — open the Application before sending one or chasing a signature.",
   },
 };
+
+// ── BEFORE "application sent": a deal that already holds a link ───────────────
+//
+// A merchant who starts on the website gets an application link while their deal
+// is still a NEW LEAD, and nobody on staff pressed Send. My Day used to ask about
+// links only for deals at "application sent", so that deal drew "New lead — make
+// first contact" (or, once qualified, "Send the application") about a merchant
+// who had the application open in another tab — or had already finished it.
+//
+// There is no document verdict to combine here: deal_send_evidence() is only
+// asked about deals at "application sent". So this reads the LINK alone.
+//
+//   · no link, read back        → undefined: the ordinary card, untouched
+//   · the read failed / is out  → "link_unreadable": the ordinary card PLUS a
+//                                 sentence saying we could not tell. Never
+//                                 "no link", never a send instruction on a guess.
+//   · a link                    → how far the merchant got
+export const BEFORE_SEND_STATUSES: readonly string[] = ["new", "contacted", "qualifying"];
+
+export function linkVerdictBeforeSend(board: LinkBoard | null | undefined): LinkVerdict | undefined {
+  if (!board || board.kind === "checking" || board.kind === "unreadable") return "link_unreadable";
+  if (board.kind === "none") return undefined;
+  if (board.finishedAt) return board.documentMade ? "link_finished" : "link_finished_no_document";
+  if (board.dead) return "link_dead";
+  if (board.openedAt) return "link_opened";
+  if (board.sentAt) return "link_emailed";
+  return "link_not_emailed";
+}
+
+/**
+ * The My Day card for a deal that has NOT reached "application sent" but already
+ * holds a link. These are phone calls: at this stage nobody has necessarily
+ * spoken to the merchant, so the instruction is to call, and what to call about.
+ */
+export const EARLY_LINK_CARD: Record<Exclude<LinkVerdict, "link_unreadable">, LinkQueueCard> = {
+  link_finished: {
+    badge: "✍️ Application finished — get it signed",
+    tone: "blue",
+    chase: true,
+    why: "Our record: they finished the application and the document to sign was made. Call and get it signed — do not send another application.",
+  },
+  link_finished_no_document: {
+    badge: "🔧 Application finished — document not made",
+    tone: "amber",
+    chase: false,
+    why: "Our record: they finished the application, but it holds no document to sign yet. Open the Application to see what is still needed — do not send another application.",
+  },
+  link_opened: {
+    badge: "📝 Application started — call to help finish",
+    tone: "blue",
+    chase: true,
+    why: "Our record: they opened the application and have not finished it. Call and help them finish — there is nothing to sign until they do, and nothing new to send.",
+  },
+  link_emailed: {
+    badge: "📨 Application link emailed — not opened",
+    tone: "blue",
+    chase: true,
+    why: "Our record: the application link was emailed and has not been opened. Call, and point them to that email — do not send another application.",
+  },
+  link_not_emailed: {
+    badge: "📝 Application started — link not emailed",
+    tone: "amber",
+    chase: false,
+    why: "Our record: an application link exists for this deal with no email send on it (they may have started on the website). Call them, and email the link from the Application.",
+  },
+  link_dead: {
+    badge: "📤 Application link expired — send a new one",
+    tone: "amber",
+    chase: false,
+    why: "Our record: their application link expired or was cancelled before they finished. Call them, and send a new link from the Application.",
+  },
+};
+
+/** Appended to the ordinary card when the link read did not come back. */
+export const EARLY_LINK_UNREADABLE_NOTE =
+  "We could not read whether this merchant already holds an application link — open the Application before sending one.";

@@ -24,6 +24,7 @@ import {
 } from "@heroicons/react/24/outline";
 import { availabilityOptionsFor, getFunderAvailability, type FunderReadiness } from "../../services/funderAvailability";
 import { useApplicationSendMode } from "@/hooks/useApplicationSendMode";
+import { SendModeNote } from "./application/ApplicationDoor";
 import type { DealWithCustomer } from "../../types/deals";
 
 // "Bank statements (3mo)" is long for a chip — trim the noun to "Bank stmts".
@@ -54,7 +55,8 @@ export default function FunderAvailabilityChecklist({ deal }: { deal: DealWithCu
       setLoading(true);
       setError(null);
       try {
-        // Legacy: no options, no extra read — today's advance-only check.
+        // Read as legacy: no options, no extra read — the advance-only check.
+        // Still reading / could not read: NOT legacy — the product check runs.
         const product = await availabilityOptionsFor(deal.id, sendMode);
         const r = await getFunderAvailability(deal, product.opts);
         if (!cancelled) {
@@ -136,6 +138,7 @@ export default function FunderAvailabilityChecklist({ deal }: { deal: DealWithCu
       </summary>
 
       <div className="px-3 pb-3 space-y-2">
+        <SendModeNote className="block" />
         {!loading && productNote && (
           <p className="text-[11px] text-gray-600 dark:text-gray-300 rounded-md bg-gray-50 dark:bg-gray-900 px-2 py-1.5">{productNote}</p>
         )}

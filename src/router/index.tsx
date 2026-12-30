@@ -270,7 +270,7 @@ export const routes: RouteObject[] = [
       {
         // Public, token-gated setter control: the one-press "Send Application"
         // confirm page. A setter opens this from a link on the contact; it peeks
-        // the merchant name then sends the pre-filled 04B on an explicit click.
+        // the merchant name then, on an explicit click, has the server email the merchant their one application link (the pre-filled 04B it used to send is retired).
         // Auth is the SEND_APP_LINK_TOKEN carried in the URL (?k=), verified by the
         // send-app-link edge function — no login required.
         path: "/send-app",

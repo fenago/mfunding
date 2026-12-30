@@ -1,7 +1,7 @@
 import { DocumentTextIcon } from "@heroicons/react/24/outline";
 import { useApplicationSendMode } from "@/hooks/useApplicationSendMode";
-import type { ApplicationSendMode } from "@/lib/applicationSendMode";
-import { ApplicationButton, OldSendOptions } from "./application/ApplicationDoor";
+import type { SendModeView } from "@/lib/applicationSendMode";
+import { ApplicationButton, OldSendOptions, SendModeNote } from "./application/ApplicationDoor";
 
 // The three application-send actions, extracted so they can live in MORE than one
 // place (the Application-Sent playbook step, the green merchant card up top, and
@@ -34,13 +34,14 @@ export default function AppSendButtons({
   className?: string;
   doNotContact?: boolean | null;
   /** Tests and static renders only — otherwise the `application_send_mode` setting decides. */
-  mode?: ApplicationSendMode;
+  mode?: SendModeView;
 }) {
   // legacy → exactly the three buttons below. both → one "Application" button
   // (it opens through onFillApplication, the same door as before) with "Send
   // partial" and "Send blank" folded under "Old send options". universal → the one button.
   const mode = useApplicationSendMode(modeOverride);
   const pad = size === "sm" ? "px-2.5 py-1 text-[11px]" : "px-3 py-1.5";
+  if (mode === "checking") return null; // nothing — old or new — until the setting is read
   if (mode !== "legacy" && doNotContact === true) {
     // The application can still be opened and filled in; its own Send is what is blocked.
     return (
@@ -49,9 +50,12 @@ export default function AppSendButtons({
         <span className="text-[11px] font-semibold text-red-700 dark:text-red-300">
           Do Not Contact — it can be filled in, but nothing can be sent to this merchant.
         </span>
+        {mode === "unreadable" && <SendModeNote className="w-full" />}
       </div>
     );
   }
+  // From here down only a setting that was READ as "legacy" reaches the old buttons
+  // (the branch above took everything else when the merchant is Do Not Contact).
   if (doNotContact === true) {
     return (
       <div className={`flex flex-wrap items-center gap-2 ${className}`}>

@@ -18,14 +18,18 @@
 //       both / universal → the merchant is handed their own application link to
 //       open. No email, no old template.
 //
-// Legacy, and a mode that cannot be read, change nothing: every old path runs
-// exactly as it did.
+// A readable "legacy" changes nothing: every old path runs exactly as it did.
+//
+// A MODE THAT CANNOT BE READ IS NOT LEGACY (2026-12-30, after the owner's
+// cutover). Every door here then refuses and says the SETTING could not be read:
+// falling back to the old path would enrol the merchant into a workflow that is
+// being switched off — "sent" on screen, nothing in the inbox.
 
 import type { GhlConfig } from "./ghl.ts";
 import { peekContact, sendPrefillApplication, type SendPrefillResult } from "./application-fields.ts";
 import { handleApplicationLink, LINK_TTL_DAYS, linkUrl, readDelivery, type Delivery } from "./applicationLink.ts";
 import { CLOSED_DEAL_STATUSES, SUPPORT_PHONE } from "./applicationAutoEmails.ts";
-import { readApplicationSendMode } from "./applicationSendMode.ts";
+import { modeUnreadableMessage, readApplicationSendMode } from "./applicationSendMode.ts";
 
 // deno-lint-ignore no-explicit-any
 type Db = any;
@@ -35,11 +39,15 @@ const str = (v: unknown): string => (v === null || v === undefined ? "" : String
 // ── 1. The staff sender ──────────────────────────────────────────────────────
 export const OLD_SENDER_RETIRED_MESSAGE = "Applications now go out from the Application button. Reload this page.";
 
-/** null = carry on as before. Otherwise the body to return (HTTP 200: every caller shows `error`). */
-export async function oldSenderRefusal(db: Db): Promise<{ ok: false; error: string; reason: "old_sender_retired" } | null> {
-  return (await readApplicationSendMode(db)) === "universal"
-    ? { ok: false, error: OLD_SENDER_RETIRED_MESSAGE, reason: "old_sender_retired" }
-    : null;
+/**
+ * null = carry on as before (a READ "legacy" or "both"). Otherwise the body to
+ * return (HTTP 200: every caller shows `error`). A setting that could not be read
+ * is refused too, and says so — it is never taken for "legacy".
+ */
+export async function oldSenderRefusal(db: Db): Promise<{ ok: false; error: string; reason: "old_sender_retired" | "mode_unreadable" } | null> {
+  const read = await readApplicationSendMode(db);
+  if (!read.ok) return { ok: false, error: modeUnreadableMessage(read.why), reason: "mode_unreadable" };
+  return read.mode === "universal" ? { ok: false, error: OLD_SENDER_RETIRED_MESSAGE, reason: "old_sender_retired" } : null;
 }
 
 // ── 2. The setter's one press ────────────────────────────────────────────────
@@ -90,8 +98,10 @@ export async function dealForContact(db: Db, contactId: string): Promise<Resolve
 export type SetterResult = Omit<Partial<SendPrefillResult>, "delivery"> & {
   ok: boolean;
   status: number;
-  /** Set when the new path answered. Absent = the old 04B path ran. */
+  /** Set when the new path answered. Absent = the old 04B path ran, or the mode could not be read (see `reason`). */
   flow?: "application_link";
+  /** "mode_unreadable" = the setting could not be read, so NO path ran and nothing was sent. */
+  reason?: "mode_unreadable";
   /** What was sent and what GoHighLevel says about it — read back, not assumed. */
   message?: string;
   /** New path: what GoHighLevel's email record says. Old path: resent_existing | minted. */
@@ -101,12 +111,15 @@ export type SetterResult = Omit<Partial<SendPrefillResult>, "delivery"> & {
 const NOT_SENT = "Nothing was sent.";
 
 /**
- * The setter's press. Legacy (or unreadable) → the old 04B send, untouched.
- * Otherwise → the application link, by the staff screen's own send.
+ * The setter's press. A READ "legacy" → the old 04B send, untouched. "both" /
+ * "universal" → the application link, by the staff screen's own send. A setting
+ * that could not be read → nothing is sent, and the answer says why.
  */
 export async function sendApplicationForContact(deps: CutoverDeps, cfg: GhlConfig, contactId: string): Promise<SetterResult> {
   const { db } = deps;
-  if ((await readApplicationSendMode(db)) === "legacy") return await sendPrefillApplication(cfg, db, contactId);
+  const modeRead = await readApplicationSendMode(db);
+  if (!modeRead.ok) return { ok: false, status: 200, contactId, reason: "mode_unreadable", error: modeUnreadableMessage(modeRead.why) };
+  if (modeRead.mode === "legacy") return await sendPrefillApplication(cfg, db, contactId);
 
   const refuse = (error: string, extra: Partial<SetterResult> = {}): SetterResult =>
     ({ ok: false, status: 200, flow: "application_link", contactId, error, ...extra });
@@ -150,8 +163,10 @@ export async function sendApplicationForContact(deps: CutoverDeps, cfg: GhlConfi
 }
 
 /** GET on the setter link: never sends. Outside legacy it shows where the LINK will go, or why it cannot. */
-export async function peekForContact(deps: CutoverDeps, cfg: GhlConfig, contactId: string): Promise<{ ok: boolean; business: string | null; email: string | null; flow?: "application_link"; error?: string }> {
-  if ((await readApplicationSendMode(deps.db)) === "legacy") {
+export async function peekForContact(deps: CutoverDeps, cfg: GhlConfig, contactId: string): Promise<{ ok: boolean; business: string | null; email: string | null; flow?: "application_link"; reason?: "mode_unreadable"; error?: string }> {
+  const read = await readApplicationSendMode(deps.db);
+  if (!read.ok) return { ok: false, business: null, email: null, reason: "mode_unreadable", error: modeUnreadableMessage(read.why) };
+  if (read.mode === "legacy") {
     const p = await peekContact(cfg, contactId);
     return { ok: p.ok, business: p.business, email: p.email, error: p.ok ? undefined : `Couldn't load the contact (${p.error}).` };
   }
@@ -175,13 +190,17 @@ export interface PortalLink {
 const CALL_US = `please call us at ${SUPPORT_PHONE}`;
 
 /**
- * The signed-in merchant's own application link. handled:false = legacy (the old
- * function carries on). Makes a link only when the deal has none; never emails.
+ * The signed-in merchant's own application link. handled:false = a READ "legacy"
+ * (the old function carries on). Makes a link only when the deal has none; never
+ * emails. A setting that could not be read is handled HERE, with a plain "try
+ * again" — the merchant is never handed the old blank template on a guess.
  */
 export async function portalApplicationLink(deps: CutoverDeps, userId: string): Promise<PortalLink> {
   const { db } = deps;
-  if ((await readApplicationSendMode(db)) === "legacy") return { handled: false };
   const no = (message: string, reason: string): PortalLink => ({ handled: true, ok: false, url: null, message, reason });
+  const read = await readApplicationSendMode(db);
+  if (!read.ok) return no(`We couldn't open your application just now. Please try again in a minute, or ${CALL_US}.`, `mode unreadable: ${read.why}`);
+  if (read.mode === "legacy") return { handled: false };
   const now = (deps.now ?? (() => new Date()))();
 
   if (!deps.secret) return no(`We couldn't open your application just now — ${CALL_US}.`, "link secret not configured");

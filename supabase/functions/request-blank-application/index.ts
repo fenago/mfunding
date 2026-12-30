@@ -48,8 +48,9 @@ Deno.serve(async (req) => {
     // ── CUTOVER. Outside legacy the old blank template is retired: the merchant
     // gets their OWN application link to open (resolved from their login, never a
     // client-supplied id). No email — the old function never sent one either; it
-    // returned a URL for the portal to open. Legacy, or a mode we cannot read,
-    // falls through to the old path below, unchanged.
+    // returned a URL for the portal to open. Only a READ "legacy" falls through to
+    // the old path below; a mode we cannot read is answered there with "try again"
+    // (never the old blank template on a guess).
     const cut = await portalApplicationLink({ db, secret: Deno.env.get("APPLICATION_LINK_SECRET") ?? null }, caller.id);
     if (cut.handled) {
       const { handled: _handled, ...out } = cut;

@@ -43,6 +43,11 @@ Deno.test("mode: the statements request is off in legacy, and off when the mode 
   assertEquals(statementsModeGate(null, null).send, false);
   assertEquals(statementsModeGate({ value: "anything-else" }, null).send, false);
   assertEquals(statementsModeGate({ value: "universal" }, { message: "down" }).send, false);
+  // …and each "no" says which kind it is: only a READ legacy is called legacy.
+  assertEquals(statementsModeGate({ value: "legacy" }, null).why, "application_send_mode is legacy");
+  for (const g of [statementsModeGate(null, null), statementsModeGate({ value: "anything-else" }, null), statementsModeGate({ value: "universal" }, { message: "down" })]) {
+    assert(!/is legacy/.test(g.why), `an unread setting was called legacy: ${g.why}`);
+  }
 });
 
 // ── Partner hand-off ─────────────────────────────────────────────────────────

@@ -81,11 +81,11 @@ const MCA_DETAILS: Record<string, StageDetail> = {
   },
   application_sent: {
     whatHappens:
-      'Closer sends the application link plus the state- and product-specific compliance disclosure. The merchant completes the ~3-minute application; the signed disclosure sets "Disclosure Acknowledged" = true. Reminders at +4h and Day 1.',
+      'Press Application on the deal, fill in what the merchant told you, then Send application. The merchant gets ONE emailed link, answers only what is still missing, and signs in the browser. After signing we ask for the last 4 months of business bank statements. The older ways to send (blank, partial and pre-filled documents) are retired.',
     owners: ['closer', 'merchant', 'automation'],
     sla: 'Time-to-submit target < 24 hours.',
     advances: 'Application submitted → moves to Docs Collected.',
-    automation: 'MCA 04 — Application + Disclosure',
+    automation: 'Application → Send application (one emailed link; no GoHighLevel workflow)',
     callout: { tone: 'recover', text: 'Not completed by Day 3 → Nurture / Re-engage (lost_reason docs_not_provided), still recoverable.' },
   },
   docs_collected: {

@@ -226,7 +226,9 @@ const str = (v: unknown): string => (v === null || v === undefined ? "" : String
 
 // A deal that has not reached Application Sent yet. Anything at or past it is left
 // where it is: this function never moves a deal backward (20260926b backstop).
-const BEFORE_APPLICATION_SENT = new Set(["new", "contacted", "qualifying"]);
+// Exported for ./applicationPage.ts: the merchant finishing the application is the
+// other event that puts a deal at Application Sent, and it must use the same rungs.
+export const BEFORE_APPLICATION_SENT = new Set(["new", "contacted", "qualifying"]);
 
 type StaffCaller = { id: string | null; role: string };
 

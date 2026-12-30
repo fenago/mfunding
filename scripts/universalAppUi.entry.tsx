@@ -8,7 +8,8 @@ import MerchantApplicationView, { ALSO_EMAILED, CONFIRMING, OPEN_TO_SIGN_LABEL, 
 import ApplicationPage from "@/pages/ApplicationPage";
 import ApplicationSignedPage, { SIGNED_ONE_MOMENT, SIGNED_PLAIN_HEADLINE, SIGNED_PLAIN_NEXT } from "@/pages/ApplicationSignedPage";
 import AppSendButtons from "@/components/admin/AppSendButtons";
-import { ApplicationDoor, OldSendOptions } from "@/components/admin/application/ApplicationDoor";
+import { ApplicationDoor, OldSendOptions, SendModeNote } from "@/components/admin/application/ApplicationDoor";
+import { playbookForMode, PLAYBOOKS } from "@/data/playbooks";
 import { useApplicationSendMode } from "@/hooks/useApplicationSendMode";
 import { fieldsFor, PRODUCT_LABELS, type FieldDef, type UProduct } from "@/lib/universalApp";
 import { confirmSigned, CONFIRM_AT_MS, forgetToken, looksLikeToken, recallToken, rememberToken, REMEMBERED_TOKEN_KEY, mergeSignFacts, parseDelivery, parsePageLoad, parseSend, parseSignFacts, signState, parseStart, parseStatus, type ApplicationPageApi, type Gap, type PageLoad, type Primitive } from "@/lib/applicationLinkClient";
@@ -92,7 +93,7 @@ function ModeProbe() {
 }
 
 const noop = () => {};
-const buttons = (mode: "legacy" | "both" | "universal", doNotContact = false) =>
+const buttons = (mode: "legacy" | "both" | "universal" | "checking" | "unreadable", doNotContact = false) =>
   html(<AppSendButtons mode={mode} onSendPartial={noop} onSendBlank={noop} onFillApplication={noop} doNotContact={doNotContact} />);
 
 // ── The public start form ────────────────────────────────────────────────────
@@ -105,7 +106,7 @@ const START_OUTCOMES: (StartOutcome | undefined)[] = [
   { kind: "network" },
 ];
 const startForm = (outcome?: StartOutcome, product?: StartProduct) => html(<StartApplicationForm product={product} campaign="TEST-1" initialOutcome={outcome} />);
-const applyPage = (mode?: "legacy" | "both" | "universal", url = "/apply") => html(<HelmetProvider><ThemeProvider><MemoryRouter initialEntries={[url]}><ApplyPage mode={mode} /></MemoryRouter></ThemeProvider></HelmetProvider>);
+const applyPage = (mode?: "legacy" | "both" | "universal" | "checking" | "unreadable", url = "/apply") => html(<HelmetProvider><ThemeProvider><MemoryRouter initialEntries={[url]}><ApplyPage mode={mode} /></MemoryRouter></ThemeProvider></HelmetProvider>);
 /** What a person reads: tags, styles and scripts out. (The site menu links to /business-loans; the link says "Funding".) */
 const seen = (markup: string) => markup.replace(/<(style|script)[^>]*>[\s\S]*?<\/\1>/g, " ").replace(/<[^>]+>/g, " ");
 const count = (s: string, re: RegExp) => (s.match(re) ?? []).length;
@@ -432,7 +433,7 @@ export const checks: Check[] = [
     },
   },
   {
-    name: "/apply: legacy is the old form with none of the new one; the new one replaces it; before the setting is read it is the old form",
+    name: "/apply: legacy is the old form with none of the new one; the new one replaces it; before the setting is read, and when it cannot be read, it is the NEW start form",
     run: () => {
       const legacy = applyPage("legacy");
       expect(legacy.includes("Submit application") && legacy.includes("Business type") && legacy.includes("Bank verification"), "legacy lost the old form");
@@ -445,7 +446,12 @@ export const checks: Check[] = [
       }
       expect(/Start your line of credit request/.test(applyPage("universal", "/apply?product=line_of_credit")), "?product= picks the product");
       expect(/Start your funding request/.test(applyPage("universal", "/apply?product=nonsense")), "an unknown product is an advance");
-      expect(applyPage() === legacy, "before the setting is read the page is the old one, drawn at once");
+      // Seen red 2026-12-30 against the old default (unread = legacy → the old long form).
+      for (const unknown of [undefined, "checking", "unreadable"] as const) {
+        const out = applyPage(unknown);
+        expect(out.includes("sa-root") && out.includes("Send my request"), `${unknown ?? "not read yet"}: the start form is not drawn`);
+        expect(!out.includes("Business type") && !out.includes("Submit application") && !out.includes("Bank verification"), `${unknown ?? "not read yet"}: the OLD form is on a page whose setting was not read`);
+      }
     },
   },
   {
@@ -607,8 +613,48 @@ export const checks: Check[] = [
     },
   },
   {
-    name: "before the setting has been read, every screen is in legacy mode",
-    run: () => expect(html(<ModeProbe />) === "<span>legacy</span>", "the default is not legacy"),
+    // Seen red 2026-12-30: each `expect` below failed when the unknown modes were
+    // let through as "legacy" (OldSendOptions / ApplicationDoor / AppSendButtons /
+    // the hook default), and the playbook one when stepsForMode treated them as legacy.
+    name: "before the setting has been read the answer is “checking”, never legacy — and no old send control is drawn",
+    run: () => {
+      expect(html(<ModeProbe />) === "<span>checking</span>", `the default is ${html(<ModeProbe />)}`);
+      const OLD = ["Send partial", "Send blank", "Fill it in for them first", "Old send options", "old button", "old modal"];
+      const old = <div data-old="1">old modal</div>;
+      const kids = <button>old button</button>;
+      const checking = [
+        buttons("checking"), buttons("checking", true),
+        html(<OldSendOptions mode="checking" primary={<b>new</b>}>{kids}</OldSendOptions>),
+        html(<ApplicationDoor mode="checking" dealId="d" legacy={old} onClose={noop} />),
+      ].join("|");
+      for (const o of OLD) expect(!checking.includes(o), `checking drew “${o}”`);
+      expect(!checking.includes("could not read"), "checking is not a failure and must not say so");
+    },
+  },
+  {
+    name: "a setting that could not be read: no old send control, the new Application stays, and the screen says so",
+    run: () => {
+      const SAYS = "We could not read which application the team is using";
+      const kids = <button>old button</button>;
+      const wrap = html(<OldSendOptions mode="unreadable" primary={<b>new</b>}>{kids}</OldSendOptions>);
+      expect(wrap.includes("<b>new</b>") && !wrap.includes("old button") && !wrap.includes("Old send options"), `the wrapper drew ${wrap}`);
+      for (const dnc of [false, true]) {
+        const out = buttons("unreadable", dnc);
+        expect(/>\s*Application\s*</.test(out), "unreadable lost the Application button");
+        for (const o of ["Send partial", "Send blank", "Fill it in for them first", "Old send options"]) expect(!out.includes(o), `unreadable drew “${o}”`);
+      }
+      const note = html(<SendModeNote mode="unreadable" />);
+      expect(note.includes(SAYS) && note.includes("nothing was sent") && note.includes("Reload"), `the note says: ${note}`);
+      for (const m of ["legacy", "both", "universal", "checking"] as const) expect(html(<SendModeNote mode={m} />) === "", `${m} drew the could-not-read note`);
+      // The door never hands back the old modal, and says the setting was not read.
+      const door = html(<ApplicationDoor mode="unreadable" dealId="d" legacy={<div>old modal</div>} onClose={noop} />);
+      expect(!door.includes("old modal") && door.includes(SAYS), "the door on an unreadable setting");
+      // The playbook steps are the one application's, not the old three-way send.
+      const lt = PLAYBOOKS.find((p) => p.id === "live-transfer")!;
+      const uni = JSON.stringify(playbookForMode(lt, "universal").steps);
+      for (const m of ["checking", "unreadable"] as const) expect(JSON.stringify(playbookForMode(lt, m).steps) === uni, `${m}: the playbook is not the one application's`);
+      expect(JSON.stringify(playbookForMode(lt, "legacy").steps) !== uni, "legacy and universal playbooks should differ (or this check proves nothing)");
+    },
   },
   {
     name: "delivery: never-emailed, bounced and could-not-check are three different answers",

@@ -90,12 +90,14 @@ Deno.serve(async (req) => {
     // Legacy: the contact's own name + email (as before). Otherwise: the address
     // the application link will go to, or why it cannot be sent.
     const p = await peekForContact(deps, cfg, c);
-    return json({ ...p, contactId: c }, p.ok || p.flow ? 200 : 502);
+    // 200 whenever the answer is one to READ (including "the setting could not be read").
+    return json({ ...p, contactId: c }, p.ok || p.flow || p.reason ? 200 : 502);
   }
 
-  // ── POST → RUN THE SEND. Legacy (or a mode we cannot read): the 04B prefill,
-  // exactly as before. Otherwise: the merchant's application link, by the staff
-  // screen's own send — never an enrolment into a retired workflow. ──
+  // ── POST → RUN THE SEND. A READ "legacy": the 04B prefill, exactly as before.
+  // "both" / "universal": the merchant's application link, by the staff screen's
+  // own send — never an enrolment into a retired workflow. A mode we cannot read:
+  // nothing is sent and the answer says so (reason "mode_unreadable"). ──
   const r = await sendApplicationForContact(deps, cfg, c);
   const { status, ...bodyOut } = r;
   return json(bodyOut, status);

@@ -75,6 +75,7 @@ import EnrichmentCard from "../../components/admin/EnrichmentCard";
 import AppSendButtons from "../../components/admin/AppSendButtons";
 import { ApplicationButton, ApplicationDoor, OldSendOptions } from "../../components/admin/application/ApplicationDoor";
 import { useApplicationSendMode } from "../../hooks/useApplicationSendMode";
+import { OLD_SENDER_RETIRED, sendModeUnreadableLine } from "../../lib/applicationSendMode";
 import { readLinkStatus, type StatusRead } from "../../lib/applicationLinkClient";
 import { hasLinkEvidence, linkEvidenceFrom, linkReadProvesNoLink, linkReceipt } from "../../lib/applicationLinkEvidence";
 import BookAppointmentControl from "../../components/admin/BookAppointmentControl";
@@ -194,7 +195,8 @@ export default function PlaybooksPage() {
     PLAYBOOKS.find((p) => p.id === "live-transfer") ?? PLAYBOOKS[0],
   );
   // Which application process the team is on — the one read the send buttons
-  // use (unreadable = legacy). Decides the step wording further down.
+  // use. "checking" / "unreadable" are NOT legacy: the old senders stay closed
+  // and the step wording is the one application's.
   const pageSendMode = useApplicationSendMode();
   const [deal, setDeal] = useState<DealWithCustomer | null>(null);
   // Does the merchant already hold a live application link? Drives the send
@@ -729,6 +731,12 @@ export default function PlaybooksPage() {
   // side (push-application-to-ghl blocks + heals an emailless/mismatched contact).
   function sendDocs(resend: boolean) {
     if (!deal) return;
+    // Old senders. Only a setting READ as legacy or both may reach them — the
+    // buttons are already hidden otherwise; this is for a stale screen.
+    if (pageSendMode !== "legacy" && pageSendMode !== "both") {
+      notify(pageSendMode === "universal" ? OLD_SENDER_RETIRED : sendModeUnreadableLine(), "error");
+      return;
+    }
     const copy = resendableCopy(appDocState, "blank");
     const verb = resend ? "Resend the original application + docs (no prefill)" : "Send the application + docs now — the merchant fills it out";
     setConfirmState({
@@ -786,6 +794,12 @@ export default function PlaybooksPage() {
   // The closer types NOTHING. Same confirm dialog as the other two paths.
   function sendPartialDocs(resendArg: boolean) {
     if (!deal) return;
+    // Old senders. Only a setting READ as legacy or both may reach them — the
+    // buttons are already hidden otherwise; this is for a stale screen.
+    if (pageSendMode !== "legacy" && pageSendMode !== "both") {
+      notify(pageSendMode === "universal" ? OLD_SENDER_RETIRED : sendModeUnreadableLine(), "error");
+      return;
+    }
     // A deal already at Application Sent means the contact may still be sitting in
     // the 04C workflow — a plain re-enroll silently no-ops there. Treat any send on
     // an already-sent deal as a resend so the server removes + re-enrolls.

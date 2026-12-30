@@ -6,7 +6,7 @@
 // merchant their own link. Invented people only.
 
 import { assert, assertEquals, assertMatch } from "jsr:@std/assert@1";
-import { readApplicationSendMode } from "./applicationSendMode.ts";
+import { modeUnreadableMessage, parseSendModeRow, readApplicationSendMode } from "./applicationSendMode.ts";
 import {
   OLD_SENDER_RETIRED_MESSAGE, oldSenderRefusal, peekForContact, portalApplicationLink, sendApplicationForContact,
 } from "./applicationCutover.ts";
@@ -28,22 +28,40 @@ const SENDS: typeof HEALTHY_MAIL = [[/^POST \/conversations\/messages$/, () => (
 const mails = (net: ReturnType<typeof stubFetch>) => net.calls.filter((c) => c.method === "POST" && c.path === "/conversations/messages");
 
 // ── The mode, read on the server ─────────────────────────────────────────────
-Deno.test("mode: read as written; missing, malformed or unreadable is legacy", async () => {
-  assertEquals(await readApplicationSendMode(stubDb(book("universal"))), "universal");
-  assertEquals(await readApplicationSendMode(stubDb(book("both"))), "both");
-  assertEquals(await readApplicationSendMode(stubDb(book("legacy"))), "legacy");
-  for (const v of [undefined, null, "", "UNIVERSAL", true, { mode: "universal" }]) assertEquals(await readApplicationSendMode(stubDb(book(v))), "legacy", JSON.stringify(v));
-  assertEquals(await readApplicationSendMode(stubDb(book("universal"), { fail: { "platform_settings:select": "timeout" } })), "legacy");
+const UNREADABLE_BOOKS = (): Array<[string, Record<string, Row[]>, Row]> => [
+  ["no setting", book(undefined), {}],
+  ["garbage value", book("UNIVERSAL"), {}],
+  ["read failed", book("universal"), { fail: { "platform_settings:select": "timeout" } }],
+];
+
+Deno.test("mode: read as written; missing, malformed or unreadable is NOT a mode — it is { ok:false } with the reason", async () => {
+  for (const m of ["universal", "both", "legacy"] as const) assertEquals(await readApplicationSendMode(stubDb(book(m))), { ok: true, mode: m });
+  for (const v of [undefined, null, "", "UNIVERSAL", true, { mode: "universal" }]) {
+    const r = await readApplicationSendMode(stubDb(book(v)));
+    assertEquals(r.ok, false, JSON.stringify(v));
+    assert(!("mode" in r), `${JSON.stringify(v)} produced a mode`);
+  }
+  const failed = await readApplicationSendMode(stubDb(book("universal"), { fail: { "platform_settings:select": "timeout" } }));
+  assert(!failed.ok && /could not be read \(timeout\)/.test(failed.why), JSON.stringify(failed));
+  // the three reasons are different sentences — a reader can tell them apart
+  const whys = [parseSendModeRow(null, { message: "x" }), parseSendModeRow(null, null), parseSendModeRow({ value: 7 }, null)].map((r) => (r.ok ? "" : r.why));
+  assertEquals(new Set(whys).size, 3);
+  assertMatch(modeUnreadableMessage("the setting is missing"), /Nothing was sent/);
 });
 
 // ── 1. The staff sender (push-application-to-ghl) ────────────────────────────
-Deno.test("staff sender: refused in universal with words the screen can show; untouched in legacy, both, and when the mode cannot be read", async () => {
+Deno.test("staff sender: refused in universal with words the screen can show; untouched in a READ legacy or both; refused — naming the setting — when the mode cannot be read", async () => {
   assertEquals(await oldSenderRefusal(stubDb(book("universal"))), { ok: false, error: OLD_SENDER_RETIRED_MESSAGE, reason: "old_sender_retired" });
   assertEquals(OLD_SENDER_RETIRED_MESSAGE, "Applications now go out from the Application button. Reload this page.");
   assertEquals(await oldSenderRefusal(stubDb(book("legacy"))), null);
   assertEquals(await oldSenderRefusal(stubDb(book("both"))), null);
-  assertEquals(await oldSenderRefusal(stubDb(book(undefined))), null);
-  assertEquals(await oldSenderRefusal(stubDb(book("universal"), { fail: { "platform_settings:select": "timeout" } })), null);
+  for (const [name, tables, extra] of UNREADABLE_BOOKS()) {
+    const r = await oldSenderRefusal(stubDb(tables, extra));
+    assert(r && r.ok === false && r.reason === "mode_unreadable", `${name}: an unreadable mode let the old sender through`);
+    assertMatch(r.error, /could not read which application the team is using/i, name);
+    assertMatch(r.error, /Nothing was sent/, name);
+    assert(r.error !== OLD_SENDER_RETIRED_MESSAGE, `${name}: unreadable must not be worded as "retired"`);
+  }
 });
 
 Deno.test("staff sender: the function asks before it loads the deal, writes anything or enrols — and a field-only save is not refused", async () => {
@@ -140,12 +158,33 @@ Deno.test("setter press, universal: refused plainly, with nothing sent, when the
   } finally { net2.restore(); }
 });
 
-Deno.test("setter press, legacy or unreadable mode: the old 04B path runs exactly as before; outside legacy the old sender itself refuses", async () => {
+Deno.test("setter press, mode cannot be read: NOTHING is sent by either path, GoHighLevel is not touched, and the answer names the setting", async () => {
+  for (const [name, tables, extra] of UNREADABLE_BOOKS()) {
+    const db = stubDb(tables, { rpc: HITS, ...extra });
+    const net = stubFetch([...SENDS]);
+    try {
+      const r = await sendApplicationForContact(deps(db), CFG, "ct_1");
+      assertEquals([r.ok, r.status, r.reason, r.flow ?? null], [false, 200, "mode_unreadable", null], name);
+      assertMatch(String(r.error), /could not read which application the team is using/i, name);
+      assertMatch(String(r.error), /Nothing was sent/, name);
+      assertEquals(net.calls.length, 0, `${name}: GoHighLevel was called`);
+      assertEquals(db.tables.application_links.length, 0, name);
+      assertEquals(db.writes.length, 0, name);
+      const p = await peekForContact(deps(db), CFG, "ct_1");
+      assertEquals([p.ok, p.reason], [false, "mode_unreadable"], name);
+      // the old sender itself, called directly, refuses too
+      const old = await sendPrefillApplication(CFG, db as never, "ct_1");
+      assertEquals([old.ok, old.status], [false, 409], name);
+      assertMatch(String(old.error), /could not read which application/i, name);
+      assertEquals(net.calls.length, 0, `${name}: the old sender called GoHighLevel`);
+    } finally { net.restore(); }
+  }
+});
+
+Deno.test("setter press, a READ legacy: the old 04B path runs exactly as before; outside legacy the old sender itself refuses", async () => {
   // The old path's first act is to fetch the contact; the new path's is our own lookup.
   for (const [name, tables, extra] of [
     ["legacy", book("legacy"), {}],
-    ["no setting", book(undefined), {}],
-    ["unreadable", book("universal"), { fail: { "platform_settings:select": "timeout" } }],
   ] as Array<[string, Record<string, Row[]>, Row]>) {
     const db = stubDb(tables, { rpc: HITS, ...extra });
     const net = stubFetch([[/^GET \/contacts\/ct_1$/, () => ({ status: 404, body: { message: "gone" } })]]);
@@ -220,12 +259,20 @@ Deno.test("portal, universal: someone else's account, no application, an unreada
   }
 });
 
-Deno.test("portal, legacy or unreadable mode: not handled here — the old function carries on as before", async () => {
-  for (const [tables, extra] of [[book("legacy"), {}], [book(undefined), {}], [book("universal"), { fail: { "platform_settings:select": "timeout" } }]] as Array<[Record<string, Row[]>, Row]>) {
-    const db = stubDb(tables, extra);
+Deno.test("portal: only a READ legacy is left to the old function; a mode that cannot be read is answered here with 'try again' — never the old template", async () => {
+  {
+    const db = stubDb(book("legacy"));
     const r = await portalApplicationLink(deps(db), "user-portal-1");
     assertEquals(r.handled, false);
     assertEquals(db.writes.length, 0);
+  }
+  for (const [name, tables, extra] of UNREADABLE_BOOKS()) {
+    const db = stubDb(tables, extra);
+    const r = await portalApplicationLink(deps(db), "user-portal-1");
+    assertEquals([r.handled, r.ok, r.url ?? null], [true, false, null], name);
+    assertMatch(String(r.message), /try again in a minute/, name);
+    assertMatch(String(r.reason), /^mode unreadable: /, name);
+    assertEquals(db.writes.length, 0, name);
   }
   const src = await Deno.readTextFile(new URL("../request-blank-application/index.ts", import.meta.url));
   const gate = src.indexOf("await portalApplicationLink(");

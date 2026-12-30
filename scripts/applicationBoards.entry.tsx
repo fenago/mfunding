@@ -291,4 +291,63 @@ export const checks: Check[] = [
       expect(card({ ...old, send_evidence: "never_sent" })?.badge === "📤 Send the application", "old flow: never_sent still skips the stale clock");
     },
   },
+  {
+    name: "my day: a deal BEFORE application sent that already holds a link gets the link's card — never 'first contact', never 'send the application'",
+    run: () => {
+      const NOW_MS = Date.parse("2026-12-30T12:00:00Z");
+      const deal = (over: Record<string, unknown>) =>
+        ({ id: "deal-1", status: "new", created_at: "2026-12-30T11:00:00Z", updated_at: "2026-12-30T11:00:00Z", submissions: [], ...over }) as unknown as QueueDeal;
+      const card = (over: Record<string, unknown>) => classify(deal(over), NOW_MS);
+
+      // No link (the read came back and said so, or nobody asked): every old card, word for word.
+      expect(card({})?.badge === "🆕 New lead — make first contact" && card({})?.why === "Newly created lead — make first contact.", "new, no link: unchanged");
+      expect(card({ temperature: "warm" })?.badge === "🌤️ Warm lead — call now", "warm, no link: unchanged");
+      expect(card({ status: "contacted" })?.badge === "☎️ Qualify this lead" && card({ status: "contacted" })?.why === "You've made contact — run the 3 qualifiers and move them forward.", "contacted, no link: unchanged");
+      expect(card({ status: "qualifying" })?.badge === "📋 Send the application", "qualifying, no link: unchanged");
+
+      // A NEW deal with a link: the link's card, in New Work, and a phone call.
+      const started = card({ early_link: "link_opened" });
+      expect(started?.badge === "📝 Application started — call to help finish", `opened: ${started?.badge}`);
+      expect(started?.rank === 5.5 && started.lane === undefined, `a link-bearing new deal stays first-touch work (rank ${started?.rank})`);
+      expect(/^Our record:/.test(started?.why ?? "") && /Call and help them finish/.test(started?.why ?? ""), started?.why ?? "");
+      const finished = card({ early_link: "link_finished" });
+      expect(finished?.badge === "✍️ Application finished — get it signed" && /Call and get it signed/.test(finished.why), `finished: ${finished?.badge}`);
+      expect(card({ early_link: "link_emailed" })?.badge === "📨 Application link emailed — not opened", "emailed, not opened");
+      expect(card({ early_link: "link_not_emailed" })?.badge === "📝 Application started — link not emailed", "started on the website, no email on record");
+      expect(card({ early_link: "link_dead" })?.badge === "📤 Application link expired — send a new one", "dead link");
+      expect(card({ early_link: "link_finished_no_document" })?.badge === "🔧 Application finished — document not made", "finished, no document");
+
+      // Later early stages: the same — and never "send the application" on top of a link.
+      for (const status of ["new", "contacted", "qualifying"]) {
+        for (const v of ["link_emailed", "link_opened", "link_finished", "link_finished_no_document", "link_not_emailed"]) {
+          const c = card({ status, early_link: v });
+          expect(!!c && !/Send the application|make first contact|Qualify this lead/.test(c.badge), `${status}/${v}: got ${c?.badge}`);
+          expect(/^Our record:/.test(c?.why ?? ""), `${status}/${v}: the sentence names whose record it is`);
+        }
+      }
+
+      // The link read FAILED. Not "no link": the card keeps its headline and says we could not tell …
+      const unread = card({ early_link: "link_unreadable" });
+      expect(unread?.badge === "🆕 New lead — make first contact", `unreadable keeps the ordinary headline, got ${unread?.badge}`);
+      expect(/could not read whether this merchant already holds an application link/.test(unread?.why ?? ""), `unreadable must say so: ${unread?.why}`);
+      expect(/could not read whether/.test(card({ status: "contacted", early_link: "link_unreadable" })?.why ?? ""), "contacted + unreadable says so");
+      // … and at qualifying — where the ordinary card IS "send the application" — it stops short of that instruction.
+      const q = card({ status: "qualifying", early_link: "link_unreadable" });
+      expect(q?.badge === "📋 Application is next — check first" && !/Send the application/.test(q.badge), `qualifying + unreadable: ${q?.badge}`);
+      expect(/could not read whether/.test(q?.why ?? "") && !/get the app \+ upload link out/.test(q?.why ?? ""), q?.why ?? "");
+
+      // A new deal that has already been dialled or reached keeps ITS card, with the link's sentence added.
+      const tried = card({ first_attempt_at: "2026-12-30T11:05:00Z", contact_attempts: 2, early_link: "link_opened" });
+      expect(/^📵 Tried 2×/.test(tried?.badge ?? "") && /they opened the application and have not finished it/.test(tried?.why ?? ""), `tried: ${tried?.badge} / ${tried?.why}`);
+      const reached = card({ contacted_at: "2026-12-30T11:10:00Z", early_link: "link_finished" });
+      expect(reached?.badge === "✅ Reached — stage never moved" && /Call and get it signed/.test(reached.why), `reached: ${reached?.why}`);
+      const triedUnread = card({ first_attempt_at: "2026-12-30T11:05:00Z", contact_attempts: 1, early_link: "link_unreadable" });
+      expect(/could not read whether/.test(triedUnread?.why ?? ""), "tried + unreadable says so");
+
+      // early_link is ignored at and after application sent — send_evidence owns that stage.
+      const sent = card({ status: "application_sent", application_sent_at: "2026-12-29T23:42:45Z", early_link: "link_opened" });
+      expect(sent?.badge === "✍️ Chase the signed app", `application_sent ignores early_link, got ${sent?.badge}`);
+      expect(card({ status: "docs_collected", early_link: "link_opened" })?.badge === "📎 Collect the stips", "docs stage ignores early_link");
+    },
+  },
 ];

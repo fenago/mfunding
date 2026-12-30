@@ -15,7 +15,7 @@ import OSNav from "../components/landing/os/OSNav";
 import OSFooter from "../components/landing/os/OSFooter";
 import StartApplicationForm from "../components/application/StartApplicationForm";
 import { useApplicationSendMode } from "../hooks/useApplicationSendMode";
-import type { ApplicationSendMode } from "../lib/applicationSendMode";
+import type { SendModeView } from "../lib/applicationSendMode";
 import { productFromQuery } from "../lib/startApplication";
 
 const BUSINESS_TYPES = ["Retail", "Restaurant", "Construction", "Trucking", "Healthcare", "Auto", "Services", "Other"];
@@ -34,13 +34,15 @@ const EMPTY: FormState = {
 };
 
 /**
- * /apply. While `application_send_mode` is "legacy" — and until the setting has
- * been read, and whenever the read fails — this is the long form below, drawn at
- * once and unchanged. When the setting has moved on (or this browser has opted in
- * from the Application preview page) it is the short start form instead; on a cold
- * load such a visitor sees the long form for a moment first.
+ * /apply. The short start form — the one application's front door, which works
+ * the same in every mode — is what is drawn at once, while the setting is being
+ * read, and whenever it cannot be read. The old long form below is drawn ONLY
+ * when `application_send_mode` was actually READ as "legacy": the team has cut
+ * over, so a failed read must never put the old form back in front of a visitor.
+ * (If the setting is ever moved back to legacy, a cold-load visitor sees the
+ * short form for a moment first.)
  */
-export default function ApplyPage({ mode: fixed }: { mode?: ApplicationSendMode } = {}) {
+export default function ApplyPage({ mode: fixed }: { mode?: SendModeView } = {}) {
   const mode = useApplicationSendMode(fixed);
   return mode === "legacy" ? <LegacyApplyPage /> : <StartApplyPage />;
 }

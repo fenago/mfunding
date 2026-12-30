@@ -60,7 +60,7 @@ import {
 } from "./universalApp/definition.ts";
 import type { FieldDef, UProduct } from "./universalApp/types.ts";
 import {
-  answersForRow, gatesFor, LINK_TTL_DAYS, linkState, linkUrl, NOT_CONFIGURED_MESSAGE, publicGap, publicGapsFor,
+  answersForRow, BEFORE_APPLICATION_SENT, gatesFor, LINK_TTL_DAYS, linkState, linkUrl, NOT_CONFIGURED_MESSAGE, publicGap, publicGapsFor,
   refuse, reply, uproductOf, verifyToken,
   type Db, type Reply, type Row,
 } from "./applicationLink.ts";
@@ -592,7 +592,7 @@ async function finish(
   }
 
   const { data: deal } = link.deal_id
-    ? await db.from("deals").select("id, customer_id, ghl_contact_id").eq("id", link.deal_id).maybeSingle()
+    ? await db.from("deals").select("id, customer_id, ghl_contact_id, deal_type").eq("id", link.deal_id).maybeSingle()
     : { data: null };
   const customerId = (deal?.customer_id as string | null) ?? (link.customer_id as string | null) ?? (row.customer_id as string | null) ?? null;
   // Do Not Contact (and "could not read the flag") stops the hand-off: it emails a document.
@@ -804,6 +804,38 @@ async function finish(
     const { error } = await db.from("mca_applications").update({ merchant_completed_at: stamp }).eq("id", row.id);
     if (error) console.error("[application-page] merchant_completed_at stamp failed:", error.message);
   }
+  // ── STAGE. The application is now out for signature, so the deal belongs at
+  // Application Sent. Before 2026-12-30 nothing moved it here: a merchant who
+  // started on the website and finished everything sat at New Lead with a
+  // document waiting to be signed (MF-2026-0586), and every board that reads the
+  // stage drew a brand-new lead. The staff Send already moves the deal when the
+  // link is emailed (applicationLink.ts); this is the same move for the path
+  // where nobody on staff pressed Send.
+  //   · Forward only, and only from the rungs BEFORE Application Sent. Both
+  //     writes carry the rung in their WHERE, so a deal a person moved, parked or
+  //     closed while GoHighLevel was preparing the document is left where it is.
+  //   · application_sent_at is written only when empty: an earlier send's stamp
+  //     is somebody else's record and stays. No sender is named — the merchant
+  //     did this, not a member of staff.
+  //   · The deals.status trigger keeps the GoHighLevel opportunity in step
+  //     (deal-stage-sync). A stage move sends the merchant no document and no
+  //     email: no GoHighLevel workflow is triggered by Application Sent.
+  //   · A debt-relief (vcf) deal runs a different ladder and is never touched.
+  let stageNote = "";
+  if (deal?.id && str(deal.deal_type) !== "vcf") {
+    const before = [...BEFORE_APPLICATION_SENT];
+    const s1 = await db.from("deals").update({ application_sent_at: stamp })
+      .eq("id", deal.id).in("status", before).is("application_sent_at", null).select("id");
+    if (s1.error) console.error("[application-page] application_sent_at stamp failed:", s1.error.message);
+    const s2 = await db.from("deals").update({ status: "application_sent" })
+      .eq("id", deal.id).in("status", before).select("id");
+    if (s2.error) {
+      console.error("[application-page] stage move to application_sent failed:", s2.error.message);
+      stageNote = ` The deal could NOT be moved to Application Sent (${s2.error.message}) — move it by hand.`;
+    } else if (((s2.data ?? []) as Row[]).length) {
+      stageNote = " The deal was moved to Application Sent.";
+    }
+  }
   if (deal?.id) {
     const { error } = await db.from("activity_log").insert({
       entity_type: "deal", entity_id: deal.id, interaction_type: "note", subject: "application:completed-by-merchant",
@@ -811,7 +843,7 @@ async function finish(
         `${how === "resent_existing" ? "Their existing" : "A"} ${lane === "loan" ? "loan" : "advance"} application document ("${templateName}") ` +
         `${how === "resent_existing" ? "was re-delivered (no new document)" : "was sent for signature"}` +
         `${verification === "unconfirmed" ? " — NOT YET CONFIRMED in GoHighLevel within 15s; check Documents & Contracts" : ""}.` +
-        `${documentId ? ` [document ${documentId}]` : ""}`,
+        `${stageNote}${documentId ? ` [document ${documentId}]` : ""}`,
     });
     if (error) console.warn("[application-page] activity log failed:", error.message);
   }

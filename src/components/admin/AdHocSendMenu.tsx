@@ -27,8 +27,9 @@ import {
 import ApplicationRetireNote from "./ApplicationRetireNote";
 import { createPortal } from "react-dom";
 import { useApplicationSendMode } from "../../hooks/useApplicationSendMode";
-import type { ApplicationSendMode } from "../../lib/applicationSendMode";
+import type { SendModeView } from "../../lib/applicationSendMode";
 import UniversalApplication from "./application/UniversalApplication";
+import { SendModeNote } from "./application/ApplicationDoor";
 
 interface AdhocDocDef {
   key: string;
@@ -51,7 +52,7 @@ interface Props {
    *  bearer links, copyable for texting). */
   ghlContactId?: string | null;
   /** Tests and static renders only — otherwise the `application_send_mode` setting decides. */
-  mode?: ApplicationSendMode;
+  mode?: SendModeView;
 }
 
 type Busy = string | null; // the in-flight item key
@@ -92,7 +93,8 @@ export default function AdHocSendMenu({ dealId, merchantEmail, ghlContactId, mod
   const [open, setOpen] = useState(false);
   // application_send_mode. legacy → the three application items exactly as before.
   // both → one "Application" item, the three fold under "Old send options".
-  // universal → the one item only.
+  // universal → the one item only. A setting that could not be read (or is still
+  // being read) is NOT legacy: the three old items stay hidden and the menu says so.
   const sendMode = useApplicationSendMode(modeOverride);
   const [oldOpen, setOldOpen] = useState(false);
   const [showApplication, setShowApplication] = useState(false);
@@ -329,7 +331,8 @@ export default function AdHocSendMenu({ dealId, merchantEmail, ghlContactId, mod
       {open && (
         <div className="absolute z-30 mt-1 w-72 rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 shadow-lg py-1">
           <p className="px-3 py-1 text-[10px] uppercase tracking-wide text-gray-400">Application</p>
-          {sendMode !== "legacy" && (
+          {sendMode === "unreadable" && <SendModeNote mode={modeOverride} className="block px-3 py-1" />}
+          {sendMode !== "legacy" && sendMode !== "checking" && (
             <button
               type="button"
               className={`${itemCls} font-semibold`}

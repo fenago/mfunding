@@ -7,6 +7,7 @@ import RequestBankStatements from "../RequestBankStatements";
 import QuickAppModal from "../processor/QuickAppModal";
 import { ApplicationDoor } from "../application/ApplicationDoor";
 import { useApplicationSendMode } from "../../../hooks/useApplicationSendMode";
+import { SendModeNote } from "../application/ApplicationDoor";
 import SetterDndButton from "./SetterDndButton";
 import { ensureDealStageAtLeast } from "../../../services/dealService";
 import type { DealWithCustomer } from "../../../types/deals";
@@ -69,6 +70,7 @@ export default function SetterActionRail({
     <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4 space-y-3">
       {/* PRIMARY / headline actions — the fast mandatory-only Quick App beside the
           full application. Same width, side by side. */}
+      <SendModeNote className="block" />
       {sendMode !== "legacy" ? (
         <button
           type="button"

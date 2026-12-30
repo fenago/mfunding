@@ -12,7 +12,7 @@ import {
 import { buildFields, F, LOAN_V1_WORKFLOW_ID, MCA_V2_WORKFLOW_ID } from "./application-fields.ts";
 import { DOC_SEND_USER_ID } from "./applicationDocs.ts";
 import {
-  customerRow, fullApp, getCfg, IDS, linkRow, now, NOW, SECRET, seed, SENSITIVE, stubDb, stubFetch,
+  customerRow, dealRow, fullApp, getCfg, IDS, linkRow, now, NOW, SECRET, seed, SENSITIVE, stubDb, stubFetch,
   type Call, type Row, type StubOptions,
 } from "./applicationLink.testkit.ts";
 import type { UProduct } from "./universalApp/types.ts";
@@ -614,8 +614,9 @@ Deno.test("finish: stamps completion, logs it, pushes the fields — and bank st
     assertEquals(log.entity_type, "deal");
     assertEquals(log.interaction_type, "note");
     assertEquals(log.subject, "application:completed-by-merchant");
-    // finishing does not move the deal's stage
-    assertEquals(db.tables.deals[0].status, "qualifying");
+    // the application is out for signature → the deal is at Application Sent (see the stage tests below)
+    assertEquals(db.tables.deals[0].status, "application_sent");
+    assertMatch(String(log.content), /The deal was moved to Application Sent\./);
     // the response carries nothing sensitive
     assert(!JSON.stringify(r.body).includes(SENSITIVE.ssnDigits) && !JSON.stringify(r.body).includes(SENSITIVE.ssn));
   } finally { net.restore(); }
@@ -719,6 +720,63 @@ Deno.test("a saved second owner prints on the document — every line of the blo
   assertEquals(after.find((f) => f.id === F.additional_owner_cell_phone)?.value, "(305) 555-0142");
   // the fingerprint follows the printed lines, so a changed second owner is a new document, not a reuse
   assert((await documentFieldsFor(db.tables.mca_applications[0], "advance")).hash !== (await documentFieldsFor(fullApp(), "advance")).hash);
+});
+
+// ── finish → stage ───────────────────────────────────────────────────────────
+// The merchant finishing is what puts the application out for signature. A deal
+// that started on the website is at New Lead when that happens.
+const finishWithDeal = async (deal: Row, opts: StubOptions = {}) => {
+  const db = stubDb(open({ deals: [dealRow(deal)] }), opts);
+  const net = stubFetch(GHL_OK);
+  try {
+    const r = await page(db, { token: TOKEN, action: "finish", disclosureInitialed: true }, engine().e);
+    return { r, db, deal: db.tables.deals[0], note: String(db.tables.activity_log[0]?.content ?? "") };
+  } finally { net.restore(); }
+};
+
+Deno.test("finish → stage: a deal before Application Sent moves there, stamped with the moment the document went out and no sender", async () => {
+  for (const status of ["new", "contacted", "qualifying"]) {
+    const { r, deal, note } = await finishWithDeal({ status });
+    assertEquals(r.body.ok, true, status);
+    assertEquals(deal.status, "application_sent", status);
+    assertEquals(deal.application_sent_at, NOW.toISOString(), status);
+    assertEquals(deal.application_sent_by ?? null, null, `${status}: the merchant finished it — no member of staff is named`);
+    assertMatch(note, /The deal was moved to Application Sent\./, status);
+    // nothing about the stage is told to the public page
+    assert(!/stage|application_sent/i.test(JSON.stringify(r.body)), status);
+  }
+});
+
+Deno.test("finish → stage: an earlier send's stamp is kept; a deal at or past Application Sent is not moved, back or forward", async () => {
+  const EARLIER = "2026-12-20T15:00:00.000Z";
+  const kept = await finishWithDeal({ status: "qualifying", application_sent_at: EARLIER });
+  assertEquals([kept.deal.status, kept.deal.application_sent_at], ["application_sent", EARLIER]);
+  for (const status of ["application_sent", "docs_collected", "bank_statements", "submitted_to_funder"]) {
+    const { r, deal, db, note } = await finishWithDeal({ status, application_sent_at: EARLIER });
+    assertEquals(r.body.ok, true, status);
+    assertEquals([deal.status, deal.application_sent_at], [status, EARLIER], status);
+    assertEquals(db.writes.filter((w) => w.table === "deals" && w.matched > 0).length, 0, `${status}: the deal row was written`);
+    assert(!/moved to Application Sent/.test(note), status);
+  }
+});
+
+Deno.test("finish → stage: a parked, closed or debt-relief deal is never moved", async () => {
+  for (const d of [{ status: "nurture" }, { status: "dead" }, { status: "declined" }, { status: "funded" }, { status: "new_distressed", deal_type: "vcf" }, { status: "new", deal_type: "vcf" }] as Row[]) {
+    const { r, deal, db } = await finishWithDeal(d);
+    assertEquals(r.body.ok, true, JSON.stringify(d));
+    assertEquals(deal.status, d.status, JSON.stringify(d));
+    assertEquals(deal.application_sent_at ?? null, null, JSON.stringify(d));
+    assertEquals(db.writes.filter((w) => w.table === "deals" && w.matched > 0).length, 0, JSON.stringify(d));
+  }
+});
+
+Deno.test("finish → stage: a stage write that fails does not undo the finish — the deal's timeline says to move it by hand", async () => {
+  const { r, deal, db, note } = await finishWithDeal({ status: "new" }, { fail: { "deals:update": "deadlock detected" } });
+  assertEquals(r.body.ok, true);
+  assertEquals(db.tables.application_links[0].completed_at, NOW.toISOString());
+  assertEquals(deal.status, "new");
+  assertMatch(note, /could NOT be moved to Application Sent \(deadlock detected\) — move it by hand/);
+  assert(!/was moved to Application Sent/.test(note));
 });
 
 Deno.test("finish: a second finish finds the link claimed and creates nothing", async () => {

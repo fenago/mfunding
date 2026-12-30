@@ -22,6 +22,7 @@ import { readDocsStatus, type GhlDocsStatus } from "@/lib/ghlDocs";
 import { useDealPlaidItem } from "../../hooks/useDealPlaidItem";
 import type { DealWithCustomer } from "../../types/deals";
 import { useApplicationSendMode } from "@/hooks/useApplicationSendMode";
+import { SendModeNote } from "./application/ApplicationDoor";
 import { looksLikeApplication } from "@/lib/applicationDocName";
 import { checklistRowsFor, LEGACY_DOC_ROWS, uProductFor, type ChecklistGroup, type ChecklistRow } from "@/lib/documentChecklistRows";
 import { PRODUCT_LABELS } from "@/lib/universalApp";
@@ -57,7 +58,9 @@ export default function DocumentChecklist({
   useEffect(() => {
     let alive = true;
     const legacy = (note: string | null) => { if (alive) { setRows(LEGACY_DOC_ROWS); setGrouped(false); setRowsNote(note); } };
-    if (sendMode === "legacy") { legacy(null); return; }
+    // Still reading: the standard rows, no claim, until the setting lands.
+    // Could not read: NOT legacy — the product's own list, and the line below says so.
+    if (sendMode === "legacy" || sendMode === "checking") { legacy(null); return; }
     (async () => {
       const { data, error } = await supabase
         .from("mca_applications").select("product_requested").eq("deal_id", deal.id)
@@ -261,6 +264,7 @@ export default function DocumentChecklist({
             </p>
           </div>
         )}
+        <SendModeNote className="block" />
         {rowsNote && <p className="text-[11px] text-gray-600 dark:text-gray-300">{rowsNote}</p>}
         {saveError && <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">Not saved — {saveError}</p>}
         {groups.map((group) => (

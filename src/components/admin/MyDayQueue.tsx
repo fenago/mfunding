@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BoltIcon, ArrowPathIcon, ChevronDownIcon, PhoneIcon, MagnifyingGlassIcon, XMarkIcon, StarIcon as StarOutline } from "@heroicons/react/24/outline";
 import { StarIcon as StarSolid } from "@heroicons/react/24/solid";
-import { isLinkVerdict, LINK_QUEUE_CARD } from "../../lib/applicationSendVerdict";
-import { getOpenDealsForQueue, updateDealStatus, fetchHandoffStates, fetchSendEvidence, fetchDialOrigins, originKeyToLeadSource, setHandoffDropFlag, STIPS_PENDING_STATUSES, type QueueDeal, type HandoffState } from "../../services/dealService";
+import { BEFORE_SEND_STATUSES, EARLY_LINK_CARD, EARLY_LINK_UNREADABLE_NOTE, isLinkVerdict, LINK_QUEUE_CARD } from "../../lib/applicationSendVerdict";
+import { getOpenDealsForQueue, updateDealStatus, fetchHandoffStates, fetchQueueApplicationEvidence, fetchDialOrigins, originKeyToLeadSource, setHandoffDropFlag, STIPS_PENDING_STATUSES, type QueueDeal, type HandoffState } from "../../services/dealService";
 import { useUserProfile } from "../../context/UserProfileContext";
 import { useDealPins } from "../../hooks/useDealPins";
 import useIsProcessor from "../../hooks/useIsProcessor";
@@ -108,6 +108,19 @@ export function classify(deal: QueueDeal, now: number): Urgency | null {
   const subs = deal.submissions ?? [];
   const responded = subs.filter((s) => s.response_at);
   const anyResponded = responded.length > 0;
+
+  // ── A DEAL THAT HAS NOT REACHED "APPLICATION SENT" BUT ALREADY HOLDS A LINK ──
+  // A merchant who starts on the website has an application link while the deal
+  // is still a new lead. Every early-stage card below has to know, or it tells
+  // staff to "make first contact" with — or "send the application" to — someone
+  // who is partway through it (src/lib/applicationSendVerdict.ts owns the words).
+  //   earlyCard  a link exists: this is what the call is about
+  //   earlyNote  a sentence to add to a card that keeps its own headline:
+  //              the link's state, or — when the read FAILED — that we could
+  //              not tell. A failed read is never "no link".
+  const earlyVerdict = BEFORE_SEND_STATUSES.includes(deal.status) && isLinkVerdict(deal.early_link) ? deal.early_link : null;
+  const earlyCard = earlyVerdict && earlyVerdict !== "link_unreadable" ? EARLY_LINK_CARD[earlyVerdict] : null;
+  const earlyNote = earlyCard ? ` ${earlyCard.why}` : earlyVerdict === "link_unreadable" ? ` ${EARLY_LINK_UNREADABLE_NOTE}` : "";
 
   // 0 — a HOT Synergy lead. Top of the board.
   //
@@ -262,7 +275,7 @@ export function classify(deal: QueueDeal, now: number): Urgency | null {
       // The attempt may be a GHL dial the system couldn't grade (no duration recorded),
       // so never assert "nobody picked up" as fact — the owner's PRB call was answered
       // and this card called it a no-answer. State what is KNOWN and how to correct it.
-      why: `You reached out${deal.first_call_due_at && Date.parse(deal.first_attempt_at) <= Date.parse(deal.first_call_due_at) ? " inside the SLA" : ""} — no confirmed conversation logged. If you spoke to them, tap Reached (or Call back and say so). Otherwise try again.`,
+      why: `You reached out${deal.first_call_due_at && Date.parse(deal.first_attempt_at) <= Date.parse(deal.first_call_due_at) ? " inside the SLA" : ""} — no confirmed conversation logged. If you spoke to them, tap Reached (or Call back and say so). Otherwise try again.${earlyNote}`,
       since: deal.last_attempt_at ?? deal.first_attempt_at,
       tone: "amber",
       callWindow: bestTimeToCall(deal),
@@ -284,7 +297,7 @@ export function classify(deal: QueueDeal, now: number): Urgency | null {
     return {
       rank: 3.1,
       badge: "✅ Reached — stage never moved",
-      why: `You spoke to them ${ago(deal.contacted_at, now)} but the deal is still parked in "new". Open it and advance the stage (or park it) so the board tells the truth.`,
+      why: `You spoke to them ${ago(deal.contacted_at, now)} but the deal is still parked in "new". Open it and advance the stage (or park it) so the board tells the truth.${earlyNote}`,
       since: deal.last_attempt_at ?? deal.contacted_at,
       tone: "amber",
       callWindow: bestTimeToCall(deal),
@@ -297,7 +310,7 @@ export function classify(deal: QueueDeal, now: number): Urgency | null {
       return {
         rank: 0,
         badge: "🔴 LIVE TRANSFER — THEY'RE ON THE LINE",
-        why: "The vendor is transferring this merchant to you right now. Take the call — there is no callback window, this is the conversation.",
+        why: `The vendor is transferring this merchant to you right now. Take the call — there is no callback window, this is the conversation.${earlyNote}`,
         since: deal.created_at,
         tone: "red",
         // No countdown, deliberately. Nothing is expiring; they are on the phone.
@@ -335,8 +348,8 @@ export function classify(deal: QueueDeal, now: number): Urgency | null {
       rank: 0,
       badge: dueMs > 0 ? `⏱ REAL-TIME · EMAIL NOW · ${countdown(dueMs)}` : "⏱ REAL-TIME · EMAIL OVERDUE",
       why: dueMs > 0
-        ? `Nobody is on the phone. EMAIL NOW inside the 5-minute window, ${plannedCall ?? (bestTime ? `then call at ${bestTime} — the time they asked for` : "then call them")}.`
-        : `Past the 5-minute email window — send it now, ${plannedCall ?? (bestTime ? `and call at ${bestTime} (their stated time)` : "then call them")}.`,
+        ? `Nobody is on the phone. EMAIL NOW inside the 5-minute window, ${plannedCall ?? (bestTime ? `then call at ${bestTime} — the time they asked for` : "then call them")}.${earlyNote}`
+        : `Past the 5-minute email window — send it now, ${plannedCall ?? (bestTime ? `and call at ${bestTime} (their stated time)` : "then call them")}.${earlyNote}`,
       since: deal.created_at,
       tone: "red",
       countdownDue: isRealtime ? deal.first_call_due_at ?? undefined : undefined,
@@ -425,10 +438,17 @@ export function classify(deal: QueueDeal, now: number): Urgency | null {
   // ages (that hid brand-new leads from the closer AND admins for up to an hour).
   // Temperature only sets the badge/urgency. (Hot leads are caught by rank 0.)
   if (deal.status === "new" && deal.created_at) {
+    // THEY ALREADY HOLD AN APPLICATION LINK (started on the website). This is not
+    // "a new lead": it is a merchant partway through — or finished with — the
+    // application, and the call is about THAT. Rank 5.5: with the warm leads,
+    // still first-touch work (nobody has spoken to them), so it stays in New Work.
+    if (earlyCard) {
+      return { rank: 5.5, badge: earlyCard.badge, why: earlyCard.why, since: deal.created_at, tone: earlyCard.tone };
+    }
     const warm = WARM.has(deal.temperature ?? "");
     return warm
-      ? { rank: 5.5, badge: "🌤️ Warm lead — call now", why: "Purchased/qualified lead — these decay fast, call now.", since: deal.created_at, tone: "amber" }
-      : { rank: 6, badge: "🆕 New lead — make first contact", why: "Newly created lead — make first contact.", since: deal.created_at, tone: "gray" };
+      ? { rank: 5.5, badge: "🌤️ Warm lead — call now", why: `Purchased/qualified lead — these decay fast, call now.${earlyNote}`, since: deal.created_at, tone: "amber" }
+      : { rank: 6, badge: "🆕 New lead — make first contact", why: `Newly created lead — make first contact.${earlyNote}`, since: deal.created_at, tone: "gray" };
   }
   // 6 — CATCH-ALL: any OTHER open deal (terminal statuses are already filtered
   // out upstream in getOpenDealsForQueue) is still being actively worked, so it
@@ -451,8 +471,18 @@ export function classify(deal: QueueDeal, now: number): Urgency | null {
     : (deal.updated_at ?? deal.created_at);
   switch (deal.status) {
     case "contacted":
-      return { rank: 7, badge: "☎️ Qualify this lead", why: "You've made contact — run the 3 qualifiers and move them forward.", since, tone: "blue" };
+      // A link they already hold is the next conversation — qualifying still
+      // happens on that call, but "you have an application open" is the opener.
+      if (earlyCard) return { rank: 7, badge: earlyCard.badge, why: earlyCard.why, since, tone: earlyCard.tone };
+      return { rank: 7, badge: "☎️ Qualify this lead", why: `You've made contact — run the 3 qualifiers and move them forward.${earlyNote}`, since, tone: "blue" };
     case "qualifying":
+      // "Send the application" to a merchant who already has one is a SECOND
+      // application. With a link on record the card follows the link; when the
+      // link read failed, the headline stops short of "send" and says why.
+      if (earlyCard) return { rank: 7, badge: earlyCard.badge, why: earlyCard.why, since, tone: earlyCard.tone };
+      if (earlyVerdict === "link_unreadable") {
+        return { rank: 7, badge: "📋 Application is next — check first", why: `Qualified — the application is the next step. ${EARLY_LINK_UNREADABLE_NOTE}`, since, tone: "amber" };
+      }
       return { rank: 7, badge: "📋 Send the application", why: "Qualified — get the app + upload link out while they're warm.", since, tone: "blue" };
     // ── THE INSTRUCTION HAS TO MATCH WHAT ACTUALLY HAPPENED ──────────────────
     // This case is where a false claim stops being a screen and becomes a phone
@@ -1356,12 +1386,24 @@ export default function MyDayQueue({ onPick }: { onPick: (d: QueueDeal) => void 
         //
         // MERGED ONTO THE DEALS, not held beside them, so classify() stays a pure
         // function of a deal and keeps its exported-for-tests shape.
+        //
+        // AND THE STAGES BEFORE IT. A merchant who starts on the website holds an
+        // application link while the deal is still new / contacted / qualifying,
+        // so those deals are asked about too — the LINK only (no document can
+        // exist yet), in the SAME single link read as the application_sent ids.
+        // A link read that fails marks every one of them "link_unreadable"; a
+        // deal the read answered "no link" for is left untouched.
         const appIds = d.filter((x) => x.status === "application_sent").map((x) => x.id);
-        if (appIds.length > 0) {
-          void fetchSendEvidence(appIds).then((ev) => {
-            if (ev.size === 0) return; // asked and got nothing → leave undefined
+        const earlyIds = d.filter((x) => BEFORE_SEND_STATUSES.includes(x.status)).map((x) => x.id);
+        if (appIds.length > 0 || earlyIds.length > 0) {
+          void fetchQueueApplicationEvidence(appIds, earlyIds).then(({ send, early }) => {
+            if (send.size === 0 && early.size === 0) return; // nothing to add → leave undefined
             setDeals((prev) =>
-              prev.map((x) => (ev.has(x.id) ? { ...x, send_evidence: ev.get(x.id) } : x)),
+              prev.map((x) => {
+                const s = send.get(x.id);
+                const e = early.get(x.id);
+                return s === undefined && e === undefined ? x : { ...x, ...(s !== undefined ? { send_evidence: s } : {}), ...(e !== undefined ? { early_link: e } : {}) };
+              }),
             );
           });
         }

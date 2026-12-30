@@ -32,6 +32,8 @@ import { useSession } from "../../context/SessionContext";
 import { getMatchingLendersRead } from "../../services/lenderMatchingService";
 import { availabilityOptionsFor, getFunderAvailability } from "../../services/funderAvailability";
 import { useApplicationSendMode } from "@/hooks/useApplicationSendMode";
+import { sendModeUnreadableLine } from "@/lib/applicationSendMode";
+import { SendModeNote } from "./application/ApplicationDoor";
 import { evaluateSubmitGates } from "@/lib/submitGates";
 import { looksLikeApplication } from "@/lib/applicationDocName";
 import SubmitGatesPanel from "./funder/SubmitGates";
@@ -377,9 +379,11 @@ function methodBadge(m: Method) {
 
 export default function FunderPicker({ deal }: { deal: DealWithCustomer }) {
   const { session } = useSession();
-  // ── The new application's submit rules. "legacy" (the default, and what an
-  // unreadable setting means) changes nothing in this panel: no extra read, no
-  // gate, the advance-only funder list, photo ID still a required stip. ──
+  // ── The new application's submit rules. A setting READ as "legacy" changes
+  // nothing in this panel: no extra read, no gate, the advance-only funder list,
+  // photo ID still a required stip. A setting still being read, or one that could
+  // not be read, is NOT legacy: the gates hold (nothing is cleared on a guess)
+  // and the panel says the setting could not be read. ──
   const sendMode = useApplicationSendMode();
   const gated = sendMode !== "legacy";
   const { reads: gateReads, reload: reloadGates } = useSubmitGateReads(deal.id, gated, withheldFields(deal).length > 0);
@@ -927,6 +931,8 @@ export default function FunderPicker({ deal }: { deal: DealWithCustomer }) {
   function gatesFor(ids: string[]) {
     if (!gated) return evaluateSubmitGates({ mode: "legacy", run: { ok: true, value: null }, attempt: { ok: true, value: null }, overrides: { ok: true, value: [] } });
     if (!gateReads) return null;
+    // No mode was read → no verdict. gatesHold treats null as "not cleared".
+    if (sendMode === "checking" || sendMode === "unreadable") return null;
     return evaluateSubmitGates({
       mode: sendMode, ...gateReads, lenderIds: ids,
       lenderNames: Object.fromEntries(matches.map((m) => [m.id, m.company_name])),
@@ -2058,6 +2064,11 @@ export default function FunderPicker({ deal }: { deal: DealWithCustomer }) {
             </div>
           )}
 
+          {sendMode === "unreadable" && (
+            <p className="rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 dark:border-amber-700 dark:bg-amber-950">
+              <SendModeNote /> <span className="text-[11px] text-amber-800 dark:text-amber-200">Until it can be read, nothing can be submitted to a funder from this panel.</span>
+            </p>
+          )}
           {gated && <SubmitGatesPanel dealId={deal.id} result={gateResult} onRecorded={reloadGates} />}
 
           <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -2377,7 +2388,7 @@ export default function FunderPicker({ deal }: { deal: DealWithCustomer }) {
                 {previewSendable.length} email{previewSendable.length === 1 ? "" : "s"}
                 {previewPortalOnly.length > 0 ? ` · ${previewPortalOnly.length} portal` : ""}
                 {!signedAppInApp && <span className="text-rose-500"> · upload the signed application first</span>}
-                {gatesHold && <span className="text-rose-500"> · {gateResult ? gateResult.refusals.join(" ") : "still checking the statements and the Product Fit result"}</span>}
+                {gatesHold && <span className="text-rose-500"> · {gateResult ? gateResult.refusals.join(" ") : sendMode === "unreadable" ? sendModeUnreadableLine() : "still checking the statements and the Product Fit result"}</span>}
               </span>
               <div className="flex items-center gap-2">
                 <button type="button" onClick={() => { setPreviewOpen(false); setArmedSend(false); }} className="text-[12px] text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 inline-flex items-center gap-1">

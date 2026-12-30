@@ -79,8 +79,9 @@ Deno.serve(async (req) => {
   if (!cfg) return json({ ok: false, error: `GHL not configured: ${cfgErr ?? "missing credentials"}` }, 502);
 
   // ── Delegate the entire send to the shared single-source orchestration. ──
-  // Legacy: the 04B prefill, as before. Otherwise the merchant's application link
-  // (applicationCutover.ts) — the 04B workflow is retired outside legacy.
+  // A READ "legacy": the 04B prefill, as before. "both" / "universal": the
+  // merchant's application link (applicationCutover.ts) — the 04B workflow is
+  // retired outside legacy. A mode that cannot be read sends nothing and says so.
   const r = await sendApplicationForContact({ db, secret: Deno.env.get("APPLICATION_LINK_SECRET") ?? null }, cfg, contactId);
   const { status, ...bodyOut } = r;
   return json(bodyOut, status);

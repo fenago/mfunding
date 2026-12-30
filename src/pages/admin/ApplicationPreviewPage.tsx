@@ -8,16 +8,25 @@ import ApplicationPreview from "@/components/admin/applicationPreview/Applicatio
 import { loadDealCopy } from "@/components/admin/applicationPreview/loadDealCopy";
 import { useUserProfile } from "@/context/UserProfileContext";
 import { useState } from "react";
-import { setThisBrowserMode, thisBrowserMode } from "@/hooks/useApplicationSendMode";
+import { setThisBrowserMode, thisBrowserMode, useApplicationSendModeTeam } from "@/hooks/useApplicationSendMode";
+import { sendModeUnreadableLine } from "@/lib/applicationSendMode";
 
 /** Turns the new application on for real deals in THIS browser only, ahead of the team. */
 function TryItHere() {
   const [on, setOn] = useState(thisBrowserMode() !== null);
+  // The TEAM setting as read (never a guess) — it decides whether this switch still does anything.
+  const team = useApplicationSendModeTeam();
   return (
     <div className="mx-auto mb-4 max-w-6xl rounded-xl border border-sky-300 bg-sky-50 p-4 text-sm text-sky-950 dark:border-sky-700 dark:bg-sky-900/20 dark:text-sky-100">
       <div className="font-semibold">Use the new application on real deals — this browser only</div>
       <p className="mt-1">
-        {on
+        {team === "universal"
+          ? "The team setting reads “universal”: every application button already opens the new application and the old ways to send are retired. This switch changes nothing while that holds."
+          : team === "checking"
+          ? "Reading the team setting…"
+          : team === "unreadable"
+          ? sendModeUnreadableLine()
+          : on
           ? "On. Wherever a deal shows an application button, it now opens the new application for you. The old ways to send are still there under “Old send options”. Nobody else's screen has changed."
           : "Off. Turn it on to use the new application on real deals from this browser, before it is switched on for the team."}
       </p>

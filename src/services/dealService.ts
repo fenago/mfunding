@@ -3,7 +3,7 @@ import { mustWrite, tryWrite } from "@/supabase/writes";
 import { parseEdgeError } from "../lib/edgeError";
 import { readLinkBoards } from "../hooks/useApplicationLinkBoards";
 import type { LinkBoard } from "../lib/applicationLinkBoard";
-import { sendVerdictWithLink } from "../lib/applicationSendVerdict";
+import { linkVerdictBeforeSend, sendVerdictWithLink, type LinkVerdict } from "../lib/applicationSendVerdict";
 import type {
   Deal,
   DealWithCustomer,
@@ -136,6 +136,16 @@ export interface QueueDeal extends DealWithCustomer {
    */
   send_evidence?: string | null;
   /**
+   * For a deal BEFORE "application sent" (new / contacted / qualifying): how far
+   * the merchant got with an application LINK they already hold — typically one
+   * they started on the website. From `fetchQueueApplicationEvidence().early`.
+   *
+   *   undefined          nobody asked, or the read came back and there is no link
+   *   "link_unreadable"  the read failed — NOT "no link"; the card must say so
+   *   anything else      a link exists; the card follows it
+   */
+  early_link?: LinkVerdict | null;
+  /**
    * The TRACED lead origin, as a `deals.lead_source`-compatible key, from
    * `_origin_key_for_contact()`. Set only where it is BETTER than the column:
    * `deals.lead_source = 'ghl_other'` means "the CRM does not know", and 57 of 58
@@ -183,39 +193,67 @@ export async function fetchDialOrigins(contactIds: string[]): Promise<Map<string
 }
 
 /**
- * Send evidence for a set of deals, keyed by deal id — the DOCUMENT verdict
- * (deal_application_status) and the application LINK (one batched read of
- * deal_application_link_status), combined by sendVerdictWithLink().
+ * What My Day needs to know about the application, for the whole queue:
  *
- * Two requests for the whole queue, never one per deal.
+ *   send   deal id → the send verdict, for deals AT "application sent": the
+ *          DOCUMENT verdict (deal_application_status) combined with the
+ *          application LINK by sendVerdictWithLink().
+ *   early  deal id → the link verdict, for deals BEFORE "application sent"
+ *          (new / contacted / qualifying). A merchant who starts on the website
+ *          holds a link while their deal is still a new lead; without this the
+ *          queue tells staff to "make first contact" with — or "send the
+ *          application" to — someone who is partway through it.
  *
- * A failed DOCUMENT read returns an EMPTY map (every caller reads `undefined` —
- * "we didn't ask"). A failed LINK read does not: it turns each `never_sent` into
- * `link_unreadable`, because a link send leaves no document until the merchant
- * finishes, and "never sent" may only be said when the link read came back and
- * says there is no link.
+ * Two requests for the whole queue, never one per deal: one document read
+ * (only the "application sent" ids — it is the only stage it means anything
+ * for) and ONE link read covering both sets.
+ *
+ * UNREADABLE IS NOT "NO LINK".
+ *   · A failed DOCUMENT read leaves `send` EMPTY (every caller reads `undefined`
+ *     — "we didn't ask").
+ *   · A failed LINK read turns each `never_sent` into `link_unreadable`, and
+ *     gives EVERY early deal `link_unreadable` — the card then says it could not
+ *     tell, rather than issuing a send instruction on a guess.
+ *   · An early deal the link read answered "no link" for is simply absent from
+ *     `early`.
  */
-export async function fetchSendEvidence(dealIds: string[]): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
-  if (dealIds.length === 0) return out;
-  const [{ data, error }, links] = await Promise.all([
-    supabase.rpc("deal_application_status", { p_deal_ids: dealIds }),
-    readLinkBoards(dealIds),
+export async function fetchQueueApplicationEvidence(
+  sentIds: string[],
+  earlyIds: string[],
+): Promise<{ send: Map<string, string>; early: Map<string, LinkVerdict> }> {
+  const send = new Map<string, string>();
+  const early = new Map<string, LinkVerdict>();
+  const linkIds = [...new Set([...sentIds, ...earlyIds])];
+  if (linkIds.length === 0) return { send, early };
+  const [doc, links] = await Promise.all([
+    sentIds.length > 0
+      ? supabase.rpc("deal_application_status", { p_deal_ids: sentIds })
+      : Promise.resolve({ data: [] as unknown[], error: null }),
+    readLinkBoards(linkIds),
   ]);
-  if (error) {
-    console.error("Error fetching send evidence:", error);
-    return out;
+  const boardFor = (id: string): LinkBoard =>
+    links.kind === "ready" ? links.byDeal.get(id) ?? { kind: "checking" } : links;
+  for (const id of earlyIds) {
+    const v = linkVerdictBeforeSend(boardFor(id));
+    if (v) early.set(id, v);
+  }
+  if (doc.error) {
+    console.error("Error fetching send evidence:", doc.error);
+    return { send, early };
   }
   type Row = { deal_id: string; send_evidence: string | null; app_sent_at: string | null; born_at_application_sent: boolean | null };
-  for (const r of (data as Row[] | null) ?? []) {
+  for (const r of (doc.data as Row[] | null) ?? []) {
     if (!r.send_evidence) continue;
-    const board: LinkBoard =
-      links.kind === "ready" ? links.byDeal.get(r.deal_id) ?? { kind: "checking" } : links;
     // A phantom stamp is not a send, so it is not an old-flow send to compare the link against.
     const oldSentAt = r.born_at_application_sent ? null : r.app_sent_at;
-    out.set(r.deal_id, sendVerdictWithLink(r.send_evidence, board, oldSentAt));
+    send.set(r.deal_id, sendVerdictWithLink(r.send_evidence, boardFor(r.deal_id), oldSentAt));
   }
-  return out;
+  return { send, early };
+}
+
+/** Send evidence for deals at "application sent" only — see fetchQueueApplicationEvidence(). */
+export async function fetchSendEvidence(dealIds: string[]): Promise<Map<string, string>> {
+  return (await fetchQueueApplicationEvidence(dealIds, [])).send;
 }
 
 // Terminal / done statuses the "My Day" queue never surfaces (both pipelines).

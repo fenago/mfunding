@@ -25,7 +25,7 @@
 // submit-to-funders. voided-check and conditional docs never flip readiness.
 import supabase from "../supabase";
 import type { DealWithCustomer } from "../types/deals";
-import type { ApplicationSendMode } from "@/lib/applicationSendMode";
+import type { SendModeView } from "@/lib/applicationSendMode";
 import { programProductTypeFor } from "@/lib/submitGates";
 
 export type FunderTier = "fits_ready" | "out_of_box" | "waiting_docs";
@@ -399,14 +399,15 @@ export const PROGRAM_PRODUCT_LABELS: Record<string, string> = {
 
 /**
  * The options for a deal under the new application, plus the sentence to show
- * beside the list. In legacy it returns no options and no sentence, and reads
- * nothing. The product is `mca_applications.product_requested` on the deal's
+ * beside the list. In legacy — a setting that was READ as legacy — it returns no
+ * options and no sentence, and reads nothing. A setting still being read, or one
+ * that could not be read, is not legacy: the product check runs. The product is `mca_applications.product_requested` on the deal's
  * newest application; when that cannot be read, or names no product we know,
  * the advance programs are used AND THE SENTENCE SAYS SO — it is never passed
  * off as the application having asked for an advance.
  */
 export async function availabilityOptionsFor(
-  dealId: string, mode: ApplicationSendMode,
+  dealId: string, mode: SendModeView,
 ): Promise<{ opts: AvailabilityOptions | undefined; note: string | null; unreadable: boolean }> {
   if (mode === "legacy") return { opts: undefined, note: null, unreadable: false };
   const { data, error } = await supabase

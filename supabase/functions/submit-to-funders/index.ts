@@ -28,6 +28,7 @@ import { repairMojibake, safeAttachmentName, sha256Hex } from "../_shared/filena
 import {
   evaluateSubmitGates, type OverrideRow, type Read, type SubmitGateMode, type SubmitGateResult, type UwAttemptRow, type UwRunRow,
 } from "../_shared/submitGates.ts";
+import { parseSendModeRow } from "../_shared/applicationSendMode.ts";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -843,18 +844,30 @@ Deno.serve(async (req) => {
   //   4. Bank numbers, voided check and photo ID belong to the Fund step and
   //      never hold up a submission (see the stips guard below).
   //
-  // ALL OF IT IS OFF IN LEGACY MODE. `application_send_mode` is read here, and a
-  // read that fails, a missing row or an unexpected value is "legacy" — the same
-  // rule the screens use (src/lib/applicationSendMode.ts): the old process is
-  // the one known to work, so nothing changes on a guess. In legacy NOT ONE of
-  // the reads below runs and no branch below behaves differently.
+  // ALL OF IT IS OFF IN LEGACY MODE — a "legacy" that was actually READ. In
+  // legacy NOT ONE of the reads below runs and no branch below behaves
+  // differently.
+  //
+  // A SETTING THAT CANNOT BE READ IS NOT LEGACY (2026-12-30, after the cutover).
+  // It used to be: a failed read, a missing row or an unexpected value quietly
+  // switched every gate below OFF, so a file with no statements could go to a
+  // funder because one settings read timed out. Now the request stops and says
+  // the setting could not be read. Nothing is previewed as cleared, nothing is
+  // submitted.
   //
   // The rules themselves are _shared/submitGates.ts — the same file, byte for
   // byte, that the Submit panel renders from, so the screen and this refusal
   // cannot disagree.
   const { data: modeRow, error: modeErr } = await db
     .from("platform_settings").select("value").eq("key", "application_send_mode").maybeSingle();
-  const teamMode = !modeErr && (modeRow?.value === "both" || modeRow?.value === "universal") ? (modeRow.value as SubmitGateMode) : "legacy";
+  const modeRead = parseSendModeRow(modeRow as { value?: unknown } | null, modeErr);
+  if (!modeRead.ok) {
+    return json({
+      error: `We could not read which application the team is using — ${modeRead.why} — so the submission rules could not be checked. Nothing was submitted. Try again in a minute; if it keeps happening, tell an admin.`,
+      reason: "mode_unreadable",
+    }, 503);
+  }
+  const teamMode: SubmitGateMode = modeRead.mode;
   const gateMode: SubmitGateMode = teamMode !== "legacy" ? teamMode : payload.enforceSubmitGates === true ? "both" : "legacy";
   const gated = gateMode !== "legacy";
   let submitGates: SubmitGateResult = evaluateSubmitGates({

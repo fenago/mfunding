@@ -21,8 +21,11 @@
 //     An admin may confirm the count by hand; a hand-confirmed 3 is still refused.
 //   • "we could not read our own rows" → says so, in those words.
 //
-// Legacy mode ("legacy", or a setting that could not be read) enforces nothing:
-// `enforced` is false and there are no gates, so no screen and no send changes.
+// Legacy mode — a "legacy" that was READ — enforces nothing: `enforced` is false
+// and there are no gates, so no screen and no send changes. A setting that could
+// NOT be read never reaches this file as "legacy": the Submit panel holds the
+// submission and submit-to-funders refuses it, both saying the setting could not
+// be read (2026-12-30).
 
 export const STATEMENT_MONTHS_REQUIRED = 4;
 

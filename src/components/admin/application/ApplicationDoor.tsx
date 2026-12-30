@@ -9,13 +9,31 @@
 //              screens sit under a quiet "Old send options".
 //   universal  only the one application.
 //
-// The mode is the `application_send_mode` setting; unreadable means legacy
-// (src/lib/applicationSendMode.ts).
+// The mode is the `application_send_mode` setting. A setting that could not be
+// read is NOT legacy (src/lib/applicationSendMode.ts): no old send control is
+// drawn, the one application stays reachable (it does not depend on the mode),
+// and the screen says the setting could not be read. While the read is still out
+// nothing old is drawn either.
 import { useState, type ReactNode } from "react";
 import { DocumentTextIcon } from "@heroicons/react/24/outline";
-import { useApplicationSendMode } from "@/hooks/useApplicationSendMode";
-import type { ApplicationSendMode } from "@/lib/applicationSendMode";
+import { useApplicationSendModeRead } from "@/hooks/useApplicationSendMode";
+import { sendModeUnreadableLine, type SendModeView } from "@/lib/applicationSendMode";
 import UniversalApplication, { type OldOption } from "./UniversalApplication";
+
+/**
+ * The line a screen prints when the application setting could not be read.
+ * Renders nothing in every other case — so it can sit next to any send control.
+ * `mode` is for a caller that already holds the mode (and for static renders).
+ */
+export function SendModeNote({ mode, className = "" }: { mode?: SendModeView; className?: string }) {
+  const read = useApplicationSendModeRead(mode);
+  if (read.state !== "unreadable") return null;
+  return (
+    <span role="status" data-send-mode="unreadable" className={`text-[11px] font-semibold text-amber-700 dark:text-amber-300 ${className}`}>
+      {sendModeUnreadableLine(read.why)}
+    </span>
+  );
+}
 
 /**
  * Stands where an application modal is rendered.
@@ -43,12 +61,21 @@ export function ApplicationDoor({
   onSaved?: () => void;
   /** Runs when the application closes after a send — the page's own "close, refresh, move the stage". */
   onSent?: () => void;
-  mode?: ApplicationSendMode;
+  mode?: SendModeView;
 }) {
-  const mode = useApplicationSendMode(modeOverride);
+  const read = useApplicationSendModeRead(modeOverride);
+  const mode: SendModeView = read.state === "ok" ? read.mode : read.state;
   const [showOld, setShowOld] = useState(false);
-  if (mode === "legacy" || showOld) return <>{legacy}</>;
+  // Still reading: neither modal yet (the old one must not open on a guess).
+  if (mode === "checking") return null;
+  if (mode === "legacy" || (mode === "both" && showOld)) return <>{legacy}</>;
   return (
+    <>
+    {read.state === "unreadable" && (
+      <div role="status" data-send-mode="unreadable" className="fixed left-1/2 top-2 z-[1000] max-w-[92vw] -translate-x-1/2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 shadow dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
+        {sendModeUnreadableLine(read.why)}
+      </div>
+    )}
     <UniversalApplication
       dealId={dealId}
       onClose={onClose}
@@ -56,6 +83,7 @@ export function ApplicationDoor({
       onSent={onSent}
       oldOptions={mode === "both" ? [{ label: legacyLabel, onOpen: () => setShowOld(true) }, ...extraOld] : []}
     />
+    </>
   );
 }
 
@@ -64,12 +92,16 @@ export function ApplicationDoor({
  *   legacy     → the old buttons, untouched (no wrapper element).
  *   both       → `primary`, then the old buttons folded under "Old send options".
  *   universal  → `primary` only.
+ *   checking   → nothing yet (no old button on a guess).
+ *   unreadable → `primary` and the could-not-read line; never the old buttons.
  */
-export function OldSendOptions({ mode, primary, children, className = "" }: { mode: ApplicationSendMode; primary?: ReactNode; children: ReactNode; className?: string }) {
+export function OldSendOptions({ mode, primary, children, className = "" }: { mode: SendModeView; primary?: ReactNode; children: ReactNode; className?: string }) {
   if (mode === "legacy") return <>{children}</>;
+  if (mode === "checking") return null;
   return (
     <>
       {primary}
+      {mode === "unreadable" && <SendModeNote className="w-full" />}
       {mode === "both" && (
         <details className={`w-full ${className}`}>
           <summary className="cursor-pointer text-[11px] font-semibold text-gray-500 dark:text-gray-400">Old send options</summary>

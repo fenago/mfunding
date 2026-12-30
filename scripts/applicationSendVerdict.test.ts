@@ -10,7 +10,10 @@
 // Fixtures are invented; no merchant data.
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { linkBadge, linkBoardsFromStatusRows, type LinkBoard } from "../src/lib/applicationLinkBoard.ts";
-import { isLinkVerdict, LINK_QUEUE_CARD, LINK_VERDICTS, sendVerdictWithLink } from "../src/lib/applicationSendVerdict.ts";
+import {
+  BEFORE_SEND_STATUSES, EARLY_LINK_CARD, EARLY_LINK_UNREADABLE_NOTE, isLinkVerdict, LINK_QUEUE_CARD, LINK_VERDICTS,
+  linkVerdictBeforeSend, sendVerdictWithLink,
+} from "../src/lib/applicationSendVerdict.ts";
 
 const NOW = Date.parse("2026-12-30T12:00:00Z");
 const NO_LINK = { has_link: false, emailed: false, sent_to_email: null, sent_at: null, expires_at: null, revoked_at: null, first_opened_at: null, open_count: null, completed_at: null, document_id: null, created_at: null };
@@ -128,4 +131,43 @@ Deno.test("every link verdict has a card; none of them tells anyone to send a se
   for (const v of ["has_evidence", "never_sent", "unknown_stale", "unknown_unreadable", null, undefined, ""]) {
     assertEquals(isLinkVerdict(v), false);
   }
+});
+
+// ── Before "application sent": the link alone ────────────────────────────────
+Deno.test("before send: no link read back is undefined; a read that failed, is still out, or never answered is 'link_unreadable' — never 'no link'", () => {
+  assertEquals(linkVerdictBeforeSend(NONE), undefined);
+  assertEquals(linkVerdictBeforeSend({ kind: "checking" }), "link_unreadable");
+  assertEquals(linkVerdictBeforeSend({ kind: "unreadable", why: "permission denied" }), "link_unreadable");
+  assertEquals(linkVerdictBeforeSend(undefined), "link_unreadable");
+  assertEquals(linkVerdictBeforeSend(null), "link_unreadable");
+  // a deal the status read did not answer for
+  assertEquals(linkVerdictBeforeSend(boards([], ["d"])!.get("d")), "link_unreadable");
+});
+
+Deno.test("before send: a link says how far the merchant got, furthest step first", () => {
+  assertEquals(linkVerdictBeforeSend(one()), "link_emailed");
+  assertEquals(linkVerdictBeforeSend(one({ first_opened_at: "2026-12-30T01:00:00Z", open_count: 2 })), "link_opened");
+  assertEquals(linkVerdictBeforeSend(one({ completed_at: "2026-12-30T02:00:00Z", document_id: "doc_1" })), "link_finished");
+  assertEquals(linkVerdictBeforeSend(one({ completed_at: "2026-12-30T02:00:00Z" })), "link_finished_no_document");
+  // started on the website: a link with no email on record
+  assertEquals(linkVerdictBeforeSend(one({ emailed: false, sent_at: null, sent_to_email: null })), "link_not_emailed");
+  assertEquals(linkVerdictBeforeSend(one({ emailed: false, sent_at: null, sent_to_email: null, first_opened_at: "2026-12-30T01:00:00Z" })), "link_opened");
+  assertEquals(linkVerdictBeforeSend(one({ revoked_at: "2026-12-30T01:00:00Z" })), "link_dead");
+  assertEquals(linkVerdictBeforeSend(one({ expires_at: "2026-12-30T00:00:00Z", first_opened_at: "2026-12-29T23:50:00Z" })), "link_dead");
+  // finished wins over a later expiry
+  assertEquals(linkVerdictBeforeSend(one({ completed_at: "2026-12-29T23:55:00Z", document_id: "doc_1", expires_at: "2026-12-30T00:00:00Z" })), "link_finished");
+});
+
+Deno.test("before send: every link state has a card that names our record; only a dead or un-emailed link says to send; unreadable has no card, only a note", () => {
+  for (const v of LINK_VERDICTS) {
+    if (v === "link_unreadable") continue;
+    const card = EARLY_LINK_CARD[v];
+    assert(card.badge && /^Our record:/.test(card.why), v);
+    assert(!/first contact|Send the application\b/.test(card.badge), v);
+    const saysSend = /send a new link|email the link/i.test(card.why);
+    assertEquals(saysSend, v === "link_dead" || v === "link_not_emailed", v);
+  }
+  assert(!("link_unreadable" in EARLY_LINK_CARD));
+  assert(/could not read whether this merchant already holds an application link/.test(EARLY_LINK_UNREADABLE_NOTE));
+  assertEquals([...BEFORE_SEND_STATUSES], ["new", "contacted", "qualifying"]);
 });

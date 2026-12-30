@@ -11,7 +11,7 @@
 // Compliance: MCA = purchase of future receivables, NOT a loan. This module only
 // transports data into GHL merge fields; it makes no product claims.
 
-import { readApplicationSendMode } from "./applicationSendMode.ts";
+import { modeUnreadableMessage, readApplicationSendMode } from "./applicationSendMode.ts";
 import {
   ghlFetch, getContact, listCustomFields, updateContactCustomFields,
   addContactTags, lastEmailFailure, bounceMessage,
@@ -935,7 +935,12 @@ export async function sendPrefillApplication(
   // touching GoHighLevel. Its callers route to the application link instead
   // (applicationCutover.ts sendApplicationForContact); this is the backstop for
   // any caller that does not.
-  if ((await readApplicationSendMode(db)) !== "legacy") {
+  // A setting that could not be read is NOT legacy: refuse and say so.
+  const modeRead = await readApplicationSendMode(db);
+  if (!modeRead.ok) {
+    return { ...base, ok: false, status: 409, verification: "unconfirmed", error: `${modeUnreadableMessage(modeRead.why)} The application was NOT sent.` };
+  }
+  if (modeRead.mode !== "legacy") {
     return {
       ...base, ok: false, status: 409, verification: "unconfirmed",
       error: "The pre-filled 04B application is retired — applications now go out as the merchant's application link. The application was NOT sent.",

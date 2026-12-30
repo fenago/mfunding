@@ -22,7 +22,7 @@
 // Automation facts were checked against docs/data/ghl-workflow-inventory-2026-12-29.md
 // and the edge functions. Do not write a reminder, a sequence or a workflow name
 // here that the inventory does not show.
-import type { ApplicationSendMode } from "../lib/applicationSendMode";
+import type { SendModeView } from "../lib/applicationSendMode";
 
 export type StepTone = "leak" | "win" | "branch" | "speed";
 
@@ -1207,13 +1207,17 @@ export const getPlaybook = (id: string) => PLAYBOOKS.find((p) => p.id === id);
  *                     is returned as the SAME object, so legacy is unchanged.
  *   both / universal  `universalOnly` steps are in, and each step's `universal`
  *                     block replaces the fields it names.
+ *   checking / unreadable   the same as universal. The team has cut over, so a
+ *                     setting that could not be read never puts the OLD steps
+ *                     back on screen; the send controls beside the steps print
+ *                     the could-not-read line (SendModeNote).
  *
  * A one-application-only step takes the number of the step it is written in
  * front of, and every later step moves up one — so no two steps share a number.
  * (The page keys a step's saved "collected" ticks by step number, so ticks made
  * on a later step in one process do not carry to the other.)
  */
-export function stepsForMode(steps: PlaybookStep[], mode: ApplicationSendMode): PlaybookStep[] {
+export function stepsForMode(steps: PlaybookStep[], mode: SendModeView): PlaybookStep[] {
   if (mode === "legacy") {
     // Untouched: the same objects, the same numbers.
     return steps.some((s) => s.universalOnly) ? steps.filter((s) => !s.universalOnly) : steps;
@@ -1230,7 +1234,7 @@ export function stepsForMode(steps: PlaybookStep[], mode: ApplicationSendMode): 
   });
 }
 
-export function playbookForMode(pb: Playbook, mode: ApplicationSendMode): Playbook {
+export function playbookForMode(pb: Playbook, mode: SendModeView): Playbook {
   const steps = stepsForMode(pb.steps, mode);
   return steps.length === pb.steps.length && steps.every((s, i) => s === pb.steps[i]) ? pb : { ...pb, steps };
 }

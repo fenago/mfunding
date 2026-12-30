@@ -20,7 +20,7 @@ import {
   STORED_FIELDS,
   withOnFileSsn,
 } from "../src/lib/universalAppStorage.ts";
-import { parseApplicationSendMode } from "../src/lib/applicationSendMode.ts";
+import { parseApplicationSendMode, sendModeUnknown, sendModeUnreadableLine, sendModeView } from "../src/lib/applicationSendMode.ts";
 
 const FAKE_SSN = "900-00-4321"; // 9xx area numbers are never issued
 
@@ -164,16 +164,36 @@ Deno.test("what is on file for an SSN feeds the rules without the number: last f
   assert(!("owner_ssn" in withOnFileSsn({}, {})));
 });
 
-Deno.test("send mode: only a readable legacy / both / universal counts — everything else is legacy", () => {
+// Seen red 2026-12-30: with the old parser (unreadable/absent → mode "legacy") every
+// assertion below on `mode: null` / "unreadable" failed; and with sendModeView made to
+// return "legacy" for a failed read, the "never a mode" loop failed.
+Deno.test("send mode: only a READ legacy / both / universal is a mode — unreadable and absent are never legacy", () => {
   assertEquals(parseApplicationSendMode({ value: "both" }, null), { mode: "both", status: "ok" });
   assertEquals(parseApplicationSendMode({ value: "universal" }, null).mode, "universal");
   assertEquals(parseApplicationSendMode({ value: "legacy" }, null).mode, "legacy");
-  assertEquals(parseApplicationSendMode(null, null), { mode: "legacy", status: "absent" });
+  const absent = parseApplicationSendMode(null, null);
+  assertEquals([absent.mode, absent.status], [null, "absent"]);
   for (const bad of [{ value: "BOTH" }, { value: { mode: "both" } }, { value: true }, {}]) {
     const r = parseApplicationSendMode(bad, null);
-    assertEquals([r.mode, r.status], ["legacy", "unreadable"]);
+    assertEquals([r.mode, r.status], [null, "unreadable"]);
   }
-  // A failed read is legacy even if a row somehow came with it.
+  // A failed read is unreadable even if a row somehow came with it — and carries the reason.
   const failed = parseApplicationSendMode({ value: "universal" }, { message: "timeout" });
-  assertEquals([failed.mode, failed.status], ["legacy", "unreadable"]);
+  assertEquals([failed.mode, failed.status, failed.status !== "ok" && failed.why], [null, "unreadable", "timeout"]);
+});
+
+Deno.test("send mode: what a screen branches on is never a mode unless one was read", () => {
+  assertEquals(sendModeView(null), "checking");
+  assertEquals(sendModeView(undefined), "checking");
+  assertEquals(sendModeView(parseApplicationSendMode({ value: "legacy" }, null)), "legacy");
+  assertEquals(sendModeView(parseApplicationSendMode({ value: "universal" }, null)), "universal");
+  for (const r of [parseApplicationSendMode(null, null), parseApplicationSendMode({ value: "x" }, null), parseApplicationSendMode({ value: "legacy" }, { message: "boom" })]) {
+    assertEquals(sendModeView(r), "unreadable");
+    assert(sendModeUnknown(sendModeView(r)));
+  }
+  assert(sendModeUnknown("checking") && !sendModeUnknown("legacy") && !sendModeUnknown("both") && !sendModeUnknown("universal"));
+  // The printed line gives the reason, says nothing was sent, and never names a mode.
+  const line = sendModeUnreadableLine("timeout");
+  assert(line.includes("(timeout)") && line.includes("nothing was sent") && line.includes("Reload"));
+  assert(!/legacy|universal|\bboth\b/i.test(sendModeUnreadableLine()) && !sendModeUnreadableLine("  ").includes("()"));
 });

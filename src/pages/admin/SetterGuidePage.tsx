@@ -541,9 +541,12 @@ export default function SetterGuidePage() {
                 <div className="st-t">Work the console's three steps while you have them</div>
                 <div className="st-d">
                   The <b>Setter checklist</b> on the console is the order to work in.{" "}
-                  <b>1 &mdash; the application:</b> press <b>Fill out application</b> (or{" "}
-                  <b>Quick App</b>; it may be labeled just <b>Application</b>), type what they tell
-                  you, and send it &mdash; it goes to their <b>email</b> to sign.{" "}
+                  <b>1 &mdash; the application:</b> press <b>Application</b>, type what they tell
+                  you, and press <b>Send application</b> &mdash; they get <b>one link by email</b>,
+                  answer only what is still missing, and sign right in the browser. Do not ask for
+                  the Social Security number; the owner types it on the signing page. (The old
+                  &ldquo;Quick App&rdquo;, &ldquo;Send partial&rdquo; and &ldquo;Send blank&rdquo;
+                  buttons are retired.){" "}
                   <b>2 &mdash; the bank statements</b> (last {STATEMENT_MONTHS} months): press{" "}
                   <b>Request bank statements</b> &rarr; <b>Send this email</b> (tap it twice to
                   confirm). The email gives them three ways: connect the bank, upload the PDFs, or

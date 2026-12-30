@@ -129,7 +129,8 @@ export default function ApplicationLinksPage() {
             <LinkIcon className="w-6 h-6 text-ocean-blue" /> Old Application Links
           </h1>
           <p className="text-gray-500 dark:text-gray-400 mt-1">
-            Older application copies merchants can <b>still sign</b>. Retire each one so the merchant holds exactly one live link.
+            Application documents from the <b>retired</b> ways of sending (blank, partial and pre-filled) that merchants can <b>still sign</b>.
+            The team now sends one emailed application link from the <b>Application</b> button; retire each old copy here so no merchant is left holding one.
           </p>
         </div>
         <button onClick={() => void load()} className="inline-flex items-center gap-2 text-sm text-ocean-blue hover:underline">
