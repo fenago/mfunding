@@ -39,6 +39,8 @@ type Props = {
   /** A campaign tag; the page's utm values are added after it. */
   campaign?: string | null;
   heading?: string;
+  /** "h1" where the form IS the page (/apply); "h2" inside a page that has its own. */
+  headingTag?: "h1" | "h2";
   subheading?: string;
   /**
    * Partner mode: after a submit that went through, send the visitor on to this
@@ -61,7 +63,7 @@ function tellHost() {
   }
 }
 
-export default function StartApplicationForm({ product: asked = "advance", campaign = null, heading, subheading, next = null, start = startApplication, initialOutcome }: Props) {
+export default function StartApplicationForm({ product: asked = "advance", campaign = null, heading, subheading, next = null, start = startApplication, initialOutcome, headingTag: H = "h2" }: Props) {
   const product: StartProduct = next ? "advance" : asked;
   const onward = next ? START_NEXT[next] : null;
   const words = next ? START_NEXT_WORDS[next] : null;
@@ -133,7 +135,7 @@ export default function StartApplicationForm({ product: asked = "advance", campa
       <div className="sa-root" data-start-state="next">
         <style>{SA_CSS}</style>
         <div className="sa-card sa-done" role="status">
-          <h2 className="sa-h">{NEXT_HEADLINE}</h2>
+          <H className="sa-h">{NEXT_HEADLINE}</H>
           <p className="sa-sub">{next ? partnerAfterLine(next) : null}</p>
           <a href={onward} target="_top" rel="noopener" className="sa-btn">{NEXT_LABEL}</a>
         </div>
@@ -146,7 +148,7 @@ export default function StartApplicationForm({ product: asked = "advance", campa
       <div className="sa-root" data-start-state="link">
         <style>{SA_CSS}</style>
         <div className="sa-card sa-done" role="status">
-          <h2 className="sa-h">Got it — we&rsquo;ll be in touch.</h2>
+          <H className="sa-h">Got it — we&rsquo;ll be in touch.</H>
           <p className="sa-sub">We have your request and will contact you at the number and email you gave us. <strong>{NO_FEE_LINE}</strong></p>
           {/* Never automatic: the record exists; going on is the visitor's choice. _top leaves an iframe. */}
           <a href={outcome.url} target="_top" rel="noopener" className="sa-btn">{FINISH_LABEL}</a>
@@ -160,7 +162,7 @@ export default function StartApplicationForm({ product: asked = "advance", campa
       <div className="sa-root" data-start-state="existing">
         <style>{SA_CSS}</style>
         <div className="sa-card sa-done" role="status">
-          <h2 className="sa-h">We already have your application.</h2>
+          <H className="sa-h">We already have your application.</H>
           <p className="sa-sub">{START_EXISTING}</p>
           <a href={SUPPORT_TEL} className="sa-btn">Call {SUPPORT_PHONE}</a>
         </div>
@@ -186,7 +188,7 @@ export default function StartApplicationForm({ product: asked = "advance", campa
         {!heading && (words ? words.name : START_WORDS[product].name) && (
           <p className="sa-name" data-product-name="1">{words ? words.name : START_WORDS[product].name}</p>
         )}
-        <h2 className="sa-h">{heading ?? words?.heading ?? START_WORDS[product].heading}</h2>
+        <H className="sa-h">{heading ?? words?.heading ?? START_WORDS[product].heading}</H>
         <p className="sa-sub">{subheading ?? <>A few quick answers and we&rsquo;ll take it from there. <strong>{NO_FEE_LINE}</strong></>}</p>
 
         {q("name", "Your name", ["owner_first_name", "owner_last_name"],

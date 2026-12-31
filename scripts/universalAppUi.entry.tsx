@@ -6,7 +6,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { ReactElement } from "react";
 import MerchantApplicationView, { ALSO_EMAILED, CONFIRMING, OPEN_TO_SIGN_LABEL, OPENING_TO_SIGN, SIGN_LABEL, SIGNED_EMAIL_NEXT, SIGNED_THANKS, SUPPORT_PHONE, type Step } from "@/components/application/MerchantApplicationView";
 import ApplicationPage from "@/pages/ApplicationPage";
-import ApplicationSignedPage, { SIGNED_ONE_MOMENT, SIGNED_PLAIN_HEADLINE, SIGNED_PLAIN_NEXT } from "@/pages/ApplicationSignedPage";
+import ConnectBankPage from "@/pages/ConnectBankPage";
+import { FIND_BUTTON } from "@/components/application/FindMyStatementsPage";
+import { statementsPathFor } from "@/lib/applicationLinkClient";
+import ApplicationSignedPage, { SIGNED_ONE_MOMENT, SIGNED_PLAIN_HEADLINE } from "@/pages/ApplicationSignedPage";
 import AppSendButtons from "@/components/admin/AppSendButtons";
 import { ApplicationDoor, OldSendOptions, SendModeNote } from "@/components/admin/application/ApplicationDoor";
 import { playbookForMode, PLAYBOOKS } from "@/data/playbooks";
@@ -751,8 +754,11 @@ export const checks: Check[] = [
       expect(backTo.includes('data-signed-return="back"') && backTo.includes(SIGNED_ONE_MOMENT) && SIGNED_ONE_MOMENT === "Thank you — one moment…", "no 'one moment'");
       expect(backTo.includes(`href="/application/${T}"`), "no way through to the remembered link");
       const plain = at(<ApplicationSignedPage recall={() => null} />);
-      expect(plain.includes('data-signed-return="plain"') && plain.includes(SIGNED_PLAIN_HEADLINE) && plain.includes(SIGNED_PLAIN_NEXT), "the plain thank-you");
-      expect(`${SIGNED_PLAIN_HEADLINE} ${SIGNED_PLAIN_NEXT}` === "Thank you — your signed application is in. Check your email for the next step: sending your business bank statements.", "the plain words");
+      expect(plain.includes('data-signed-return="plain"') && plain.includes(SIGNED_PLAIN_HEADLINE) && plain.includes(FIND_BUTTON) && plain.includes('type="email"') && !plain.includes("subject"), "no way on to connect or upload");
+      const bank = html(<MemoryRouter initialEntries={["/connect-bank"]}><Routes><Route path="/connect-bank" element={<ConnectBankPage />} /></Routes></MemoryRouter>);
+      expect(bank.includes(FIND_BUTTON) && bank.includes("Email them instead") && bank.indexOf(FIND_BUTTON) < bank.indexOf("Email them instead") && /<details>(?![\s\S]*<details)[\s\S]*Put this in the subject/.test(bank), "after signing, email is not the folded-away last resort");
+      const own = html(<MemoryRouter initialEntries={["/connect-bank/" + "a".repeat(64)]}><Routes><Route path="/connect-bank/:token" element={<ConnectBankPage />} /></Routes></MemoryRouter>);
+      expect(own.indexOf("Option 1 — Connect your bank") > 0 && own.indexOf("Option 1 — Connect your bank") < own.indexOf("Option 2") && own.indexOf("Option 2") < own.indexOf("Option 3"), "not bank first, upload second, email last");
       expect(plain.includes(SUPPORT_PHONE) && plain.includes('href="tel:+17542333461"'), "no phone number");
       expect(!plain.includes("/application/") && !plain.includes('role="alert"'), "the plain page links to an application or reads as an error");
       for (const out of [backTo, plain]) expect(!LENDING.test(out.replace(/<style[\s\S]*?<\/style>/g, "")), `a lending word: ${around(out, LENDING)}`);
@@ -762,6 +768,19 @@ export const checks: Check[] = [
       const router = readFileSync("src/router/index.tsx", "utf8");
       const lit = router.indexOf('path: "/application/signed"'), par = router.indexOf('path: "/application/:token"');
       expect(lit > 0 && par > 0 && lit < par, "the literal route is not registered before the :token route");
+    },
+  },
+  {
+    name: "straight after signing: the remembered application opens its own bank page; an old or unsigned one does not",
+    run: async () => {
+      const url = "https://my.mfunding.net/connect-bank/" + "a".repeat(64), now = () => Date.parse("2026-12-31T16:00:00Z"), wait = () => Promise.resolve();
+      const fact = (over: object) => ({ signingUrl: null, stage: "signed_need_statements", signedAt: "2026-12-31T15:59:30Z", statementsUrl: url, ...over });
+      const go = (answers: (object | null)[]) => { let i = 0; return statementsPathFor("t", { now, wait, ask: () => Promise.resolve((answers[i++] ?? null) as never) }); };
+      expect((await go([fact({})])) === "/connect-bank/" + "a".repeat(64), "just signed");
+      expect((await go([fact({ stage: "awaiting_signature", signedAt: null }), null, fact({})])) !== null, "did not wait for the signature to be readable");
+      expect((await go([fact({ signedAt: "2026-12-20T15:00:00Z" })])) === null, "an old signature in a shared browser was used");
+      expect((await go([null, null, null, null])) === null, "unreadable was treated as signed");
+      expect((await go([fact({ statementsUrl: "https://evil.example/connect-bank/" + "a".repeat(64) })])) === null, "left our own site");
     },
   },
   {

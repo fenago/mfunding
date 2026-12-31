@@ -1236,6 +1236,68 @@ Deno.test("checkSigned: nothing to check means no GoHighLevel read — an open l
   assertEquals(sig.seen.crawls + db.reads.length, 0);
 });
 
+// ── statementsLink: signed from the email, so the browser holds no link ──────
+const BANK = "b".repeat(64);
+const SIGNER = "avery@example.com";
+const ago = (min: number) => new Date(NOW.getTime() - min * 60_000).toISOString();
+const signedRow = (over: Row = {}): Row => ({ document_id: "doc_app", customer_id: IDS.customer, recipient_email: SIGNER, doc_name: "MCA V3", signed_at: ago(1), ...over });
+const bankRow = (): Row => ({ token: BANK, customer_id: IDS.customer, deal_id: IDS.deal, expires_at: new Date(NOW.getTime() + 60 * 86_400_000).toISOString() });
+const wantLink = (db: ReturnType<typeof stubDb>, sig: ReturnType<typeof signatures>, email = SIGNER) => {
+  const minted: Row[] = [];
+  // deno-lint-ignore no-explicit-any
+  const ensureLink: any = (_db: unknown, o: Row) => { minted.push(o); return Promise.resolve({ ok: true, url: `https://my.mfunding.net/connect-bank/${BANK}` }); };
+  // deno-lint-ignore no-explicit-any
+  return handleApplicationPage({ db, secret: SECRET, now, getCfg, ensureLink, signatures: sig.reader(db) as any }, { body: { action: "statementsLink", email }, ip: "203.0.113.7" }).then((r) => ({ ...r, minted }));
+};
+
+Deno.test("statementsLink: the email that just signed gets its own bank page, for the deal that was signed", async () => {
+  const db = stubDb({ ...finished(), ghl_doc_completions: [signedRow()], merchant_bank_link_tokens: [bankRow()] });
+  const sig = signatures([]);
+  const r = await wantLink(db, sig, "  AVERY@example.com ");
+  assertEquals([r.body.ok, r.body.statementsUrl], [true, `https://my.mfunding.net/connect-bank/${BANK}`], JSON.stringify(r.body));
+  assertEquals(r.minted, [{ customerId: IDS.customer, dealId: IDS.deal }]);
+  assertEquals(sig.seen.crawls, 0);
+  assert(db.rpcs.some((c) => c.name === "intake_rate_check" && c.args.p_email === SIGNER), "not limited per email");
+});
+
+Deno.test("statementsLink: nobody who has not just signed gets a link, and every reason reads the same", async () => {
+  const says = new Set<unknown>();
+  for (const [name, rows, email] of [
+    ["never signed", [], SIGNER],
+    ["signed hours ago", [signedRow({ signed_at: ago(180) })], SIGNER],
+    ["somebody else signed", [signedRow()], "stranger@example.com"],
+  ] as Array<[string, Row[], string]>) {
+    const db = stubDb({ ...finished(), ghl_doc_completions: rows, merchant_bank_link_tokens: [bankRow()] });
+    const r = await wantLink(db, signatures([]), email);
+    assertEquals([r.body.ok, r.body.reason, r.minted.length], [false, "not_found", 0], name);
+    assert(!JSON.stringify(r.body).includes(BANK), name);
+    says.add(r.body.message);
+  }
+  assertEquals(says.size, 1);
+});
+
+Deno.test("statementsLink: signed seconds ago is read from GoHighLevel once; unreadable and over-the-limit are not 'not found'", async () => {
+  {
+    const db = stubDb({ ...finished(), ghl_doc_completions: [], merchant_bank_link_tokens: [bankRow()], customers: [{ id: IDS.customer, email: SIGNER }] });
+    const doc = GHL_DOC("doc_app", true);
+    doc.recipients[0].signedDate = ago(1);
+    const sig = signatures([doc]);
+    // deno-lint-ignore no-explicit-any
+    const reader: any = { ...sig.reader(db), record: (_d: unknown, c: Row[]) => { db.tables.ghl_doc_completions.push(...c.map((x) => signedRow({ document_id: x.documentId }))); return Promise.resolve({ error: null }); } };
+    const r = await wantLink(db, { ...sig, reader: () => reader });
+    assertEquals([r.body.ok, sig.seen.crawls], [true, 1], JSON.stringify(r.body));
+  }
+  {
+    const r = await wantLink(stubDb({ ...finished(), ghl_doc_completions: [] }), signatures({ error: "500" }));
+    assertEquals([r.status, r.body.reason], [503, "unavailable"]);
+  }
+  {
+    const db = stubDb({ ...finished(), ghl_doc_completions: [signedRow()] }, { rpc: { intake_rate_check: () => ({ data: { allowed: false, retry_after_seconds: 60 }, error: null }) } } as never);
+    const r = await wantLink(db, signatures([]));
+    assertEquals([r.status, r.minted.length], [429, 0]);
+  }
+});
+
 // ── start: the GoHighLevel record, its tags, and the link email ──────────────
 const SWITCH_ON = [{ key: "application_auto_emails", value: { start_link: true, statements_request: true } }];
 const GHL_START_MAIL: Parameters<typeof stubFetch>[0] = [

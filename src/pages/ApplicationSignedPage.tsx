@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import FindMyStatementsPage from "@/components/application/FindMyStatementsPage";
 import { recallToken } from "@/lib/applicationLinkClient";
 import { SUPPORT_PHONE_DISPLAY, SUPPORT_TEL_HREF } from "@/components/application/statementsStepWords";
 
@@ -11,7 +12,8 @@ import { SUPPORT_PHONE_DISPLAY, SUPPORT_TEL_HREF } from "@/components/applicatio
  *   - this browser opened an application link before  → back to that link, where
  *     the page asks the server whether the signature has arrived and shows the
  *     bank-statements step
- *   - it did not (signed from the email, on another device) → a plain thank-you
+ *   - it did not (signed from the email, on another device) → one box, the
+ *     email they signed with, then on to connect their bank or upload
  *
  * Nothing here knows the product, so no word here can be the wrong one for an
  * advance; and nothing is promised. This page does not itself know that anything
@@ -20,7 +22,6 @@ import { SUPPORT_PHONE_DISPLAY, SUPPORT_TEL_HREF } from "@/components/applicatio
 export const FROM_SIGNED = "fromSigned";
 export const SIGNED_ONE_MOMENT = "Thank you — one moment…";
 export const SIGNED_PLAIN_HEADLINE = "Thank you — your signed application is in.";
-export const SIGNED_PLAIN_NEXT = "Check your email for the next step: sending your business bank statements.";
 
 export function SignedReturnView({ token }: { token: string | null }) {
   return (
@@ -43,13 +44,10 @@ export function SignedReturnView({ token }: { token: string | null }) {
             </a>
           </section>
         ) : (
-          <section data-signed-return="plain" className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800">
-            <h1 className="text-xl font-bold text-gray-900 dark:text-white">{SIGNED_PLAIN_HEADLINE}</h1>
-            <p className="mt-2 text-base text-gray-800 dark:text-gray-200">{SIGNED_PLAIN_NEXT}</p>
-            <a href={SUPPORT_TEL_HREF} className="mt-4 block w-full rounded-xl bg-ocean-blue px-4 py-3.5 text-center text-base font-bold text-white hover:opacity-90">
-              Questions? Call {SUPPORT_PHONE_DISPLAY}
-            </a>
-          </section>
+          <div data-signed-return="plain">
+            <h1 className="mb-3 text-xl font-bold text-gray-900 dark:text-white">{SIGNED_PLAIN_HEADLINE}</h1>
+            <FindMyStatementsPage />
+          </div>
         )}
       </main>
     </div>

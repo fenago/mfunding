@@ -60,7 +60,7 @@ function StartApplyPage() {
       <main>
         <OSSection tone="ink">
           <div style={{ maxWidth: 560, margin: "0 auto" }}>
-            <StartApplicationForm product={product} campaign={new URLSearchParams(search).get("campaign")} />
+            <StartApplicationForm headingTag="h1" product={product} campaign={new URLSearchParams(search).get("campaign")} />
           </div>
         </OSSection>
       </main>

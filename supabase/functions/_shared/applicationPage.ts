@@ -47,7 +47,7 @@ import { crawlCompletedDocs, flattenCompletions, recordCompletions } from "./ghl
 import { bankLinkUrl, pickReusableToken, type LiveTokenRow } from "./bankLink.ts";
 import { dndRefusal } from "./merchantDnd.ts";
 import { parseStartCampaign, resolveCampaignId } from "./campaignAttribution.ts";
-import { requireBankLinkOnContact } from "./bankLink.ts";
+import { ensureBankLink, requireBankLinkOnContact } from "./bankLink.ts";
 import {
   buildFields, dropNaOverRealValues, enrollWithRetry, F, laneForProduct, LANE_TEMPLATE, ALL_DOC_WORKFLOW_IDS,
   PARTIAL_TAG, PREFILL_TAG, REQUIRED_FOR_PREFILL, verifyDocumentSent, type DocLane,
@@ -99,6 +99,7 @@ export interface PageDeps {
   getCfg?: (db: Db) => Promise<GhlConfig>;
   engine?: Partial<FinishEngine>;
   signatures?: SignatureReader;
+  ensureLink?: typeof ensureBankLink;
 }
 
 const str = (v: unknown): string => (v === null || v === undefined ? "" : String(v).trim());
@@ -478,7 +479,7 @@ export async function handleApplicationPage(deps: PageDeps, req: { body: unknown
   const now = (deps.now ?? (() => new Date()))();
   const body = (req.body && typeof req.body === "object" ? req.body : {}) as Row;
   const action = str(body.action);
-  if (!["load", "save", "finish", "start", "checkSigned"].includes(action)) return reply({ ok: false, reason: "bad_request", message: "Unknown action." }, 400);
+  if (!["load", "save", "finish", "start", "checkSigned", "statementsLink"].includes(action)) return reply({ ok: false, reason: "bad_request", message: "Unknown action." }, 400);
 
   // Without the secret no link can be checked or made. Refuse everything.
   if (!deps.secret) {
@@ -488,6 +489,7 @@ export async function handleApplicationPage(deps: PageDeps, req: { body: unknown
   }
 
   if (action === "start") return await start(deps, body, req.ip, now);
+  if (action === "statementsLink") return await statementsLink(deps, body, req.ip, now);
 
   // 1. signature
   const linkId = await verifyToken(deps.secret, body.token);
@@ -855,6 +857,92 @@ async function finish(
 const DEAL_TYPE: Record<UProduct, string> = {
   advance: "mca", term_loan: "term_loan", line_of_credit: "line_of_credit", equipment: "equipment_financing", sba: "sba",
 };
+
+const SIGNED_WITHIN_MS = 2 * 60 * 60_000;
+
+/**
+ * "I just signed — where do I send my statements?" from somebody whose browser
+ * holds no link of ours. GoHighLevel sends every signer to one fixed address with
+ * nothing in it to say who they are, and a merchant who opened the document from
+ * their email never opened our page first. So they type ONE thing, the email they
+ * signed with, and go straight to connect / upload.
+ *
+ * What stands behind handing over the link: that email signed a document of ours
+ * in the last 2 hours, by GoHighLevel's own record — read live when ours has not
+ * caught up (its notice takes up to a minute or so). Nobody else gets one, "not
+ * found" is the same answer for every reason, and the limiter fails closed.
+ */
+async function statementsLink(deps: PageDeps, body: Row, ip: string, now: Date): Promise<Reply> {
+  const { db } = deps;
+  const email = str(body.email).toLowerCase();
+  if (!isEmail(email) || email.length > 200) return refuse("invalid", "Please enter the email address you signed with.");
+  const rate = await rateCheck(db, "application-page:statementsLink", { ip, email });
+  if (!rate.ok) return rate.reply;
+
+  const down = "We couldn't check that just now. Please try again in a moment, or call us.";
+  const since = new Date(now.getTime() - SIGNED_WITHIN_MS).toISOString();
+  type Signed = { customer_id: string; document_id: string };
+  const newest = async (): Promise<{ row: Signed | null; error: string | null }> => {
+    const byEmail = await db.from("ghl_doc_completions").select("customer_id, document_id, signed_at")
+      .eq("recipient_email", email).gte("signed_at", since).not("customer_id", "is", null).order("signed_at", { ascending: false }).limit(1);
+    if (byEmail.error) return { row: null, error: byEmail.error.message };
+    const hit = ((byEmail.data ?? []) as Row[])[0];
+    if (hit) return { row: hit as Signed, error: null };
+    // Some records carry no signer address: go through the merchant instead.
+    const who = await db.from("customers").select("id").eq("email", email).limit(5);
+    if (who.error) return { row: null, error: who.error.message };
+    const ids = ((who.data ?? []) as Row[]).map((c) => c.id as string);
+    if (!ids.length) return { row: null, error: null };
+    const byCustomer = await db.from("ghl_doc_completions").select("customer_id, document_id, signed_at")
+      .in("customer_id", ids).gte("signed_at", since).order("signed_at", { ascending: false }).limit(1);
+    if (byCustomer.error) return { row: null, error: byCustomer.error.message };
+    return { row: (((byCustomer.data ?? []) as Row[])[0] as Signed | undefined) ?? null, error: null };
+  };
+
+  let found = await newest();
+  if (found.error) {
+    console.error("[application-page] statementsLink: signatures unreadable:", found.error);
+    return refuse("unavailable", down, {}, 503);
+  }
+  if (!found.row) {
+    // Signed seconds ago: one read of GoHighLevel's newest signed documents.
+    try {
+      const sig = deps.signatures ?? REAL_SIGNATURES;
+      const crawl = await sig.crawl(await (deps.getCfg ?? getGhlConfig)(db), { maxPages: 1 });
+      if (crawl.error) {
+        console.warn("[application-page] statementsLink: GoHighLevel unreadable:", crawl.error);
+        return refuse("unavailable", down, {}, 503);
+      }
+      const mine = flattenCompletions(crawl.docs).filter((c) => c.recipientEmail === email && Date.parse(c.signedAt ?? "") >= now.getTime() - SIGNED_WITHIN_MS);
+      if (mine.length) {
+        const rec = await sig.record(db, mine, { via: "application-page:statementsLink" });
+        if (rec.error) console.error("[application-page] statementsLink: signature not recorded:", rec.error);
+        found = await newest();
+      }
+    } catch (e) {
+      console.error("[application-page] statementsLink failed:", e instanceof Error ? e.message : String(e));
+      return refuse("unavailable", down, {}, 503);
+    }
+  }
+  if (!found.row) {
+    return refuse("not_found", "We couldn't find a document signed with that email just now. Check the spelling, or open the link in the email we sent you after you signed.");
+  }
+
+  const { data: link } = await db.from("application_links").select("deal_id").eq("document_id", found.row.document_id).limit(1).maybeSingle();
+  let dealId = (link?.deal_id as string | null) ?? null;
+  if (!dealId) {
+    // Sent by staff, so no application link names the deal: keep to the link they already hold.
+    const { data: live } = await db.from("merchant_bank_link_tokens").select("deal_id, expires_at")
+      .eq("customer_id", found.row.customer_id).gt("expires_at", now.toISOString()).order("expires_at", { ascending: false }).limit(1);
+    dealId = (((live ?? []) as Row[])[0]?.deal_id as string | null | undefined) ?? null;
+  }
+  const bank = await (deps.ensureLink ?? ensureBankLink)(db, { customerId: found.row.customer_id, dealId });
+  if (!bank.ok || !bank.url) {
+    console.error("[application-page] statementsLink: no link:", bank.error);
+    return refuse("unavailable", down, {}, 503);
+  }
+  return reply({ ok: true, statementsUrl: bank.url });
+}
 
 async function start(deps: PageDeps, body: Row, ip: string, now: Date): Promise<Reply> {
   const { db } = deps;

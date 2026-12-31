@@ -18,6 +18,7 @@ import {
   type DocsOnFile,
   type DocLinkStatus,
 } from "../lib/merchantDocLink";
+import FindMyStatementsPage from "../components/application/FindMyStatementsPage";
 import { MAX_UPLOAD_BYTES, friendlyUploadError } from "../data/docRequests";
 
 /**
@@ -81,7 +82,8 @@ const BANK_LINK_TOKEN_SHAPE = /^[A-Za-z0-9_-]{24,200}$/;
 
 export default function ConnectBankPage() {
   const { token: rawToken } = useParams<{ token?: string }>();
-  // /connect-bank (no token) is where GHL's post-signing redirect lands: GHL
+  // /connect-bank (no token) is where GHL's post-signing redirect lands
+  // (FindMyStatementsPage then takes them to their own link): GHL
   // cannot interpolate a merge tag into that redirect, so it is a static URL.
   const token = rawToken && BANK_LINK_TOKEN_SHAPE.test(rawToken) ? rawToken : undefined;
   const [institution, setInstitution] = useState<string | null>(null);
@@ -191,6 +193,79 @@ export default function ConnectBankPage() {
 
   const uploadedNow = queue.filter((i) => i.state === "done").length;
 
+  const emailLane = (
+    <section className="rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-6 sm:p-7 shadow-sm">
+      <div className="w-12 h-12 rounded-xl bg-gray-100 dark:bg-gray-800 flex items-center justify-center mb-4">
+        <EnvelopeIcon className="w-7 h-7 text-gray-500 dark:text-gray-400" />
+      </div>
+
+      <h2 className="text-lg font-bold text-gray-900 dark:text-white">
+        {token ? "Option 3 — Email them to us" : "Email them to us"}
+      </h2>
+      <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
+        Attach <strong>the last 4 months</strong> and send them to:
+      </p>
+
+      <dl className="mt-4 space-y-3">
+        <div>
+          <dt className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+            Send to
+          </dt>
+          <dd className="mt-1 flex flex-wrap items-center gap-2">
+            <code className="select-all rounded bg-gray-100 dark:bg-gray-800 px-2 py-1 text-sm font-semibold text-gray-900 dark:text-gray-100">
+              {DOCS_EMAIL}
+            </code>
+            <button
+              type="button"
+              onClick={() => void copy("email", DOCS_EMAIL)}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-ocean-blue hover:underline"
+            >
+              <ClipboardDocumentIcon className="w-3.5 h-3.5" />
+              {copied === "email" ? "Copied" : "Copy"}
+            </button>
+          </dd>
+        </div>
+
+        <div>
+          <dt className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+            Put this in the subject
+          </dt>
+          <dd className="mt-1 flex flex-wrap items-center gap-2">
+            <code className="select-all rounded bg-gray-100 dark:bg-gray-800 px-2 py-1 text-sm text-gray-900 dark:text-gray-100">
+              {emailSubject}
+            </code>
+            <button
+              type="button"
+              onClick={() => void copy("subject", emailSubject)}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-ocean-blue hover:underline"
+            >
+              <ClipboardDocumentIcon className="w-3.5 h-3.5" />
+              {copied === "subject" ? "Copied" : "Copy"}
+            </button>
+          </dd>
+          {!bizName && (
+            <p className={`mt-1 ${token ? "text-[11px] text-gray-400" : "text-xs font-semibold text-gray-700 dark:text-gray-200"}`}>
+              Include your business name in the subject so we can match it to your file.
+            </p>
+          )}
+        </div>
+      </dl>
+
+      <a
+        href={mailto}
+        className="mt-5 w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold rounded-xl border border-gray-300 dark:border-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
+      >
+        <EnvelopeIcon className="w-4 h-4" />
+        Open my email app
+      </a>
+      <p className="mt-3 text-[11px] text-gray-400 text-center">
+        {token
+          ? "Emailed files are matched by hand, so they take a little longer than Options 1 and 2."
+          : "Emailed files are matched by hand, so include your business name."}
+      </p>
+    </section>
+  );
+
   return (
     <div className="min-h-screen flex flex-col bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100">
       {/* Brand bar */}
@@ -237,25 +312,9 @@ export default function ConnectBankPage() {
           <OnFileChips onFile={status?.onFile ?? null} statusError={statusError} hasToken={!!token} />
 
           {!token ? (
-            /* No usable token in the URL — the static post-signing redirect, or a
-               garbled link. Lanes 1 and 2 need the token and would 403, so they are
-               hidden; the email lane needs nothing. */
-            <div className="rounded-2xl border border-mint-green/40 bg-mint-green/10 dark:bg-mint-green/10 p-6">
-              <div className="flex items-start gap-3">
-                <CheckCircleIcon className="w-6 h-6 text-mint-green flex-shrink-0" />
-                <div>
-                  <h2 className="font-bold text-gray-900 dark:text-white">Thanks for signing</h2>
-                  <p className="mt-1.5 text-sm text-gray-700 dark:text-gray-200">
-                    Your <strong>personal secure link</strong> — to connect your bank or upload
-                    your statements — is in the document you just signed, and in the signed copy
-                    we email you. Open it from there.
-                  </p>
-                  <p className="mt-1.5 text-sm text-gray-700 dark:text-gray-200">
-                    Or simply <strong>email your statements</strong> using the details below.
-                  </p>
-                </div>
-              </div>
-            </div>
+            /* No usable token in the URL: GHL's fixed post-signing address, or a garbled
+               link. Work out who it is and take them to lanes 1 and 2. */
+            <FindMyStatementsPage />
           ) : null}
 
           {/* ══ LANE 1 — Connect the bank. Primary, biggest, first. ══ */}
@@ -468,76 +527,12 @@ export default function ConnectBankPage() {
           )}
 
           {/* ══ LANE 3 — Email. A plain instruction, no form. ══ */}
-          <section className="rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-6 sm:p-7 shadow-sm">
-            <div className="w-12 h-12 rounded-xl bg-gray-100 dark:bg-gray-800 flex items-center justify-center mb-4">
-              <EnvelopeIcon className="w-7 h-7 text-gray-500 dark:text-gray-400" />
-            </div>
-
-            <h2 className="text-lg font-bold text-gray-900 dark:text-white">
-              {token ? "Option 3 — Email them to us" : "Email them to us"}
-            </h2>
-            <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
-              Attach <strong>the last 4 months</strong> and send them to:
-            </p>
-
-            <dl className="mt-4 space-y-3">
-              <div>
-                <dt className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
-                  Send to
-                </dt>
-                <dd className="mt-1 flex flex-wrap items-center gap-2">
-                  <code className="select-all rounded bg-gray-100 dark:bg-gray-800 px-2 py-1 text-sm font-semibold text-gray-900 dark:text-gray-100">
-                    {DOCS_EMAIL}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => void copy("email", DOCS_EMAIL)}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-ocean-blue hover:underline"
-                  >
-                    <ClipboardDocumentIcon className="w-3.5 h-3.5" />
-                    {copied === "email" ? "Copied" : "Copy"}
-                  </button>
-                </dd>
-              </div>
-
-              <div>
-                <dt className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
-                  Put this in the subject
-                </dt>
-                <dd className="mt-1 flex flex-wrap items-center gap-2">
-                  <code className="select-all rounded bg-gray-100 dark:bg-gray-800 px-2 py-1 text-sm text-gray-900 dark:text-gray-100">
-                    {emailSubject}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => void copy("subject", emailSubject)}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-ocean-blue hover:underline"
-                  >
-                    <ClipboardDocumentIcon className="w-3.5 h-3.5" />
-                    {copied === "subject" ? "Copied" : "Copy"}
-                  </button>
-                </dd>
-                {!bizName && (
-                  <p className={`mt-1 ${token ? "text-[11px] text-gray-400" : "text-xs font-semibold text-gray-700 dark:text-gray-200"}`}>
-                    Include your business name in the subject so we can match it to your file.
-                  </p>
-                )}
-              </div>
-            </dl>
-
-            <a
-              href={mailto}
-              className="mt-5 w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold rounded-xl border border-gray-300 dark:border-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
-            >
-              <EnvelopeIcon className="w-4 h-4" />
-              Open my email app
-            </a>
-            <p className="mt-3 text-[11px] text-gray-400 text-center">
-              {token
-                ? "Emailed files are matched by hand, so they take a little longer than Options 1 and 2."
-                : "Emailed files are matched by hand, so include your business name."}
-            </p>
-          </section>
+          {token ? emailLane : (
+            <details>
+              <summary className="cursor-pointer text-center text-sm font-semibold text-gray-600 underline dark:text-gray-300">Email them instead</summary>
+              <div className="mt-3">{emailLane}</div>
+            </details>
+          )}
 
           <p className="pb-6 text-center text-[11px] text-gray-400">
             Questions? Reply to your funding specialist's last text or email — they'll pick it up.

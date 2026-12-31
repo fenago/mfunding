@@ -476,6 +476,38 @@ export const applicationPageApi: ApplicationPageApi = {
 };
 
 
+// ── Just signed, and this browser does not know who they are ─────────────────
+export type StatementsLinkAnswer = { ok: true; path: string } | { ok: false; message: string };
+/** Our own bank-statements page as a path, or null for anything else. */
+export function statementsPath(url: unknown): string | null {
+  const m = typeof url === "string" ? url.match(/^https:\/\/my\.mfunding\.net(\/connect-bank\/[A-Za-z0-9_-]{24,200})$/) : null;
+  return m ? m[1] : null;
+}
+export async function findStatementsLink(email: string): Promise<StatementsLinkAnswer> {
+  const down = "We couldn't check that just now. Please try again in a moment, or call us.";
+  try {
+    const data = await invoke("application-page", { action: "statementsLink", email });
+    const path = isObj(data) && data.ok === true ? statementsPath(data.statementsUrl) : null;
+    return path ? { ok: true, path } : { ok: false, message: (isObj(data) && str(data.message)) || down };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : down };
+  }
+}
+/** The page of whoever signed in THIS browser within the last day. An older link left in a shared browser is not used. */
+export async function statementsPathFor(
+  token: string,
+  opts: { now?: () => number; ask?: (token: string) => Promise<SignFacts | null>; wait?: (ms: number) => Promise<void> } = {},
+): Promise<string | null> {
+  const ask = opts.ask ?? applicationPageApi.checkSigned;
+  if (!ask) return null;
+  let last: SignFacts | null = null;
+  // A signature made seconds ago can take a moment to be readable.
+  await confirmSigned(() => ask(token), { at: [0, 4_000, 9_000, 15_000], wait: opts.wait, onFacts: (f) => { last = f; } });
+  const f = last as SignFacts | null;
+  const at = f?.signedAt ? Date.parse(f.signedAt) : NaN;
+  return Number.isFinite(at) && (opts.now ?? Date.now)() - at < 24 * 60 * 60_000 ? statementsPath(f!.statementsUrl) : null;
+}
+
 // ── Starting an application from a public form ───────────────────────────────
 /**
  *   link      a new application was made; `url` opens it
