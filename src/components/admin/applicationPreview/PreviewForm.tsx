@@ -184,10 +184,15 @@ export function StaffForm({
   for (const f of rest) if (!groups.includes(f.group)) groups.push(f.group);
 
   // Time-in-business flags are filed under the start date. Until there is a start
-  // date, the rep is typing months — so show them under the months box instead.
+  // date, the rep is typing months — so show them under the months box instead. With
+  // both filled in they show under both: a number typed here must never look accepted
+  // when it is not. A disagreement between the two is filed under the months box.
   const noStartDate = isBlank(answers.business_start_date);
   const flagsFor = (key: string): Flag[] => {
-    if (key === "time_in_business_months") return noStartDate ? (flagsByField.get("business_start_date") ?? []) : [];
+    if (key === "time_in_business_months") {
+      const own = flagsByField.get(key) ?? [];
+      return noStartDate || !isBlank(answers[key]) ? [...own, ...(flagsByField.get("business_start_date") ?? [])] : own;
+    }
     if (key === "business_start_date" && noStartDate) return [];
     return flagsByField.get(key) ?? [];
   };

@@ -154,17 +154,24 @@ export function yesNo(answers: Answers, key: string): boolean | null {
  * the merchant's own "how long" answer. null = unknown.
  */
 export function monthsInBusiness(answers: Answers, now: Date = new Date()): number | null {
+  const t = tenureAnswers(answers, now);
+  return t.fromStartDate ?? t.typed;
+}
+
+/** Both answers to "how long", kept apart, so a check can see when they disagree. */
+export function tenureAnswers(answers: Answers, now: Date = new Date()): { typed: number | null; fromStartDate: number | null } {
+  let fromStartDate: number | null = null;
   const start = text(answers, "business_start_date");
   if (start) {
     const d = new Date(start);
     if (!Number.isNaN(d.getTime()) && d.getTime() <= now.getTime()) {
       let months = (now.getFullYear() - d.getFullYear()) * 12 + (now.getMonth() - d.getMonth());
       if (now.getDate() < d.getDate()) months -= 1;
-      return Math.max(0, months);
+      fromStartDate = Math.max(0, months);
     }
   }
   const typed = num(answers, "time_in_business_months");
-  return typed !== null && typed >= 0 ? typed : null;
+  return { typed: typed !== null && typed >= 0 ? typed : null, fromStartDate };
 }
 
 // ── The field list ───────────────────────────────────────────────────────────

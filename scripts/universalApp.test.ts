@@ -479,6 +479,15 @@ Deno.test("time in business below the minimum is red; Bitty's 6-11 month gap is 
   eq(level({ time_in_business_months: 4 }, "advance", "bitty", "business_start_date"), "red", "Bitty 4 months");
   eq(level({ time_in_business_months: 8 }, "advance", "bitty", "business_start_date"), "amber", "Bitty 8 months");
   eq(level({ time_in_business_months: 8 }, "advance", "one_west", "business_start_date"), "", "1 West 8 months");
+  for (const zero of [0, "0"]) for (const f of ["one_west", "bitty"] as const) {
+    eq(level({ time_in_business_months: zero }, "advance", f, "business_start_date"), "red", `${f}: zero months`);
+    // A start date on file must not hide what was typed (Test Bakery, 2026-12-31).
+    const both = { time_in_business_months: zero, business_start_date: "2020-01-15" };
+    eq(level(both, "advance", f, "time_in_business_months"), "amber", `${f}: zero months against an old start date`);
+    ok(evaluateFlags(both, "advance").some((x) => x.funder === f && /says 0, but the business start date/.test(x.message) && /6\+ months/.test(x.message)), `${f}: says both answers and the minimum`);
+  }
+  eq(level({ time_in_business_months: 70, business_start_date: "2020-01-15" }, "advance", "bitty", "time_in_business_months"), "", "a mismatch that clears every floor is not flagged");
+  eq(level({ time_in_business_months: 8, business_start_date: "2020-01-15" }, "advance", "bitty", "time_in_business_months"), "amber", "Bitty 8 months against an old start date");
   eq(level({ time_in_business_months: 20 }, "equipment", "one_west", "business_start_date"), "red", "equipment under 2 years");
   eq(level({ time_in_business_months: 30 }, "sba", "one_west", "business_start_date"), "red", "SBA under 3 years");
 });

@@ -11,13 +11,14 @@
 //     (amber) when the answer falls between the two — never a decline.
 //   · A red flag names where the answer does pass, when anywhere does.
 import { BITTY_PREFERRED, BITTY_PROHIBITED, BITTY_STANDARD, BITTY_INDUSTRY_NOTICE } from "../productFit/bittyIndustries.ts";
-import { ALL_PRODUCTS, FUNDING_TIMELINE, monthsInBusiness, num, PRODUCT_LABELS, text, USE_OF_FUNDS, yesNo } from "./definition.ts";
+import { ALL_PRODUCTS, FUNDING_TIMELINE, num, PRODUCT_LABELS, tenureAnswers, text, USE_OF_FUNDS, yesNo } from "./definition.ts";
 import { FUNDER_LABELS, fundersFor, oneWestSheet, rulesFor, type Floor, type Rules } from "./sheets.ts";
 import type { Alternative, Answers, Flag, FunderId, UProduct } from "./types.ts";
 
 type Metric = "fico" | "revenue" | "months";
 type Status = "pass" | "red" | "amber" | "unknown";
-type Reading = { lo: number; hi: number; shown: string };
+/** `conflict` = the merchant's two answers disagree; lo and hi are those two answers, not a band. */
+type Reading = { lo: number; hi: number; shown: string; conflict?: string };
 
 const usd = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
 
@@ -45,7 +46,17 @@ function reading(metric: Metric, answers: Answers, now: Date): Reading | null {
     const n = num(answers, "monthly_revenue");
     return n === null ? null : { lo: n, hi: n, shown: usd(n) };
   }
-  const m = monthsInBusiness(answers, now);
+  const { typed, fromStartDate } = tenureAnswers(answers, now);
+  if (typed !== null && fromStartDate !== null && typed !== fromStartDate) {
+    // Neither answer silently wins: a start date on file must not hide a low number typed on the call.
+    const lo = Math.min(typed, fromStartDate);
+    const hi = Math.max(typed, fromStartDate);
+    return {
+      lo, hi, shown: `${lo} to ${hi} months`,
+      conflict: `Months in business says ${typed}, but the business start date makes it ${fromStartDate}. Correct whichever is wrong.`,
+    };
+  }
+  const m = fromStartDate ?? typed;
   return m === null ? null : { lo: m, hi: m, shown: `${m} month${m === 1 ? "" : "s"}` };
 }
 
@@ -129,6 +140,13 @@ function flagsForFunder(answers: Answers, product: UProduct, funder: FunderId, n
       push(metric, "red", meta.fieldKey,
         `${meta.label} ${r.shown} is below ${F}'s minimum of ${meta.floorText(floor.value)}.`,
         floor.basis, pathFor(metric, answers, now, { funder, product }));
+    } else if (r.conflict && v.status === "amber") {
+      // Both answers are the merchant's, so this is a question — never a decline.
+      const higher = floor.confirmBelow;
+      const wants = r.lo < floor.value ? floor.value : higher!.value;
+      push(metric, "amber", "time_in_business_months",
+        `${r.conflict} At ${r.lo} month${r.lo === 1 ? "" : "s"} this is below ${F}'s ${r.lo < floor.value ? "minimum" : "higher figure"} of ${meta.floorText(wants)}.`,
+        r.lo < floor.value ? floor.basis : `${floor.basis}. ${higher!.note}`);
     } else if (v.kind === "band") {
       push(metric, "amber", meta.fieldKey,
         `${meta.label} ${r.shown} straddles ${F}'s minimum of ${meta.floorText(floor.value)}. Get the exact figure.`, floor.basis);

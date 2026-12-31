@@ -32,7 +32,7 @@ export function FlagsPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className={EYEBROW}>Flags · staff only</p>
-          <h2 className={H2}>{red > 0 ? "Stop — red flag on this file" : flags.length > 0 ? "No red flags" : "No flags so far"}</h2>
+          <h2 className={H2}>{red > 0 ? "Stop — red flag on this file" : amber > 0 ? "Check before sending" : flags.length > 0 ? "No red flags" : "No flags so far"}</h2>
         </div>
         <div className="flex gap-1.5 text-[11px] font-bold">
           <span className="rounded-full bg-red-100 px-2 py-0.5 text-red-800 dark:bg-red-900/40 dark:text-red-200">{red} red</span>
