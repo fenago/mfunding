@@ -254,7 +254,8 @@ Deno.test("save: only the merchant's own lines are written; everything else is i
   assertEquals(r.body.ok, true);
   assertEquals((r.body.saved as string[]).sort(), ["business_legal_name", "ein", "industry"]);
   assertEquals(db.writes.length, 1);
-  assertEquals(Object.keys(db.writes[0].values).sort(), ["business_legal_name", "ein", "industry"]);
+  assertEquals(Object.keys(db.writes[0].values).sort(), ["business_legal_name", "ein", "industry", "naics_code", "naics_title"]);
+  assertEquals([db.writes[0].values.naics_code, db.writes[0].values.naics_title], [null, null], "a code for the old industry was kept");
   const row = db.tables.mca_applications[0];
   assertEquals(row.product_requested, "mca");
   assertEquals(row.amount_requested, 50000);

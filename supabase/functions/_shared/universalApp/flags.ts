@@ -269,7 +269,7 @@ export function evaluateFlags(answers: Answers, product: UProduct, now: Date = n
 }
 
 /** A pair "passes" when nothing is red AND at least one minimum was actually answered and cleared. */
-function passes(answers: Answers, product: UProduct, funder: FunderId, now: Date): string | null {
+export function passes(answers: Answers, product: UProduct, funder: FunderId, now: Date): string | null {
   const rules = rulesFor(funder, product)!;
   if (!rules.hasProductSheet) return null; // no credit box — cannot be called a pass
   const flags = flagsForFunder(answers, product, funder, now);

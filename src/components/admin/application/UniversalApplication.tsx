@@ -30,7 +30,6 @@ import {
   sheetFor,
   signableDocumentFor,
   stageStatus,
-  type Alternative,
   type Answers,
   type FieldDef,
   type Flag,
@@ -40,6 +39,8 @@ import {
   type StageStatus,
   type UProduct,
 } from "@/lib/universalApp";
+import { staffReview } from "@/lib/applicationRoutes";
+import { useBrokerRegistrations } from "@/hooks/useBrokerRegistrations";
 import { applyAppAutofill } from "@/lib/appAutofill";
 import { seedApplicationFields, tenureMonths } from "@/lib/applicationSeed";
 import { dealFieldOf } from "@/lib/maskedDeal";
@@ -388,6 +389,7 @@ export default function UniversalApplication({ dealId, onClose, onSaved, onSent,
   const linkStatus: LinkStatus | null = status && status !== "loading" && status.kind === "ok" ? status.status : null;
   const fresh = phase.kind === "ready" && phase.loaded.fresh;
 
+  const regs = useBrokerRegistrations();
   // ── Everything below is worked out from the rules library on every change ──
   const d = useMemo(() => {
     if (!product) return null;
@@ -397,8 +399,9 @@ export default function UniversalApplication({ dealId, onClose, onSaved, onSent,
     const funder = funders.includes(funderPick) ? funderPick : (funders[0] ?? funderPick);
     const sheet: SheetView | null = sheetFor(funder, product);
     // The SSN is the owner's to enter at signing — a flag about it here would ask the rep for something they cannot give.
-    const flags = sortFlags(evaluateFlags(ruleAnswers, product).filter((f) => !(f.fieldKey && SSN(f.fieldKey))), funder);
-    const alternatives: Alternative[] = flags.some((f) => f.level === "red") ? alternativesFor(ruleAnswers, product) : [];
+    const review = staffReview(evaluateFlags(ruleAnswers, product).filter((f) => !(f.fieldKey && SSN(f.fieldKey))), alternativesFor(ruleAnswers, product), ruleAnswers, product, regs);
+    const flags = sortFlags(review.flags, funder);
+    const { alternatives, accountRoute } = review;
     const local = stageStatus(ruleAnswers, {}, product, funder, { productFitRun: false });
     const hide = (s: StageStatus): StageStatus => ({ ...s, missingFields: s.missingFields.filter((f) => !HIDDEN_FIELDS.has(f.key) && !SSN(f.key)) });
     const labels = new Map(fields.map((f) => [f.key, f.label]));
@@ -411,13 +414,13 @@ export default function UniversalApplication({ dealId, onClose, onSaved, onSent,
       for (const f of blank.find((b) => b.stage === st)?.missingFields ?? []) if (f.requiredAt === null && !funderStage.has(f.key)) funderStage.set(f.key, st);
     }
     return {
-      ruleAnswers, fields, funders, funder, sheet, flags, alternatives, statuses, funderStage,
+      ruleAnswers, fields, funders, funder, sheet, flags, alternatives, accountRoute, statuses, funderStage,
       gapLine: asks === 0 ? "Nothing left to ask — the merchant reviews and signs" : `The merchant will be asked ${asks} question${asks === 1 ? "" : "s"}, then sign`,
       signable: signableDocumentFor(product),
       canSend: local[0].ready && local[1].ready,
       sendBlocker: [...local[0].blockers, ...local[1].blockers][0] ?? null,
     };
-  }, [product, answers, funderPick, linkStatus, fresh, status]);
+  }, [product, answers, funderPick, linkStatus, fresh, status, regs]);
 
   const flagsByField = useMemo(() => {
     const m = new Map<string, Flag[]>();
@@ -450,7 +453,7 @@ export default function UniversalApplication({ dealId, onClose, onSaved, onSent,
       if (!stray && !err) return undefined;
       return (
         <>
-          <FieldControl f={stray ? { ...f, options: [...(f.options ?? []), text] } : f} value={value} onChange={onChange} />
+          <FieldControl f={stray ? { ...f, options: [...(f.options ?? []), text] } : f} value={value} hint={typeof answersRef.current.industry === "string" ? answersRef.current.industry : undefined} onChange={onChange} />
           {stray && <p className={`mt-1 ${MUTED}`}>“{text}” is what was saved. It is not one of the choices — pick one to replace it.</p>}
           {errLine}
         </>
@@ -783,6 +786,7 @@ export default function UniversalApplication({ dealId, onClose, onSaved, onSent,
                         <FlagsPanel
                           flags={d.flags}
                           alternatives={d.alternatives}
+                          accountRoute={d.accountRoute}
                           fieldLabels={fieldLabels}
                           funderLabels={FUNDER_LABELS}
                           productLabels={PRODUCT_LABELS}

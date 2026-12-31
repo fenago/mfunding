@@ -174,9 +174,13 @@ export function tenureAnswers(answers: Answers, now: Date = new Date()): { typed
   return { typed: typed !== null && typed >= 0 ? typed : null, fromStartDate };
 }
 
+/** Asked on the call; on the merchant's own page only when nobody has asked yet. */
+export const BUSINESS_ACCOUNT_KEY = "business_checking_account";
+const BUSINESS_ACCOUNT_LABEL = "Is the bank account a business checking or a personal checking account?";
+
 // ── The field list ───────────────────────────────────────────────────────────
 const col = (k: string) => `mca_applications.${k}`;
-type Extra = Partial<Pick<FieldDef, "options" | "products" | "merchantFacing" | "help" | "askedAt">> & { storage?: string | null };
+type Extra = Partial<Pick<FieldDef, "options" | "products" | "merchantFacing" | "help" | "askedAt" | "choices">> & { storage?: string | null };
 function f(key: string, label: string, group: FieldGroup, input: FieldInput, requiredAt: Stage | null, extra: Extra = {}): FieldDef {
   return {
     key, label, group, input, requiredAt,
@@ -185,6 +189,7 @@ function f(key: string, label: string, group: FieldGroup, input: FieldInput, req
     merchantFacing: extra.merchantFacing ?? false,
     ...(extra.askedAt ? { askedAt: extra.askedAt } : {}),
     ...(extra.options ? { options: extra.options } : {}),
+    ...(extra.choices ? { choices: extra.choices } : {}),
     ...(extra.help ? { help: extra.help } : {}),
   };
 }
@@ -214,11 +219,14 @@ export const FIELDS: FieldDef[] = [
     ...M, help: "The merchant's own answer on the call. A real business start date answers this too, and replaces it once we have one.",
   }),
   f("industry", "Industry", "business", "text", "sign", M),
+  // Found from the industry words and tapped by the rep — never a question of its own.
+  f("naics_code", "NAICS code", "business", "text", null),
+  f("naics_title", "NAICS title", "business", "text", null),
   f("business_phone", "Business phone", "business", "phone", "sign"),
   f("business_email", "Business email", "business", "email", "sign"),
   f("business_address", "Business street address", "business", "text", "sign"),
   f("business_city", "Business city", "business", "text", "sign"),
-  f("business_state", "Business state", "business", "state", "sign"),
+  f("business_state", "Business state", "business", "state", "sign", { askedAt: "qualify", help: "Ask on the call. Some states rule a product out, and the flags say so as soon as this is filled in." }),
   f("business_zip", "Business ZIP", "business", "text", "sign"),
   f("business_website", "Business website", "business", "text", null),
   f("number_of_employees", "Number of employees", "business", "number", null),
@@ -276,9 +284,9 @@ export const FIELDS: FieldDef[] = [
   f("bank_routing_number", "Routing number", "bank", "text", "fund", { help: "XXXX is a placeholder and does not count as answered." }),
   f("bank_account_number", "Account number", "bank", "text", "fund", { help: "XXXX is a placeholder and does not count as answered." }),
   f("bank_account_type", "Account type", "bank", "select", null, { options: ["Checking", "Savings"] }),
-  f("business_checking_account", "The account is a business checking account (not personal)", "bank", "yesno", null, {
-    products: ["advance"],
-    help: "Needed before a file goes to Bitty. Today's application records checking or savings, not business or personal.",
+  f("business_checking_account", BUSINESS_ACCOUNT_LABEL, "bank", "yesno", "qualify", {
+    choices: { yes: "Business", no: "Personal" },
+    help: "Always ask on the call. A personal account is not a dead end: the flags say where to send them.",
   }),
 
   // ── Credit ──
@@ -333,7 +341,8 @@ export const DISCLOSURE_ACK_KEY = "broker_disclosure_ack";
  * link with a different number of these left.
  */
 export function merchantGapsFor(answers: Answers, product: UProduct): FieldDef[] {
-  return fieldsFor(product).filter((x) => x.requiredAt === "sign" && x.key !== DISCLOSURE_ACK_KEY && !isAnswered(x.key, answers[x.key]));
+  // Somebody who starts on their own never had the call, so their page asks the account question.
+  return fieldsFor(product).filter((x) => (x.requiredAt === "sign" || x.key === BUSINESS_ACCOUNT_KEY) && x.key !== DISCLOSURE_ACK_KEY && !isAnswered(x.key, answers[x.key]));
 }
 
 /** The plain line shown next to Send. */

@@ -9,6 +9,6 @@
 export type * from "./types";
 export { fieldsFor, isAnswered, isPlaceholder, PRODUCT_LABELS, STORED_PRODUCT_VALUE, USE_OF_FUNDS, FUNDING_TIMELINE, PLACEHOLDER_DOB, ssnStatus, maskSsn, merchantGapsFor, merchantGapLine, type SsnStatus } from "./definition";
 export { sheetFor, fundersFor, FUNDER_LABELS, STATEMENT_MONTHS_REQUIRED } from "./sheets";
-export { evaluateFlags, alternativesFor } from "./flags";
+export { evaluateFlags, alternativesFor, passes } from "./flags";
 export { docsFor, signableDocumentFor, stageStatus } from "./stages";
 export { buildSignableDocument, documentText, TO_BE_COMPLETED, ENTERED_AT_SIGNING, PREVIEW_BANNER } from "./document";

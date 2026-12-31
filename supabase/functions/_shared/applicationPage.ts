@@ -56,7 +56,7 @@ import { DOC_SEND_USER_ID, fieldsHash, findLiveCopy, recordMint, recordResend, r
 import { publicApplicationView } from "./universalAppPublic.ts";
 import { normaliseAnswer } from "./applicationAnswers.ts";
 import {
-  ALL_PRODUCTS, DISCLOSURE_ACK_KEY, fieldsFor, isAnswered, PRODUCT_LABELS, SSN_KEYS, STORED_PRODUCT_VALUE,
+  ALL_PRODUCTS, BUSINESS_ACCOUNT_KEY, DISCLOSURE_ACK_KEY, fieldsFor, isAnswered, PRODUCT_LABELS, SSN_KEYS, STORED_PRODUCT_VALUE,
 } from "./universalApp/definition.ts";
 import type { FieldDef, UProduct } from "./universalApp/types.ts";
 import {
@@ -167,7 +167,7 @@ export function writableFields(product: UProduct): Map<string, FieldDef> {
   for (const f of fieldsFor(product)) {
     if (!f.storage || SSN_KEYS.includes(f.key)) continue;
     const signLine = f.requiredAt === "sign" && f.key !== DISCLOSURE_ACK_KEY;
-    if (signLine || CORRECTABLE.has(f.key) || f.key.startsWith("owner2_")) out.set(f.key, f);
+    if (signLine || f.key === BUSINESS_ACCOUNT_KEY || CORRECTABLE.has(f.key) || f.key.startsWith("owner2_")) out.set(f.key, f);
   }
   return out;
 }
@@ -222,6 +222,11 @@ export function buildSavePatch(row: Row, product: UProduct, posted: unknown, now
       continue;
     }
     out.saved.push(key);
+  }
+  // A code picked for the old industry says nothing about the new one.
+  if ("industry" in out.patch && out.patch.industry !== row.industry && row.naics_code) {
+    out.patch.naics_code = null;
+    out.patch.naics_title = null;
   }
   return out;
 }
@@ -585,8 +590,10 @@ async function finish(
   // on the server, from the stored row — never from what the page says it has.
   const answers = { ...answersForRow(row), [DISCLOSURE_ACK_KEY]: true };
   const gates = gatesFor(answers, product, now);
-  const signMissing = gates.find((g) => g.stage === "sign")!.missingFields;
-  const earlier = gates.filter((g) => g.stage === "qualify" || g.stage === "send").flatMap((g) => g.missingFields);
+  const before = gates.filter((g) => g.stage === "qualify" || g.stage === "send").flatMap((g) => g.missingFields);
+  // The account question belongs to the call, but this page can ask it — so it is theirs to answer, not a dead end.
+  const signMissing = [...before.filter((f) => f.key === BUSINESS_ACCOUNT_KEY), ...gates.find((g) => g.stage === "sign")!.missingFields];
+  const earlier = before.filter((f) => f.key !== BUSINESS_ACCOUNT_KEY);
   if (signMissing.length || earlier.length) {
     return refuse("incomplete",
       signMissing.length ? "A few answers are still needed before you can sign." : `Part of your application has to be completed by us first. ${call}`,

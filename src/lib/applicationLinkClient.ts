@@ -192,7 +192,7 @@ export async function saveSecondOwner(dealId: string, answers: Record<string, st
 
 // ── The merchant's page ──────────────────────────────────────────────────────
 export type GapInput = "text" | "number" | "money" | "date" | "select" | "yesno" | "phone" | "email" | "state" | "percent";
-export type Gap = { key: string; label: string; input: GapInput; options?: string[]; help?: string };
+export type Gap = { key: string; label: string; input: GapInput; options?: string[]; choices?: { yes: string; no: string }; help?: string };
 /** "unavailable" = the server refused to open it for a reason of its own; its message says why. */
 export type PageState = "open" | "completed" | "expired" | "revoked" | "invalid" | "unavailable";
 export type Primitive = string | number | boolean | null;
@@ -370,6 +370,7 @@ export function parseGaps(v: unknown): Gap[] {
       label: g.label,
       input: INPUTS.includes(g.input as GapInput) ? (g.input as GapInput) : "text",
       ...(options.length ? { options } : {}),
+      ...(isObj(g.choices) && str(g.choices.yes) && str(g.choices.no) ? { choices: { yes: str(g.choices.yes)!, no: str(g.choices.no)! } } : {}),
       ...(str(g.help) ? { help: str(g.help)! } : {}),
     });
   }

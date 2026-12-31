@@ -7,6 +7,7 @@
 // under it shows only •••-••-1234.
 import type { ReactNode } from "react";
 import { maskSsn, ssnStatus, type Answers, type FieldDef, type FieldGroup, type Flag, type Stage } from "@/lib/universalApp";
+import { BittyIndustryPicker, NaicsPicker } from "./IndustryPickers";
 import { LEVEL_CLS, fieldDomId } from "./tokens";
 import { CARD, H2, INPUT, LevelChip, MUTED, StageBadge } from "./ui";
 
@@ -23,6 +24,8 @@ const GROUP_LABEL: Record<FieldGroup, string> = {
   sba: "SBA",
   disclosure: "Disclosures",
 };
+
+const NAICS_KEYS = new Set(["naics_code", "naics_title"]);
 
 const isBlank = (v: Value) => v === undefined || v === null || v === "";
 
@@ -41,7 +44,8 @@ export function SsnReadout({ value }: { value: Value }) {
   );
 }
 
-export function FieldControl({ f, value, onChange }: { f: FieldDef; value: Value; onChange: (v: Value) => void }) {
+/** `hint` = the merchant's industry in their own words, to start the Bitty search from. */
+export function FieldControl({ f, value, onChange, hint }: { f: FieldDef; value: Value; onChange: (v: Value) => void; hint?: string }) {
   const id = fieldDomId(f.key);
   const text = isBlank(value) ? "" : String(value);
 
@@ -74,13 +78,17 @@ export function FieldControl({ f, value, onChange }: { f: FieldDef; value: Value
     return (
       <div className="flex gap-2" role="group" aria-label={f.label}>
         <button id={id} type="button" className={cls(value === true)} aria-pressed={value === true} onClick={() => pick(true)}>
-          Yes
+          {f.choices?.yes ?? "Yes"}
         </button>
         <button type="button" className={cls(value === false)} aria-pressed={value === false} onClick={() => pick(false)}>
-          No
+          {f.choices?.no ?? "No"}
         </button>
       </div>
     );
+  }
+
+  if (f.key === "bitty_industry") {
+    return <BittyIndustryPicker id={id} value={text} options={f.options ?? []} hint={hint} onChange={onChange} />;
   }
 
   if (f.input === "select" || (f.input === "state" && f.options && f.options.length > 0)) {
@@ -144,7 +152,7 @@ function InlineFlag({ flag, funderLabel }: { flag: Flag; funderLabel: string | n
         <LevelChip level={flag.level} /> <span className="ml-1">{flag.message}</span>
       </p>
       <p className="mt-0.5 opacity-90">
-        <span className="font-semibold">{funderLabel ? `${funderLabel}'s rule:` : "Our rule:"}</span> {flag.basis}
+        <span className="font-semibold">{funderLabel ? `${funderLabel}'s rule:` : flag.fieldKey === "business_state" ? "Where this comes from:" : "Our rule:"}</span> {flag.basis}
       </p>
       {flag.path && (
         <p className="mt-0.5">
@@ -178,7 +186,14 @@ export function StaffForm({
 }) {
   // The qualifying questions come first, whatever section they belong to.
   const first = fields.filter((f) => f.requiredAt === "qualify" || f.askedAt === "qualify");
-  const rest = fields.filter((f) => !first.includes(f));
+  // The NAICS code is found under the Industry box; it never gets a box of its own.
+  const rest = fields.filter((f) => !first.includes(f) && !NAICS_KEYS.has(f.key));
+  const said = (key: string) => (isBlank(answers[key]) ? "" : String(answers[key]));
+  const change = (key: string, v: Value) => {
+    onChange(key, v);
+    // A code picked for the old words says nothing about the new ones.
+    if (key === "industry") for (const k of NAICS_KEYS) if (!isBlank(answers[k])) onChange(k, undefined);
+  };
   // Sections appear in the order the definition first mentions them.
   const groups: FieldGroup[] = [];
   for (const f of rest) if (!groups.includes(f.group)) groups.push(f.group);
@@ -213,7 +228,15 @@ export function StaffForm({
                 <StageBadge stage={f.requiredAt} askedAt={f.askedAt} />
               )}
             </div>
-            {renderControl?.(f, answers[f.key], (v) => onChange(f.key, v)) ?? <FieldControl f={f} value={answers[f.key]} onChange={(v) => onChange(f.key, v)} />}
+            {renderControl?.(f, answers[f.key], (v) => change(f.key, v)) ?? <FieldControl f={f} value={answers[f.key]} hint={said("industry")} onChange={(v) => change(f.key, v)} />}
+            {f.key === "industry" && (
+              <NaicsPicker
+                text={said("industry")}
+                code={said("naics_code")}
+                title={said("naics_title")}
+                onPick={(hit) => { onChange("naics_code", hit?.code); onChange("naics_title", hit?.title); }}
+              />
+            )}
             {f.help && <p className={`mt-1 ${MUTED}`}>{f.help}</p>}
             {flags.map((fl) => (
               <InlineFlag key={fl.id} flag={fl} funderLabel={fl.funder ? (funderLabels[fl.funder] ?? fl.funder) : null} />

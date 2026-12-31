@@ -33,7 +33,6 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowPathIcon,
-  ArrowTopRightOnSquareIcon,
   CheckCircleIcon,
   NoSymbolIcon,
   XMarkIcon,
@@ -41,8 +40,8 @@ import {
 import supabase from "@/supabase";
 import { mustWrite } from "@/supabase/writes";
 import { useSession } from "@/context/SessionContext";
+import { NaicsPicker } from "../applicationPreview/IndustryPickers";
 import {
-  NAICS_LOOKUP_URL,
   funderCategoryList,
   prohibitedHit,
   suggestCategories,
@@ -94,6 +93,24 @@ export default function IndustryMatchGate({
   const [naicsCode, setNaicsCode] = useState(existing?.naics_code ?? "");
   const [naicsTitle, setNaicsTitle] = useState(existing?.naics_title ?? "");
   const [category, setCategory] = useState(existing?.funder_category ?? "");
+  // The Application screen already asked: start from its answers. The person still confirms.
+  useEffect(() => {
+    if (existing) return;
+    let live = true;
+    void supabase.from("mca_applications").select("industry, naics_code, naics_title, bitty_industry").eq("deal_id", dealId)
+      .order("created_at", { ascending: false }).limit(1).maybeSingle()
+      .then(({ data }) => {
+        if (!live || !data) return; // nothing to start from — the boxes stay as they are
+        setActivity((v) => v || (data.industry ?? ""));
+        if (data.naics_code && data.naics_title) {
+          setNaicsCode((v) => v || data.naics_code);
+          setNaicsTitle((v) => v || data.naics_title);
+        }
+        const picked = data.bitty_industry as string | null;
+        if (list && picked && (tierOf(list, picked) || prohibitedHit(list, picked))) setCategory((v) => v || picked);
+      });
+    return () => { live = false; };
+  }, [dealId, existing, list]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -197,48 +214,19 @@ export default function IndustryMatchGate({
         </p>
       </div>
 
-      {/* 2 — the shared, checkable anchor. */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-        <label className={labelCls}>
-          NAICS code (6 digits)
-          <input
-            type="text"
-            inputMode="numeric"
-            value={naicsCode}
-            onChange={(e) => setNaicsCode(e.target.value)}
-            placeholder="238910"
-            className={inputCls}
-          />
-          {naicsCode.trim() !== "" && !codeValid && (
-            <span className="mt-0.5 block text-[10px] font-normal normal-case text-rose-600 dark:text-rose-400">
-              Six digits — {code.length} so far.
-            </span>
-          )}
-        </label>
-        <label className={`${labelCls} sm:col-span-2`}>
-          NAICS title (as published)
-          <input
-            type="text"
-            value={naicsTitle}
-            onChange={(e) => setNaicsTitle(e.target.value)}
-            placeholder="Site Preparation Contractors"
-            className={inputCls}
-          />
-        </label>
+      {/* 2 — the shared, checkable anchor. Found from the words above, never typed. */}
+      <div>
+        <p className={labelCls}>NAICS code</p>
+        <NaicsPicker
+          text={activity}
+          code={naicsCode}
+          title={naicsTitle}
+          onPick={(hit) => { setNaicsCode(hit?.code ?? ""); setNaicsTitle(hit?.title ?? ""); }}
+        />
+        {!naicsCode && activity.trim().length < 3 && (
+          <p className="text-[11px] text-gray-600 dark:text-gray-300">Say what they do above and the code is found for you.</p>
+        )}
       </div>
-      <p className="-mt-1 text-[10px] text-gray-500 dark:text-gray-400">
-        Look it up at{" "}
-        <a
-          href={list?.lookupUrl ?? NAICS_LOOKUP_URL}
-          target="_blank"
-          rel="noreferrer"
-          className="text-ocean-blue hover:underline inline-flex items-center gap-0.5"
-        >
-          naics.com/code-search <ArrowTopRightOnSquareIcon className="w-3 h-3" />
-        </a>{" "}
-        {list ? `— ${list.lookupAttribution}.` : "— the public NAICS code search."} Copy the title as published, so a
-        wrong code shows up as a wrong title instead of hiding behind six digits.
-      </p>
 
       {/* 3 — the funder's own label. Free text on purpose. */}
       <div>

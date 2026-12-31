@@ -143,7 +143,7 @@ export function answersForRow(row: Row): Answers {
 }
 
 /** What the merchant's page is told about a question it must ask. */
-export type PublicGap = { key: string; label: string; input: string; options?: string[]; help?: string };
+export type PublicGap = { key: string; label: string; input: string; options?: string[]; choices?: { yes: string; no: string }; help?: string };
 
 // FieldDef.help is written for staff ("same choices as today's application", "the
 // quick-application placeholder") and must not reach a merchant. These are the
@@ -158,6 +158,7 @@ export function publicGap(f: FieldDef): PublicGap {
   return {
     key: f.key, label: f.label, input: f.input,
     ...(f.options ? { options: f.options } : {}),
+    ...(f.choices ? { choices: f.choices } : {}),
     ...(MERCHANT_HELP[f.key] ? { help: MERCHANT_HELP[f.key] } : {}),
   };
 }

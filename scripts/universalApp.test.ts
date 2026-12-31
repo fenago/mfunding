@@ -56,6 +56,7 @@ const LOANS: UProduct[] = ["term_loan", "line_of_credit", "equipment", "sba"];
 const FAKE_SSN = "000-00-1234";
 /** A file with every Qualify + Send + Sign + Submit answer (no bank numbers). */
 const SUBMIT_ANSWERS: Answers = {
+  business_checking_account: true,
   business_legal_name: "Harbor Street Bakery LLC",
   business_type: "LLC",
   ein: "12-3456789",
@@ -84,7 +85,7 @@ const SUBMIT_ANSWERS: Answers = {
   monthly_revenue: 60000,
 };
 /** What the rep asks on the call. No credit score: unknown credit never blocks. */
-const QUALIFY_ANSWERS: Answers = { amount_requested: 40000, monthly_revenue: 60000, time_in_business_months: 70 };
+const QUALIFY_ANSWERS: Answers = { amount_requested: 40000, monthly_revenue: 60000, time_in_business_months: 70, business_checking_account: true };
 /** Qualified, plus the five answers that deliver the link. */
 const SEND_ANSWERS: Answers = {
   ...QUALIFY_ANSWERS,
@@ -146,9 +147,13 @@ Deno.test("stageStatus always returns qualify, send, sign, submit, fund in that 
 
 Deno.test("qualify needs the amount, monthly revenue and time in business — a credit score never blocks it", () => {
   eq(at(QUALIFY_ANSWERS, {}, "qualify").ready, true, "qualified with no credit score");
-  eq(at({}, {}, "qualify").missingFields.map((f) => f.key).sort().join(","), "amount_requested,monthly_revenue,time_in_business_months", "the three numbers");
+  eq(at({}, {}, "qualify").missingFields.map((f) => f.key).sort().join(","), "amount_requested,business_checking_account,monthly_revenue,time_in_business_months", "the three numbers and the kind of account");
   eq(at({ ...QUALIFY_ANSWERS, monthly_revenue: undefined }, {}, "qualify").ready, false, "no revenue");
   eq(at({ ...QUALIFY_ANSWERS, amount_requested: "" }, {}, "qualify").ready, false, "no amount");
+  eq(at({ ...QUALIFY_ANSWERS, business_checking_account: undefined }, {}, "qualify").ready, false, "business or personal was never asked");
+  eq(at({ ...QUALIFY_ANSWERS, business_checking_account: false }, {}, "qualify").ready, true, "a personal account is an answer, not a wall");
+  for (const p of PRODUCTS) ok(fieldsFor(p).some((f) => f.key === "business_checking_account" && f.requiredAt === "qualify" && f.choices?.no === "Personal"), `${p}: business or personal is asked`);
+  ok(merchantGapsFor({ ...SUBMIT_ANSWERS, business_checking_account: undefined }, "advance").some((f) => f.key === "business_checking_account"), "never asked on a call: the merchant's page asks it");
   ok(!at({}, {}, "qualify").missingFields.some((f) => f.key === "credit_score_self_reported"), "the credit score is never listed as missing");
   const score = fieldsFor("advance").find((f) => f.key === "credit_score_self_reported")!;
   eq(score.requiredAt, null, "credit score is not required anywhere");
@@ -160,7 +165,7 @@ Deno.test("qualify needs the amount, monthly revenue and time in business — a 
 });
 
 Deno.test("time in business is satisfied by months OR by a real start date — not by a date in the future", () => {
-  const noTime = { amount_requested: 40000, monthly_revenue: 60000 };
+  const noTime = { amount_requested: 40000, monthly_revenue: 60000, business_checking_account: true };
   eq(at(noTime, {}, "qualify").ready, false, "neither");
   eq(at({ ...noTime, time_in_business_months: 18 }, {}, "qualify").ready, true, "months typed");
   eq(at({ ...noTime, business_start_date: "2019-03-01" }, {}, "qualify").ready, true, "a real start date");
@@ -543,7 +548,7 @@ Deno.test("Bitty cannot be submitted without business checking confirmed and the
   }
   const s = submit(SUBMIT_ANSWERS, SUBMIT_DOCS, "advance", "bitty", FIT_OK);
   eq(s.ready, false, "Bitty extras missing");
-  eq(s.missingFields.map((f) => f.key).sort().join(","), "bitty_industry,business_checking_account", "the two Bitty fields");
+  eq(s.missingFields.map((f) => f.key).sort().join(","), "bitty_industry", "the industry value; the account was asked at qualify");
   const done = submit({ ...SUBMIT_ANSWERS, business_checking_account: true, bitty_industry: "Restaurant - Limited-service" }, SUBMIT_DOCS, "advance", "bitty", FIT_OK);
   eq(done.ready, true, "Bitty submit ready");
 });
@@ -564,7 +569,7 @@ Deno.test("field definition: product sections only on their product; a second ow
     eq(fieldsFor(p).find((f) => f.key === "owner2_ssn")?.requiredAt, null, `${p}: a second owner stays optional`);
   }
   const qualify = fieldsFor("advance").filter((f) => f.requiredAt === "qualify").map((f) => f.key).sort().join(",");
-  eq(qualify, "amount_requested,monthly_revenue,product_requested,time_in_business_months", "the qualify set");
+  eq(qualify, "amount_requested,business_checking_account,monthly_revenue,product_requested,time_in_business_months", "the qualify set");
   eq(fieldsFor("equipment").filter((f) => f.requiredAt === "submit").map((f) => f.key).sort().join(","), "equipment_cost,equipment_description", "equipment add-ons stay at submit");
 });
 

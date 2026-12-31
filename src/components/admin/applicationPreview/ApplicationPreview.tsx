@@ -38,6 +38,8 @@ import {
   type StageStatus,
   type UProduct,
 } from "@/lib/universalApp";
+import { staffReview, type StaffReview } from "@/lib/applicationRoutes";
+import { useBrokerRegistrations } from "@/hooks/useBrokerRegistrations";
 import { REQUIRED_APPLICATION_FIELDS } from "@/lib/applicationCompleteness";
 import { DocsChecklist, ProductFitStep } from "./DocsAndFit";
 import { FlagsPanel } from "./FlagsPanel";
@@ -87,6 +89,7 @@ export default function ApplicationPreview({ initialState, userName = "", onLoad
   const patch = useCallback((p: Partial<PreviewState>) => setState((s) => ({ ...s, ...p })), []);
   const { product, answers, docs } = state;
 
+  const regs = useBrokerRegistrations();
   // ── Everything below is derived from the rules library on every change. ──
   const d = useMemo(() => {
     const errors: string[] = [];
@@ -100,6 +103,7 @@ export default function ApplicationPreview({ initialState, userName = "", onLoad
         docDefs: [] as DocDef[],
         flags: [] as Flag[],
         alternatives: [] as Alternative[],
+        accountRoute: null as StaffReview["accountRoute"],
         statuses: [] as StageStatus[],
         signable: null as "advance" | "loan" | null,
         funderStage: new Map<string, Stage>(),
@@ -112,8 +116,8 @@ export default function ApplicationPreview({ initialState, userName = "", onLoad
     const sheet = attempt("sheetFor", errors, null as SheetView | null, () => sheetFor(funder, product));
     const docDefs = attempt("docsFor", errors, [] as DocDef[], () => docsFor(product, funder));
     const flags = sortFlags(attempt("evaluateFlags", errors, [] as Flag[], () => evaluateFlags(answers, product)), funder);
-    const hasRed = flags.some((f) => f.level === "red");
-    const alternatives = hasRed ? attempt("alternativesFor", errors, [] as Alternative[], () => alternativesFor(answers, product)) : [];
+    const review = attempt("staffReview", errors, { flags, alternatives: [], accountRoute: null } as StaffReview, () =>
+      staffReview(evaluateFlags(answers, product), alternativesFor(answers, product), answers, product, regs));
     const statuses = attempt("stageStatus", errors, [] as StageStatus[], () =>
       stageStatus(answers, docs, product, funder, {
         productFitRun: fitHasRun(state.fit),
@@ -132,8 +136,8 @@ export default function ApplicationPreview({ initialState, userName = "", onLoad
     }
     const signable = attempt("signableDocumentFor", errors, null as "advance" | "loan" | null, () => signableDocumentFor(product));
     const gapLine = attempt("merchantGapLine", errors, "", () => merchantGapLine(answers, product));
-    return { errors, fields, funders, funder, sheet, docDefs, flags, alternatives, statuses, signable, funderStage, gapLine };
-  }, [product, answers, docs, state.funder, state.fit, state.override]);
+    return { errors, fields, funders, funder, sheet, docDefs, flags: sortFlags(review.flags, funder), alternatives: review.alternatives, accountRoute: review.accountRoute, statuses, signable, funderStage, gapLine };
+  }, [product, answers, docs, state.funder, state.fit, state.override, regs]);
 
   const flagsByField = useMemo(() => {
     const m = new Map<string, Flag[]>();
@@ -449,6 +453,7 @@ export default function ApplicationPreview({ initialState, userName = "", onLoad
                     <FlagsPanel
                       flags={d.flags}
                       alternatives={d.alternatives}
+                      accountRoute={d.accountRoute}
                       fieldLabels={fieldLabels}
                       funderLabels={FUNDER_LABELS}
                       productLabels={PRODUCT_LABELS}

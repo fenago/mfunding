@@ -111,9 +111,9 @@ function toValue(input: Gap["input"], raw: string): Primitive {
   return input === "state" ? t.toUpperCase() : t;
 }
 
-function shown(def: Pick<FieldDef, "input"> | undefined, v: Primitive): string {
+function shown(def: Pick<FieldDef, "input" | "choices"> | undefined, v: Primitive): string {
   if (v === null || v === "") return "";
-  if (typeof v === "boolean") return v ? "Yes" : "No";
+  if (typeof v === "boolean") return v ? (def?.choices?.yes ?? "Yes") : (def?.choices?.no ?? "No");
   if (def?.input === "money" && typeof v === "number") return `$${Math.round(v).toLocaleString("en-US")}`;
   if (def?.input === "percent") return `${v}%`;
   return String(v);
@@ -137,7 +137,7 @@ function AnswerBox({ gap, value, onChange, onCommit, secret }: { gap: Gap; value
               value === o ? "border-ocean-blue bg-ocean-blue text-white" : "border-gray-300 bg-white text-gray-900 dark:border-gray-600 dark:bg-gray-900 dark:text-white"
             }`}
           >
-            {o === "yes" ? "Yes" : "No"}
+            {gap.choices?.[o] ?? (o === "yes" ? "Yes" : "No")}
           </button>
         ))}
       </div>

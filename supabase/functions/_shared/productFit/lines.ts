@@ -66,7 +66,9 @@ export type AppLink = {
 // Our signable applications are GHL document templates in the MFunding location.
 // The editor URL pattern was read off VibeReach itself (Payments → Documents &
 // Contracts → Templates → open a template) on 2026-12-06. The three below are the
-// older MCA applications (04B / 04C / fillable), kept for reference. Our current
+// older MCA applications (04B / 04C / fillable), RETIRED as send paths on
+// 2026-12-30 (the team sends one emailed application link from the Application
+// button) and kept for reference only. As of 2026-12-06 our
 // applications are "MCA V2" (advance lines) and "Loan V1" (credit lines) — both
 // present in the location's proposals/templates API list (24 templates) 2026-12-06.
 const GHL_TEMPLATE = (id: string) =>

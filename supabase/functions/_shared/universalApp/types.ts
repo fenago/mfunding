@@ -17,8 +17,10 @@ export type FieldDef = {
   key: string; label: string; group: FieldGroup; input: FieldInput; options?: string[];
   /** Earliest stage that REQUIRES it; null = optional at every stage. */
   requiredAt: Stage | null;
-  /** Step where it is ASKED when it is not required anywhere (the credit score: asked at qualify, never blocks). */
+  /** Step where it is ASKED when that step does not require it (the credit score and the state: asked at qualify, never hold it up). */
   askedAt?: Stage;
+  /** A yes/no question answered in other words, e.g. Business / Personal. */
+  choices?: { yes: string; no: string };
   products: UProduct[] | "all";
   /** Existing column this maps to, e.g. "mca_applications.ein"; null = not stored today. */
   storage: string | null;

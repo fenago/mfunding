@@ -11,6 +11,6 @@
 export type * from "./types.ts";
 export { fieldsFor, isAnswered, isPlaceholder, PRODUCT_LABELS, STORED_PRODUCT_VALUE, USE_OF_FUNDS, FUNDING_TIMELINE, PLACEHOLDER_DOB, ssnStatus, maskSsn, merchantGapsFor, merchantGapLine, type SsnStatus } from "./definition.ts";
 export { sheetFor, fundersFor, FUNDER_LABELS, STATEMENT_MONTHS_REQUIRED } from "./sheets.ts";
-export { evaluateFlags, alternativesFor } from "./flags.ts";
+export { evaluateFlags, alternativesFor, passes } from "./flags.ts";
 export { docsFor, signableDocumentFor, stageStatus } from "./stages.ts";
 export { buildSignableDocument, documentText, TO_BE_COMPLETED, ENTERED_AT_SIGNING, PREVIEW_BANNER } from "./document.ts";
