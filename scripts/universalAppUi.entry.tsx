@@ -702,6 +702,11 @@ export const checks: Check[] = [
       }
       const blind = liveSteps(local, null, null).find((c) => c.stage === "sign")!;
       expect(blind.blockers[0] === NOT_CHECKED && !blind.ready, "with no server answer, Sign says it could not check");
+      const unsigned = [{ stage: "sign", ready: false, missing: ["broker_disclosure_ack"], blockers: ["The merchant has not signed yet."] }];
+      const at = (s: "signed" | "unsigned" | "unknown" | "loading") => liveSteps(local, unsigned, null, undefined, s).find((c) => c.stage === "sign")!;
+      expect(at("signed").ready && at("signed").blockers.length === 0, "a signature on record settles the step, whatever the server's answers-only list says");
+      expect(at("unsigned").blockers.includes("The merchant has not signed yet.") && !at("unsigned").ready, "read as unsigned: said");
+      for (const s of ["unknown", "loading"] as const) expect(!at(s).ready && !at(s).blockers.join().includes("has not signed"), `${s}: never called unsigned`);
     },
   },
   {

@@ -386,6 +386,8 @@ export default function UniversalApplication({ dealId, onClose, onSaved, onSent,
 
   const signatureIds = useMemo(() => [dealId], [dealId]);
   const signatures = useApplicationSignatures(signatureIds);
+  const sig = signatures.signatureFor(dealId);
+  const signed = signatures.loading ? "loading" : sig.kind;
   const linkStatus: LinkStatus | null = status && status !== "loading" && status.kind === "ok" ? status.status : null;
   const fresh = phase.kind === "ready" && phase.loaded.fresh;
 
@@ -405,7 +407,7 @@ export default function UniversalApplication({ dealId, onClose, onSaved, onSent,
     const local = stageStatus(ruleAnswers, {}, product, funder, { productFitRun: false });
     const hide = (s: StageStatus): StageStatus => ({ ...s, missingFields: s.missingFields.filter((f) => !HIDDEN_FIELDS.has(f.key) && !SSN(f.key)) });
     const labels = new Map(fields.map((f) => [f.key, f.label]));
-    const statuses = liveSteps(local.map(hide), linkStatus?.steps ?? null, fresh ? "fresh" : status === "loading" || status === null ? "loading" : null, (k) => labels.get(k) ?? k);
+    const statuses = liveSteps(local.map(hide), linkStatus?.steps ?? null, fresh ? "fresh" : status === "loading" || status === null ? "loading" : null, (k) => labels.get(k) ?? k, signed);
     // What the merchant will be asked on their page: the open sign-step lines, less the SSN (typed on the document).
     const asks = merchantGapsFor(ruleAnswers, product).filter((f) => !SSN(f.key)).length;
     const funderStage = new Map<string, Stage>();
@@ -420,7 +422,7 @@ export default function UniversalApplication({ dealId, onClose, onSaved, onSent,
       canSend: local[0].ready && local[1].ready,
       sendBlocker: [...local[0].blockers, ...local[1].blockers][0] ?? null,
     };
-  }, [product, answers, funderPick, linkStatus, fresh, status, regs]);
+  }, [product, answers, funderPick, linkStatus, fresh, status, regs, signed]);
 
   const flagsByField = useMemo(() => {
     const m = new Map<string, Flag[]>();
@@ -631,13 +633,16 @@ export default function UniversalApplication({ dealId, onClose, onSaved, onSent,
 
   // "Not requested yet" is only said once the signature has been READ BACK as signed.
   // Unknown or unreadable is not signed, so nothing is said on a guess.
-  const stLine = statementsRequestLine(linkStatus?.statementsRequest ?? null, signatures.signatureFor(dealId).kind === "signed", when);
+  const stLine = statementsRequestLine(linkStatus?.statementsRequest ?? null, signed === "signed", when);
   const ST_TONE = { good: "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-100", wait: "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-100", bad: "border-red-300 bg-red-50 text-red-900 dark:border-red-700 dark:bg-red-900/30 dark:text-red-100", unknown: "border-gray-300 bg-gray-100 text-gray-800 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100" } as const;
   const signSlot = d && (
     <div className="mt-2 space-y-2">
       <p className="text-xs text-gray-800 dark:text-gray-200">
         The merchant signs <strong>the {d.signable === "advance" ? "advance" : "loan"} application</strong>. It carries the tax ID, the owner's details and the broker disclosure. {SSN_NOTE}.
       </p>
+      {sig.kind === "signed" && (
+        <p className={`rounded border px-2 py-1 text-xs font-semibold ${ST_TONE.good}`}>✓ Signed{sig.signedAt ? ` ${when(sig.signedAt)}` : ""}</p>
+      )}
       {stLine && (
         <p className={`rounded border px-2 py-1 text-xs font-semibold ${ST_TONE[stLine.tone]}`}>
           {stLine.tone === "bad" ? "✗ " : stLine.tone === "good" ? "✓ " : ""}
@@ -762,7 +767,7 @@ export default function UniversalApplication({ dealId, onClose, onSaved, onSent,
                     <p className={`-mt-2 flex flex-wrap items-center gap-2 ${MUTED}`}>
                       Steps 3 to 5 are read from the server
                       {statusAt ? ` · last checked ${new Date(statusAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}` : ""}
-                      <button type="button" className="font-semibold text-ocean-blue underline disabled:opacity-50" disabled={status === "loading"} onClick={() => void refreshStatus()}>
+                      <button type="button" className="font-semibold text-ocean-blue underline disabled:opacity-50" disabled={status === "loading"} onClick={() => { void refreshStatus(); signatures.reload(); }}>
                         {status === "loading" ? "Checking…" : "Check again"}
                       </button>
                     </p>

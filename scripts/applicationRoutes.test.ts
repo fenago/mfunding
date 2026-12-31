@@ -82,5 +82,13 @@ await t("Bitty industry: typing narrows it", () => {
   for (const q of ["bakery", "coffee shop", "gym", "liquor store", "church", "daycare"]) { const h = searchBitty(q).length ? searchBitty(q) : closestBitty(q); ok(h.length > 0 && h.every((x) => all.includes(x)), `${q} is a dead end`); }
   ok(searchBitty("bakery").length === 0 && closestBitty("bakery").length > 0, "bakery must be marked as a guess");
 });
+await t("Texas: nothing points the rep at Bitty, which only does advances; Florida keeps the suggestion", () => {
+  const over = { business_checking_account: false, monthly_revenue: 5_000 };
+  const tx = review({ ...over, business_state: "TX" });
+  ok(tx.flags.every((f) => !/Bitty/.test(f.path ?? "")) && !/Bitty/.test(tx.accountRoute!.why), JSON.stringify(tx));
+  const fl = review({ ...over, business_state: "FL" });
+  ok(fl.flags.some((f) => /Bitty/.test(f.path ?? "")), JSON.stringify(fl.flags));
+});
+
 console.log(`\n${failed ? "FAILED" : "ok"} | ${passed} passed | ${failed} failed`);
 if (failed) process.exitCode = 1;

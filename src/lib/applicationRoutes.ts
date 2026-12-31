@@ -159,7 +159,7 @@ export function accountRoute(answers: Answers, regs: Registrations, now: Date = 
       return {
         open: false, link: null, checks: [],
         heading: `Personal account in ${state.name} — Giggle is not open to them`,
-        why: `${excluded ? `Giggle does not fund ${state.name}.` : law!.message} Ask whether they have, or can open, a business checking account. That opens Bitty and 1 West back up${law?.level === "red" ? " for the products we can do there" : ""}.`,
+        why: `${excluded ? `Giggle does not fund ${state.name}.` : law!.message} Ask whether they have, or can open, a business checking account. That opens ${law?.level === "red" ? "1 West back up for the products we can do there" : "Bitty and 1 West back up"}.`,
       };
     }
   }
@@ -183,7 +183,10 @@ export function accountRoute(answers: Answers, regs: Registrations, now: Date = 
 export function staffReview(base: Flag[], alternatives: Alternative[], answers: Answers, product: UProduct, regs: Registrations, now: Date = new Date()): StaffReview {
   const route = accountRoute(answers, regs, now);
   const own = stateFlags(answers, product, regs, now);
-  const flags = base.map((f): Flag => (route && f.fieldKey === "business_checking_account" && f.level === "red"
+  // A funder's sheet can say "Bitty's advance would fit" — not in a state where we cannot do that product.
+  const closed = (Object.keys(PRODUCT_LABELS) as UProduct[]).filter((p) => blocked(answers, p, regs, now)).map((p) => PRODUCT_LABELS[p].toLowerCase());
+  const reachable = (f: Flag): Flag => (f.path && closed.some((l) => f.path!.toLowerCase().includes(l)) ? { ...f, path: undefined } : f);
+  const flags = base.map(reachable).map((f): Flag => (route && f.fieldKey === "business_checking_account" && f.level === "red"
     ? { ...f, path: route.open ? "Giggle Finance (Momentum Gig) accepts personal accounts. See “Send them to Giggle” in the flags panel." : route.why }
     : f));
   // On products with no funder rule about the account, the answer still has to say something.
