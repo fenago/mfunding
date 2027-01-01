@@ -50,6 +50,8 @@ import { scrapeInboundEmailDocsForDeal, type EmailDocDeal } from "../_shared/ghl
 import { crawlCompletedDocs, flattenCompletions, recordCompletions } from "../_shared/ghlDocCompletions.ts";
 import { contactOwners, loadMerchantIdentity } from "../_shared/merchantIdentity.ts";
 import { ingestGhlUploadsForCustomer } from "../_shared/ghlDocs.ts";
+import { formatPhone, isMissedInbound, missedCallDetail } from "../_shared/staffAlerts.ts";
+import type { CallRecord } from "../_shared/ghlCallSync.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const VIA = "ghl-event-hook";
@@ -206,6 +208,46 @@ async function triggerUnderwriting(dealId: string): Promise<void> {
       body: JSON.stringify({ dealId, mode: "auto" }),
     });
   } catch { /* best-effort — underwriting must never break the hook */ }
+}
+
+// Only calls this recent raise an alert: the 24h mirror window would re-announce
+// this morning's calls every time the same person rang again.
+const MISSED_ALERT_MS = 2 * 60 * 60 * 1000;
+
+/** Queue a staff email for each missed inbound call. The outbox key is the call's own
+ * message id, so a repeated webhook cannot alert twice. */
+async function queueMissedCalls(
+  db: SupabaseClient, cfg: GhlConfig, contactId: string, calls: CallRecord[], deal: DealRow | null,
+): Promise<{ queued: number; ghlCalls: number; error: string | null }> {
+  const now = Date.now();
+  const missed = calls.filter((c) => isMissedInbound(c, now));
+  const fresh = missed.filter((c) => now - Date.parse(c.calledAt) <= MISSED_ALERT_MS);
+  if (!fresh.length) return { queued: 0, ghlCalls: 0, error: null };
+
+  const r = await ghlFetch<{ contact?: Record<string, unknown> }>(cfg, "GET", `/contacts/${contactId}`);
+  const c = r.data?.contact ?? {};
+  const name = String(c.companyName ?? "").trim() ||
+    [c.firstName, c.lastName].filter(Boolean).join(" ").trim();
+  const { data, error } = await db.from("staff_alert_outbox").upsert(
+    fresh.map((call) => {
+      const phone = formatPhone(call.from ?? (c.phone as string | undefined));
+      const who = name ? `${name}${phone ? ` ${phone}` : ""}` : phone || "an unknown number";
+      return {
+        dedupe_key: `call:${call.id}`,
+        kind: "missed_call",
+        deal_id: deal?.id ?? null,
+        customer_id: deal?.customer_id ?? null,
+        ghl_contact_id: contactId,
+        title: `Missed call from ${who}`,
+        detail: missedCallDetail(call, missed.length) +
+          (deal ? "" : " They have no deal in our system.") +
+          (r.ok ? "" : " (Their contact record could not be read.)"),
+        event_at: call.calledAt,
+      };
+    }),
+    { onConflict: "dedupe_key", ignoreDuplicates: true },
+  ).select("id");
+  return { queued: data?.length ?? 0, ghlCalls: 1, error: error?.message ?? null };
 }
 
 Deno.serve(async (req) => {
@@ -388,15 +430,18 @@ Deno.serve(async (req) => {
         if (m.kind === "one") deal = m.deal;
       }
     }
-    if (!deal) {
+    if (!deal && type !== "call") {
       // Both ledgers require a deal_id, and the sweeps only ever touch deals, so
       // there is genuinely nothing to mirror. Common and harmless: most GHL
-      // contacts are un-worked purchased leads with no deal row.
+      // contacts are un-worked purchased leads with no deal row. A CALL goes on:
+      // a stranger we failed to answer still needs calling back.
       actions.reason = "no deal for contact";
       return await finish();
     }
-    actions.deal_id = deal.id;
-    actions.deal_status = deal.status;
+    if (deal) {
+      actions.deal_id = deal.id;
+      actions.deal_status = deal.status;
+    }
 
     let cfg: GhlConfig;
     try {
@@ -458,7 +503,21 @@ Deno.serve(async (req) => {
       ghlCalls += spent;
       actions.window_hours = hours;
       actions.calls_seen = calls.length;
-      if (calls.length) {
+      let alertError: string | null = null;
+      try {
+        const a = await queueMissedCalls(db, cfg, contactId, calls, deal);
+        ghlCalls += a.ghlCalls;
+        actions.missed_call_alerts = a.queued;
+        alertError = a.error;
+      } catch (e) {
+        alertError = e instanceof Error ? e.message : String(e);
+      }
+      if (alertError) actions.alert_error = alertError;
+
+      if (!deal) {
+        ok = !alertError;
+        actions.reason = "no deal for contact";
+      } else if (calls.length) {
         const r = await syncCallsForDeal(db, deal.id, contactId, calls, VIA);
         actions.calls_synced = r.synced;
         actions.calls_refreshed = r.refreshed;
@@ -473,6 +532,7 @@ Deno.serve(async (req) => {
       return await finish();
     }
 
+    if (!deal) return await finish(); // unreachable: only calls continue without a deal
     // ── type === "email" ────────────────────────────────────────────────────
     // Sender match against the merchant's FULL identity emails (customer +
     // additional + application business/owner emails), not one column.

@@ -519,3 +519,9 @@ verify_jwt = false
 # INACTIVE (migration 20261229n).
 [functions.application-statements-sweep]
 verify_jwt = false
+
+# staff-alert-email: emails staff what merchants did (documents, signatures, replies,
+# missed calls) from staff_alert_outbox. verify_jwt = false; cron-only, gated by the
+# shared secret (?secret=). Recipients come only from platform_settings.
+[functions.staff-alert-email]
+verify_jwt = false

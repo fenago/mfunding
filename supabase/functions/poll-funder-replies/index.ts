@@ -19,6 +19,7 @@ import {
 import { callLLM } from "../_shared/llm.ts";
 import { resolveReplyTarget, type SubCandidate } from "../_shared/funder-reply-match.ts";
 import { attachReplyDeal, captureFunderReply, attachmentCountOf, noTypedTextNote, NO_TYPED_TEXT_PLACEHOLDER, isNoTypedTextBody } from "../_shared/funderDecline.ts";
+import { emailRecordAt } from "../_shared/staffAlerts.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const OWNER_EMAIL = "socrates73@gmail.com";
@@ -259,19 +260,26 @@ async function findMerchantReply(
       Date.parse(String(m.dateAdded ?? "")) > afterMs,
     );
     for (const m of candidates) {
-      const at = String(m.dateAdded ?? "");
-      if (best && Date.parse(at) <= Date.parse(best.at)) continue; // already hold a newer one
+      const threadAt = String(m.dateAdded ?? "");
+      if (best && Date.parse(threadAt) <= Date.parse(best.at)) continue; // already hold a newer one
       const meta = m.meta as { email?: { messageIds?: string[] } } | undefined;
-      const ids = meta?.email?.messageIds ?? [];
+      // NEWEST RECORD FIRST, dated by ITSELF. The thread's date moves whenever we
+      // send, so an old reply looked new; and oldest-first meant a merchant's second
+      // reply was reported with the words of the first.
+      const ids = [...(meta?.email?.messageIds ?? [])].reverse();
       for (const eid of ids) {
         const emailRes = await ghlFetch<{ emailMessage?: Record<string, unknown> } & Record<string, unknown>>(
           cfg, "GET", `/conversations/messages/email/${eid}`,
         );
+        if (!emailRes.ok) continue;
         const e = (emailRes.data?.emailMessage ?? emailRes.data ?? {}) as Record<string, unknown>;
+        const at = emailRecordAt(e, threadAt);
+        if (Date.parse(at) <= afterMs) break; // everything further back is older still
         if (String(e.direction ?? "") !== "inbound") continue;
         const from = String(e.from ?? "").toLowerCase();
         // Self-loop guard: our own sender bounced back is not a merchant reply.
         if (from.includes("send.mfunding.net") || from.includes("socrates73@gmail.com")) continue;
+        if (best && Date.parse(at) <= Date.parse(best.at)) break;
         let text = cleanEmailBody(String(e.body ?? ""));
         if (!text) text = NO_TYPED_TEXT_PLACEHOLDER;
         const attachments = Array.isArray(e.attachments)
@@ -477,28 +485,8 @@ async function runMerchantPhase(
         (reply.eid ? ` [emsg:${reply.eid}]` : ""),
     });
 
-    // Internal alert — owner only. NEVER email the merchant.
-    try {
-      const owner = await upsertContact(cfg, {
-        email: OWNER_EMAIL, firstName: "Momentum", lastName: "Funding",
-        tags: ["staff"], source: "Merchant Reply Alert",
-      });
-      const ownerId = owner.data?.contact?.id;
-      if (ownerId) {
-        const subj = `Merchant replied: ${businessName} on ${dealNumber}`;
-        const bodyText =
-          `${businessName} (${reply.from}) wrote back on ${dealNumber}.\n\n` +
-          (summary ? `${summary}\n\n` : "") +
-          (snippet ? `"${snippet}"\n\n` : "") +
-          (attachmentCount
-            ? `📎 ${attachmentCount} attachment(s) — the email-document sweep files these to their documents within minutes.\n\n`
-            : "") +
-          `Read + respond in GHL → Conversations, or open the deal in the Revenue Playbook.`;
-        await sendEmailToContact(cfg, ownerId, subj,
-          `<div style="font-family:Arial;font-size:14px;white-space:pre-wrap">${esc(bodyText)}</div>`,
-          { text: bodyText });
-      }
-    } catch { /* alert is best-effort; the stamp is the record */ }
+    // The staff email is sent by staff-alert-email: this activity row raises a
+    // processor_notification, which a trigger queues in staff_alert_outbox.
 
     merchantDetails.push(`${businessName} → ${dealNumber}`);
   }
